@@ -51,6 +51,25 @@ void main() {
     expect(project.artifact(b.id), isNull);
   });
 
+  test('opening a project renames its pre-rename .brainstorm folder', () {
+    final state = Directory(p.join(project.root, Project.stateDir));
+    final legacy = Directory(p.join(project.root, Project.legacyStateDir));
+    state.renameSync(legacy.path);
+    File(p.join(legacy.path, 'agent', 'chat.json'))
+      ..createSync(recursive: true)
+      ..writeAsStringSync('{"session": "s1"}');
+
+    Project.open(project.root);
+    expect(legacy.existsSync(), isFalse);
+    expect(File(p.join(state.path, 'agent', 'chat.json')).readAsStringSync(), '{"session": "s1"}');
+
+    // When both exist (e.g. an old copy synced back), the new one wins.
+    legacy.createSync();
+    Project.open(project.root);
+    expect(legacy.existsSync(), isTrue);
+    expect(File(p.join(state.path, 'agent', 'chat.json')).existsSync(), isTrue);
+  });
+
   test('broken files are reported, not fatal', () {
     File(p.join(project.root, 'items', 'bad.md')).writeAsStringSync('nope');
     project.refresh();

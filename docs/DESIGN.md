@@ -47,6 +47,8 @@ my-project/
 
 Each relation and each comment thread gets its own file, so the app and an agent writing at the same moment don't overwrite each other's changes.
 
+The app used to be called Brainstorm, and older projects keep their private folder in `.brainstorm/`. Opening such a project renames it to `.stormcenter/`, unless a `.stormcenter/` already exists. Likewise the app reads the old `brainstorm/settings.json` until it saves its own.
+
 ### Artifacts
 
 Every artifact, whatever its kind, is a markdown file with YAML frontmatter. For media and boards the markdown body is the description or notes the LLM reads, and the payload lives next to it.

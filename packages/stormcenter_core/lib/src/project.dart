@@ -62,7 +62,7 @@ class Project {
     : this._withJournal(
         root,
         name,
-        Journal(p.join(root, '.stormcenter', 'undo')),
+        Journal(p.join(root, stateDir, 'undo')),
       );
 
   Project._withJournal(this.root, this.name, this._journal)
@@ -90,6 +90,12 @@ class Project {
 
   static const formatVersion = 1;
   static const manifest = 'project.yaml';
+
+  /// The project's private folder: trash, agent history, MCP config.
+  static const stateDir = '.stormcenter';
+
+  /// Its name from before the app was renamed (Brainstorm → Stormcenter).
+  static const legacyStateDir = '.brainstorm';
 
   final String root;
   String name;
@@ -197,7 +203,7 @@ class Project {
       p.join(root, manifest),
       'name: ${jsonEncode(name)}\nformat: $formatVersion\n',
     );
-    _atomicWrite(p.join(root, '.stormcenter', '.gitignore'), '*\n');
+    _atomicWrite(p.join(root, stateDir, '.gitignore'), '*\n');
     return open(root);
   }
 
@@ -210,8 +216,23 @@ class Project {
     }
     final yaml = loadYaml(file.readAsStringSync());
     final name = yaml is Map ? yaml['name']?.toString() : null;
+    _migrateStateDir(root);
     return Project._(p.normalize(p.absolute(root)), name ?? p.basename(root))
       ..refresh();
+  }
+
+  /// Renames a project's [legacyStateDir] to [stateDir], keeping its trash
+  /// and agent history. Best effort: if another process holds a file in it
+  /// open (Windows refuses the rename then), the project works without them
+  /// and the next open tries again.
+  static void _migrateStateDir(String root) {
+    final legacy = Directory(p.join(root, legacyStateDir));
+    if (!legacy.existsSync() || Directory(p.join(root, stateDir)).existsSync()) return;
+    try {
+      legacy.renameSync(p.join(root, stateDir));
+    } on FileSystemException {
+      // Leave it for the next open.
+    }
   }
 
   // ---------------------------------------------------------------- reading
@@ -607,7 +628,7 @@ class Project {
     final ids = {for (final x in doomed) x.id};
     final trash = p.join(
       root,
-      '.stormcenter',
+      stateDir,
       'trash',
       '${nowIso().replaceAll(':', '-')}-$id',
     );

@@ -15,9 +15,12 @@ class Settings {
     final base = env['XDG_CONFIG_HOME'] ??
         p.join(env['HOME'] ?? Directory.systemTemp.path, '.config');
     final file = File(p.join(base, 'stormcenter', 'settings.json'));
+    // Settings saved before the rename (Brainstorm → Stormcenter) carry over.
+    final legacy = File(p.join(base, 'brainstorm', 'settings.json'));
+    final source = !file.existsSync() && legacy.existsSync() ? legacy : file;
     var recent = <String>[];
     try {
-      final json = jsonDecode(file.readAsStringSync()) as Map;
+      final json = jsonDecode(source.readAsStringSync()) as Map;
       recent = [for (final r in json['recentProjects'] as List? ?? []) '$r'];
     } catch (_) {
       // Missing or unreadable settings: start fresh.

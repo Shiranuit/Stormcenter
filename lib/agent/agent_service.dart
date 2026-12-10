@@ -64,7 +64,7 @@ class AgentService extends ChangeNotifier {
   final threadRuns = <String>{};
   final _threadProcesses = <String, Process>{};
 
-  String get _agentDir => p.join(project.root, '.stormcenter', 'agent');
+  String get _agentDir => p.join(project.root, Project.stateDir, 'agent');
 
   static final mentionPattern = RegExp(r'(^|\s)@claude\b', caseSensitive: false);
 
@@ -352,7 +352,7 @@ class AgentService extends ChangeNotifier {
 
   Future<String> _mcpConfig() async {
     final binary = await _mcpBinary();
-    final file = File(p.join(project.root, '.stormcenter', 'mcp.json'));
+    final file = File(p.join(project.root, Project.stateDir, 'mcp.json'));
     final config = {
       'mcpServers': {
         'stormcenter': {
