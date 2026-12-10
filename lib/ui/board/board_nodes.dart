@@ -1,0 +1,368 @@
+import 'dart:io';
+
+import 'package:brainstorm_core/brainstorm_core.dart';
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:path/path.dart' as p;
+
+import '../../state/workspace.dart';
+import '../document/markdown_view.dart';
+import '../style.dart';
+import 'board_canvas.dart';
+import 'board_painters.dart';
+
+const stickyColors = {
+  'yellow': Color(0xFFFFF0A3),
+  'orange': Color(0xFFFFDDB5),
+  'pink': Color(0xFFFFD2E0),
+  'purple': Color(0xFFE3D6FF),
+  'blue': Color(0xFFCDE4FF),
+  'green': Color(0xFFCFEFC6),
+  'gray': Color(0xFFE6E6E1),
+};
+
+Color? namedColor(String? name) => stickyColors[name];
+
+/// Content of a board node at world size (the canvas scales it).
+class BoardNodeView extends StatelessWidget {
+  const BoardNodeView({
+    super.key,
+    required this.node,
+    required this.zoom,
+    required this.depth,
+    required this.ancestors,
+    required this.editing,
+    required this.onCommitText,
+    required this.onCancelEdit,
+    required this.nestedFocused,
+    required this.onNestedViewChanged,
+    required this.onExitNested,
+  });
+
+  final BoardNode node;
+  final double zoom;
+  final int depth;
+  final Set<String> ancestors;
+  final bool editing;
+  final void Function(String text) onCommitText;
+  final VoidCallback onCancelEdit;
+  final bool nestedFocused;
+  final void Function(BoardViewport view) onNestedViewChanged;
+  final VoidCallback onExitNested;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    switch (node.type) {
+      case BoardNodeType.artifact:
+        return _ArtifactCard(node: node, zoom: zoom, depth: depth, ancestors: ancestors,
+            nestedFocused: nestedFocused, onNestedViewChanged: onNestedViewChanged, onExitNested: onExitNested);
+      case BoardNodeType.sticky:
+        final color = namedColor(node.color) ?? stickyColors['yellow']!;
+        return Container(
+          decoration: BoxDecoration(
+            color: color,
+            borderRadius: BorderRadius.circular(3),
+            boxShadow: [
+              BoxShadow(color: Colors.black.withValues(alpha: 0.12), blurRadius: 6, offset: const Offset(0, 3)),
+            ],
+          ),
+          padding: const EdgeInsets.all(14),
+          child: _NodeText(
+            text: node.text ?? '',
+            editing: editing,
+            style: const TextStyle(fontSize: 16, height: 1.35, color: Color(0xFF2A2A26)),
+            onCommit: onCommitText,
+            onCancel: onCancelEdit,
+          ),
+        );
+      case BoardNodeType.shape:
+        final fill = namedColor(node.color) ?? scheme.surfaceContainerLowest;
+        final textColor = namedColor(node.color) != null ? const Color(0xFF2A2A26) : scheme.onSurface;
+        return CustomPaint(
+          painter: ShapePainter(shape: node.shape ?? 'rect', fill: fill, stroke: scheme.onSurfaceVariant),
+          child: Padding(
+            padding: EdgeInsets.symmetric(
+              horizontal: node.shape == 'diamond' ? node.w * 0.2 : 14,
+              vertical: node.shape == 'diamond' ? node.h * 0.2 : 10,
+            ),
+            child: Center(
+              child: _NodeText(
+                text: node.text ?? '',
+                editing: editing,
+                center: true,
+                style: TextStyle(fontSize: 15, fontWeight: FontWeight.w500, height: 1.3, color: textColor),
+                onCommit: onCommitText,
+                onCancel: onCancelEdit,
+              ),
+            ),
+          ),
+        );
+      case BoardNodeType.text:
+        return _NodeText(
+          text: node.text ?? '',
+          editing: editing,
+          style: TextStyle(fontSize: 18, fontWeight: FontWeight.w500, height: 1.3, color: scheme.onSurface),
+          onCommit: onCommitText,
+          onCancel: onCancelEdit,
+        );
+    }
+  }
+}
+
+class _NodeText extends StatefulWidget {
+  const _NodeText({
+    required this.text,
+    required this.editing,
+    required this.style,
+    required this.onCommit,
+    required this.onCancel,
+    this.center = false,
+  });
+
+  final String text;
+  final bool editing;
+  final TextStyle style;
+  final bool center;
+  final void Function(String text) onCommit;
+  final VoidCallback onCancel;
+
+  @override
+  State<_NodeText> createState() => _NodeTextState();
+}
+
+class _NodeTextState extends State<_NodeText> {
+  TextEditingController? _controller;
+  final _focus = FocusNode();
+  bool _done = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _focus.addListener(() {
+      if (!_focus.hasFocus && widget.editing) _commit();
+    });
+    _sync();
+  }
+
+  @override
+  void didUpdateWidget(_NodeText old) {
+    super.didUpdateWidget(old);
+    if (widget.editing != old.editing) _sync();
+  }
+
+  void _sync() {
+    if (widget.editing) {
+      _done = false;
+      _controller ??= TextEditingController(text: widget.text)
+        ..selection = TextSelection(baseOffset: 0, extentOffset: widget.text.length);
+      WidgetsBinding.instance.addPostFrameCallback((_) => _focus.requestFocus());
+    } else {
+      _controller?.dispose();
+      _controller = null;
+    }
+  }
+
+  void _commit() {
+    if (_done) return;
+    _done = true;
+    widget.onCommit(_controller?.text ?? widget.text);
+  }
+
+  @override
+  void dispose() {
+    _controller?.dispose();
+    _focus.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final align = widget.center ? TextAlign.center : TextAlign.start;
+    if (!widget.editing || _controller == null) {
+      return Text(
+        widget.text.isEmpty ? ' ' : widget.text,
+        textAlign: align,
+        style: widget.style,
+        overflow: TextOverflow.fade,
+      );
+    }
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.escape): () {
+          _done = true;
+          widget.onCancel();
+        },
+        const SingleActivator(LogicalKeyboardKey.enter, control: true): _commit,
+      },
+      child: TextField(
+        controller: _controller,
+        focusNode: _focus,
+        maxLines: null,
+        textAlign: align,
+        style: widget.style,
+        cursorColor: widget.style.color,
+        decoration: const InputDecoration.collapsed(hintText: 'Type…'),
+      ),
+    );
+  }
+}
+
+class _ArtifactCard extends StatelessWidget {
+  const _ArtifactCard({
+    required this.node,
+    required this.zoom,
+    required this.depth,
+    required this.ancestors,
+    required this.nestedFocused,
+    required this.onNestedViewChanged,
+    required this.onExitNested,
+  });
+
+  final BoardNode node;
+  final double zoom;
+  final int depth;
+  final Set<String> ancestors;
+  final bool nestedFocused;
+  final void Function(BoardViewport view) onNestedViewChanged;
+  final VoidCallback onExitNested;
+
+  @override
+  Widget build(BuildContext context) {
+    final ws = WorkspaceScope.of(context);
+    final scheme = Theme.of(context).colorScheme;
+    final a = ws.project.artifact(node.artifact ?? '');
+    final border = nestedFocused ? scheme.primary : scheme.outlineVariant;
+
+    Widget frame(Widget child) => Container(
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerLowest,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: border, width: nestedFocused ? 2 : 1),
+        boxShadow: [
+          BoxShadow(color: Colors.black.withValues(alpha: 0.07), blurRadius: 8, offset: const Offset(0, 2)),
+        ],
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: child,
+    );
+
+    if (a == null) {
+      return frame(
+        Center(child: Text('Missing artifact', style: TextStyle(color: scheme.error))),
+      );
+    }
+
+    // Zoomed far out, a title reads better than unreadable content.
+    final compact = node.w * zoom < 150 || node.h * zoom < 70;
+    final header = Padding(
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(padding: const EdgeInsets.only(top: 2), child: artifactIcon(a, scheme, size: 16)),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              a.title,
+              maxLines: compact ? 4 : 2,
+              overflow: TextOverflow.ellipsis,
+              style: titleStyleFor(
+                a,
+                TextStyle(
+                  fontSize: compact ? 22 : 15,
+                  fontWeight: FontWeight.w600,
+                  height: 1.25,
+                  color: scheme.onSurface,
+                ),
+                scheme,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (compact) return frame(Align(alignment: Alignment.topLeft, child: header));
+
+    Widget body;
+    switch (a.kind) {
+      case ArtifactKind.board:
+        final cycle = ancestors.contains(a.id);
+        body = cycle || depth >= 3
+            ? Center(
+                child: Text(
+                  cycle ? 'Contains itself' : 'Open to see deeper',
+                  style: TextStyle(color: scheme.onSurfaceVariant),
+                ),
+              )
+            : BoardCanvas(
+                key: ValueKey('nested-${node.id}-${a.id}'),
+                boardId: a.id,
+                depth: depth + 1,
+                ancestors: {...ancestors, a.id},
+                interactive: nestedFocused,
+                initialView: node.view,
+                onViewChanged: onNestedViewChanged,
+                onExit: onExitNested,
+              );
+      case ArtifactKind.image:
+        final file = a.file == null ? null : File(p.join(ws.project.root, a.file!));
+        body = file != null && file.existsSync()
+            ? Image.file(file, fit: BoxFit.cover, width: double.infinity)
+            : Center(child: Icon(Icons.broken_image_outlined, color: scheme.outline));
+      case ArtifactKind.note:
+        body = Padding(
+          padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
+          child: ShaderMask(
+            shaderCallback: (r) => const LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              stops: [0.8, 1],
+              colors: [Colors.white, Colors.transparent],
+            ).createShader(r),
+            blendMode: BlendMode.dstIn,
+            child: OverflowBox(
+              alignment: Alignment.topLeft,
+              maxHeight: double.infinity,
+              child: MarkdownView(
+                source: _preview(a.body),
+                titleOf: (id) => ws.project.artifact(id)?.title,
+                onWikiLink: (id, anchor) {},
+              ),
+            ),
+          ),
+        );
+      default:
+        body = Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(kindIcon(a.kind), size: 36, color: scheme.onSurfaceVariant),
+              const SizedBox(height: 6),
+              Text(p.basename(a.file ?? ''), style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
+            ],
+          ),
+        );
+    }
+
+    return frame(
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          header,
+          if (a.kind == ArtifactKind.board || a.kind == ArtifactKind.image) const Divider(height: 1),
+          Expanded(child: ClipRect(child: body)),
+        ],
+      ),
+    );
+  }
+
+  /// First part of a body, with embeds shown as their titles.
+  static String _preview(String body) {
+    final text = body.length > 1600 ? body.substring(0, 1600) : body;
+    return text.replaceAllMapped(
+      RegExp(r'^\s*!\[\[([a-z0-9]+)(?:\|([^\]]*))?\]\]\s*$', multiLine: true),
+      (m) => '- [[${m[1]}${m[2] == null ? '' : '|${m[2]}'}]]',
+    );
+  }
+}

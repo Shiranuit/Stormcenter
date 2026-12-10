@@ -1,0 +1,204 @@
+import 'package:brainstorm_core/brainstorm_core.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../state/workspace.dart';
+import '../dialogs.dart';
+import 'board_canvas.dart';
+
+/// A top-level whiteboard with its tool palette and zoom controls.
+class BoardScreen extends StatefulWidget {
+  const BoardScreen({super.key, required this.boardId});
+  final String boardId;
+
+  @override
+  State<BoardScreen> createState() => _BoardScreenState();
+}
+
+class _BoardScreenState extends State<BoardScreen> {
+  final _canvas = GlobalKey<BoardCanvasState>();
+
+  BoardCanvasState? get _c => _canvas.currentState;
+
+  Future<void> _addExisting() async {
+    final ws = WorkspaceScope.read(context);
+    final picked = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => WorkspaceScope(
+        workspace: ws,
+        child: Dialog(
+          alignment: const Alignment(0, -0.6),
+          child: SizedBox(
+            width: 600,
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: ArtifactSearch(
+                hint: 'Add a note, image or board to this board…',
+                exclude: {widget.boardId},
+                onPick: (hit) => Navigator.pop(dialogContext, hit.artifact.id),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    if (picked != null) _c?.placeArtifact(picked);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final tool = _c?.tool ?? BoardTool.select;
+
+    Widget toolButton(BoardTool t, IconData icon, String tip) => IconButton(
+      tooltip: tip,
+      iconSize: 19,
+      isSelected: tool == t,
+      visualDensity: VisualDensity.compact,
+      onPressed: () => _c?.tool = t,
+      icon: Icon(icon),
+    );
+
+    return Stack(
+      children: [
+        Positioned.fill(
+          child: ColoredBox(
+            color: scheme.surfaceContainerLow,
+            child: BoardCanvas(
+              key: _canvas,
+              boardId: widget.boardId,
+              onStateChanged: () => setState(() {}),
+            ),
+          ),
+        ),
+        Positioned(
+          left: 12,
+          top: 12,
+          child: _Panel(
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                toolButton(BoardTool.select, Icons.near_me_outlined, 'Select and move (Esc)'),
+                const _Sep(),
+                toolButton(BoardTool.note, Icons.note_add_outlined, 'New note on the board'),
+                IconButton(
+                  tooltip: 'Add an existing artifact',
+                  iconSize: 19,
+                  visualDensity: VisualDensity.compact,
+                  onPressed: _addExisting,
+                  icon: const Icon(Icons.library_add_outlined),
+                ),
+                const _Sep(),
+                toolButton(BoardTool.sticky, Icons.sticky_note_2_outlined, 'Sticky note'),
+                toolButton(BoardTool.text, Icons.title_rounded, 'Text'),
+                toolButton(BoardTool.rect, Icons.crop_square_rounded, 'Rectangle'),
+                toolButton(BoardTool.ellipse, Icons.circle_outlined, 'Ellipse'),
+                toolButton(BoardTool.diamond, Icons.change_history_rounded, 'Diamond'),
+              ],
+            ),
+          ),
+        ),
+        Positioned(
+          right: 12,
+          bottom: 12,
+          child: _Panel(
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                IconButton(
+                  tooltip: 'Zoom out',
+                  iconSize: 18,
+                  visualDensity: VisualDensity.compact,
+                  onPressed: () => _c?.zoomBy(1 / 1.25),
+                  icon: const Icon(Icons.remove_rounded),
+                ),
+                SizedBox(
+                  width: 48,
+                  child: Text(
+                    '${((_c?.zoom ?? 1) * 100).round()}%',
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(fontSize: 12.5),
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'Zoom in',
+                  iconSize: 18,
+                  visualDensity: VisualDensity.compact,
+                  onPressed: () => _c?.zoomBy(1.25),
+                  icon: const Icon(Icons.add_rounded),
+                ),
+                const _Sep(),
+                IconButton(
+                  tooltip: 'Fit to content',
+                  iconSize: 18,
+                  visualDensity: VisualDensity.compact,
+                  onPressed: () => _c?.fitToContent(),
+                  icon: const Icon(Icons.fit_screen_outlined),
+                ),
+              ],
+            ),
+          ),
+        ),
+        Positioned(
+          left: 12,
+          bottom: 12,
+          child: Text(
+            'Wheel: zoom · Drag: pan · Shift-drag: select · Double-click: edit / enter · Drag the ⊕ handle to connect',
+            style: TextStyle(fontSize: 11.5, color: scheme.onSurfaceVariant),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _Panel extends StatelessWidget {
+  const _Panel({required this.child});
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Material(
+      elevation: 2,
+      color: scheme.surfaceContainerLowest,
+      borderRadius: BorderRadius.circular(10),
+      child: Padding(padding: const EdgeInsets.all(3), child: child),
+    );
+  }
+}
+
+class _Sep extends StatelessWidget {
+  const _Sep();
+
+  @override
+  Widget build(BuildContext context) => Container(
+    width: 1,
+    height: 22,
+    margin: const EdgeInsets.symmetric(horizontal: 3),
+    color: Theme.of(context).colorScheme.outlineVariant,
+  );
+}
+
+/// Read-only preview of a board, fitted to its content (used in embeds).
+class BoardPreview extends StatelessWidget {
+  const BoardPreview({super.key, required this.artifact, required this.ancestors});
+  final Artifact artifact;
+  final Set<String> ancestors;
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+    height: 360,
+    child: ClipRRect(
+      borderRadius: BorderRadius.circular(6),
+      child: ColoredBox(
+        color: Theme.of(context).colorScheme.surfaceContainerLow,
+        child: BoardCanvas(
+          boardId: artifact.id,
+          depth: 1,
+          ancestors: ancestors,
+          interactive: false,
+        ),
+      ),
+    ),
+  );
+}

@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
 import '../../app/theme.dart';
+import '../board/board_screen.dart';
 import '../../state/workspace.dart';
 import '../dialogs.dart';
 import '../style.dart';
@@ -701,6 +702,9 @@ class EmbeddedBody extends StatelessWidget {
     final ws = WorkspaceScope.read(context);
     final doc = MarkdownDoc(artifact.body);
     final children = <Widget>[];
+    if (artifact.kind == ArtifactKind.board) {
+      children.add(BoardPreview(artifact: artifact, ancestors: ancestors));
+    }
     if (artifact.kind == ArtifactKind.image && artifact.file != null) {
       children.add(
         ConstrainedBox(

@@ -49,6 +49,9 @@ class Workspace extends ChangeNotifier {
 
   final expanded = <String>{};
 
+  /// Last viewport of each board this session (pan offset and zoom).
+  final boardViews = <String, BoardViewport>{};
+
   /// Bumped on every change, so widgets can cheaply tell the data moved.
   int revision = 0;
 

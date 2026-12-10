@@ -621,6 +621,16 @@ class Project {
     return r;
   }
 
+  Relation updateRelation(String relationId, {String? type, String? note}) {
+    final r =
+        relation(relationId) ??
+        (throw ProjectException('No relation with id "$relationId"'));
+    if (type != null && type.trim().isNotEmpty) r.type = type.trim();
+    if (note != null) r.note = note.trim().isEmpty ? null : note.trim();
+    _saveRelation(r);
+    return r;
+  }
+
   void unlink(String relationId) {
     if (relation(relationId) == null) {
       throw ProjectException('No relation with id "$relationId"');

@@ -1,11 +1,11 @@
-class Viewport {
-  const Viewport({this.x = 0, this.y = 0, this.zoom = 1});
+class BoardViewport {
+  const BoardViewport({this.x = 0, this.y = 0, this.zoom = 1});
 
   final double x;
   final double y;
   final double zoom;
 
-  factory Viewport.fromJson(Map<String, Object?> json) => Viewport(
+  factory BoardViewport.fromJson(Map<String, Object?> json) => BoardViewport(
     x: _num(json['x']),
     y: _num(json['y']),
     zoom: _num(json['zoom'], 1),
@@ -57,7 +57,7 @@ class BoardNode {
   String? color;
 
   /// Inner viewport when this node renders another board.
-  Viewport? view;
+  BoardViewport? view;
 
   factory BoardNode.fromJson(Map<String, Object?> json) => BoardNode(
     id: json['id'] as String,
@@ -72,7 +72,7 @@ class BoardNode {
     color: json['color'] as String?,
     view: json['view'] == null
         ? null
-        : Viewport.fromJson((json['view'] as Map).cast()),
+        : BoardViewport.fromJson((json['view'] as Map).cast()),
   );
 
   Map<String, Object?> toJson() => {
@@ -125,14 +125,17 @@ class BoardEdge {
 }
 
 class Board {
-  Board({Viewport? viewport, List<BoardNode>? nodes, List<BoardEdge>? edges})
-    : viewport = viewport ?? const Viewport(),
-      nodes = nodes ?? [],
-      edges = edges ?? [];
+  Board({
+    BoardViewport? viewport,
+    List<BoardNode>? nodes,
+    List<BoardEdge>? edges,
+  }) : viewport = viewport ?? const BoardViewport(),
+       nodes = nodes ?? [],
+       edges = edges ?? [];
 
   static const formatVersion = 1;
 
-  Viewport viewport;
+  BoardViewport viewport;
   final List<BoardNode> nodes;
   final List<BoardEdge> edges;
 
@@ -146,7 +149,7 @@ class Board {
   factory Board.fromJson(Map<String, Object?> json) => Board(
     viewport: json['viewport'] == null
         ? null
-        : Viewport.fromJson((json['viewport'] as Map).cast()),
+        : BoardViewport.fromJson((json['viewport'] as Map).cast()),
     nodes: [
       for (final n in (json['nodes'] as List? ?? const []))
         BoardNode.fromJson((n as Map).cast()),

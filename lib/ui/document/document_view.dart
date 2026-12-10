@@ -5,6 +5,8 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
+import '../board/board_screen.dart';
+
 import '../../app/theme.dart';
 import '../../state/workspace.dart';
 import '../dialogs.dart';
@@ -110,6 +112,16 @@ class _DocumentViewState extends State<DocumentView> {
       );
     }
 
+    if (a.kind == ArtifactKind.board) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(padding: const EdgeInsets.symmetric(horizontal: 16), child: header),
+          Expanded(child: BoardScreen(key: ValueKey('board-${a.id}'), boardId: a.id)),
+        ],
+      );
+    }
+
     final preview = _preview(context, ws, a);
     return DocumentBody(
       artifact: a,
@@ -154,13 +166,7 @@ class _DocumentViewState extends State<DocumentView> {
       case ArtifactKind.note:
         return null;
       case ArtifactKind.board:
-        final board = ws.project.readBoard(a.id);
-        return card(
-          Icons.dashboard_outlined,
-          'Whiteboard',
-          '${board.nodes.length} nodes, ${board.edges.length} connectors. '
-              'The canvas editor comes in phase 3; agents can already place things on it.',
-        );
+        return null;
       case ArtifactKind.image:
         if (file == null || !file.existsSync()) {
           return card(Icons.broken_image_outlined, 'Image file missing', a.file ?? '');
