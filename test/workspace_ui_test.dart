@@ -1,0 +1,206 @@
+import 'dart:io';
+
+import 'package:brainstorm/app/app_state.dart';
+import 'package:brainstorm/app/settings.dart';
+import 'package:brainstorm/app/theme.dart';
+import 'package:brainstorm/state/workspace.dart';
+import 'package:brainstorm/ui/workspace_screen.dart';
+import 'package:brainstorm_core/brainstorm_core.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:path/path.dart' as p;
+
+void main() {
+  late Directory dir;
+  late Project project;
+  late Workspace ws;
+  final errors = <String>[];
+
+  setUp(() {
+    dir = Directory.systemTemp.createTempSync('brainstorm_ui');
+    project = Project.create(p.join(dir.path, 'proj'), name: 'UI test');
+    errors.clear();
+  });
+
+  tearDown(() => dir.deleteSync(recursive: true));
+
+  Future<void> pumpApp(WidgetTester tester) async {
+    tester.view.physicalSize = const Size(1440, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    ws = Workspace(project, onError: errors.add);
+    addTearDown(ws.dispose);
+    await tester.pumpWidget(
+      AppScope(
+        app: AppState(Settings.load()),
+        child: MaterialApp(
+          theme: buildTheme(Brightness.light),
+          home: WorkspaceScope(workspace: ws, child: const WorkspaceScreen()),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+  }
+
+  /// Lets snackbars and tooltips time out so no timers are left pending.
+  Future<void> drain(WidgetTester tester) async {
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('clicking a block edits it and keeps its anchor', (tester) async {
+    final a = project.createArtifact(
+      title: 'Doc',
+      body: 'First paragraph ^keep01\n\nSecond paragraph\n',
+    );
+    await pumpApp(tester);
+    ws.open(a.id);
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('First paragraph'));
+    await tester.pumpAndSettle();
+    final field = find.byWidgetPredicate(
+      (w) => w is TextField && w.controller?.text == 'First paragraph',
+    );
+    expect(field, findsOneWidget, reason: 'editor shows the source without its anchor');
+
+    await tester.enterText(field, 'First paragraph, **edited**');
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pumpAndSettle();
+
+    expect(
+      project.require(a.id).body,
+      'First paragraph, **edited** ^keep01\n\nSecond paragraph\n',
+    );
+    expect(find.text('First paragraph, edited', findRichText: true), findsOneWidget);
+    expect(errors, isEmpty);
+  });
+
+  testWidgets('Add text appends a block', (tester) async {
+    final a = project.createArtifact(title: 'Doc', body: 'Only one\n');
+    await pumpApp(tester);
+    ws.open(a.id);
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Add text'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).last, '- a new idea');
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pumpAndSettle();
+
+    expect(project.require(a.id).body, 'Only one\n\n- a new idea\n');
+  });
+
+  testWidgets('promoting a section from the block menu', (tester) async {
+    final a = project.createArtifact(
+      title: 'Doc',
+      body: 'Intro\n\n## Beacons\nVisible from afar.\n\n## Other\nRest\n',
+    );
+    await pumpApp(tester);
+    ws.open(a.id);
+    await tester.pumpAndSettle();
+
+    // Block menus are invisible until hovered but still hit-testable; the
+    // second block is the "Beacons" heading.
+    await tester.tap(find.byIcon(Icons.drag_indicator_rounded).at(1));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Promote section to artifact'));
+    await tester.pumpAndSettle();
+
+    final child = project.children(a.id).single;
+    expect(child.title, 'Beacons');
+    expect(child.body, 'Visible from afar.\n');
+    expect(project.require(a.id).body, contains('![[${child.id}|Beacons]]'));
+    // The embed renders the child's content inline.
+    expect(find.text('Visible from afar.', findRichText: true), findsOneWidget);
+    await drain(tester);
+  });
+
+  testWidgets('creating a relation from the header', (tester) async {
+    final a = project.createArtifact(title: 'Dragons');
+    project.createArtifact(title: 'Caves', body: 'Where dragons sleep.\n');
+    await pumpApp(tester);
+    ws.open(a.id);
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.widgetWithText(TextButton, 'Link'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).last, 'caves');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Caves').last);
+    await tester.pumpAndSettle();
+    final typeField = find.byWidgetPredicate(
+      (w) => w is TextField && w.decoration?.labelText == 'Type',
+    );
+    await tester.enterText(typeField, 'depends-on');
+    await tester.tap(find.widgetWithText(FilledButton, 'Create'));
+    await tester.pumpAndSettle();
+
+    final r = project.relations.single;
+    expect(r.type, 'depends-on');
+    expect(r.from.artifact, a.id);
+    expect(project.require(r.to.artifact).title, 'Caves');
+    // The relations panel shows it.
+    expect(find.text('depends-on'), findsOneWidget);
+  });
+
+  testWidgets('the questions tab lists questions', (tester) async {
+    final root = project.createArtifact(title: 'World');
+    project.createArtifact(
+      title: 'How big is a region?',
+      parent: root.id,
+      status: ArtifactStatus.question,
+    );
+    await pumpApp(tester);
+    await tester.tap(find.text('Questions'));
+    await tester.pumpAndSettle();
+    expect(find.text('How big is a region?'), findsOneWidget);
+    expect(find.text('in World'), findsOneWidget);
+  });
+
+  testWidgets('tree drops move before, after and inside', (tester) async {
+    final x = project.createArtifact(title: 'X');
+    final y = project.createArtifact(title: 'Y');
+    final z = project.createArtifact(title: 'Z');
+    await pumpApp(tester);
+
+    ws.moveRelative(z.id, x.id, 'before');
+    expect(project.children(null).map((a) => a.title), ['Z', 'X', 'Y']);
+    ws.moveRelative(z.id, y.id, 'after');
+    expect(project.children(null).map((a) => a.title), ['X', 'Y', 'Z']);
+    ws.moveRelative(z.id, x.id, 'inside');
+    expect(project.children(x.id).map((a) => a.title), ['Z']);
+    ws.moveRelative(x.id, z.id, 'inside');
+    expect(errors.single, contains('inside itself'));
+
+    await tester.pumpAndSettle();
+    expect(find.text('Z'), findsOneWidget, reason: 'parent auto-expanded on drop');
+  });
+
+  testWidgets('external changes on disk show up', (tester) async {
+    final a = project.createArtifact(title: 'Doc', body: 'Before\n');
+    await pumpApp(tester);
+    ws.open(a.id);
+    await tester.pumpAndSettle();
+
+    // Another process (an agent through MCP) edits the file.
+    final before = ws.revision;
+    await tester.runAsync(() async {
+      Project.open(project.root).updateArtifact(a.id, body: 'After the agent\n');
+      for (var i = 0; i < 40 && ws.revision == before; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      }
+    });
+    // The watcher's debounce timer may live in the test's fake time.
+    for (var i = 0; i < 5 && ws.revision == before; i++) {
+      await tester.pump(const Duration(milliseconds: 200));
+    }
+    await tester.pumpAndSettle();
+    expect(find.text('After the agent', findRichText: true), findsOneWidget);
+  });
+}

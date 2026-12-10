@@ -1,0 +1,177 @@
+import 'dart:async';
+
+import 'package:brainstorm_core/brainstorm_core.dart';
+import 'package:flutter/widgets.dart';
+
+enum SidebarTab { tree, questions, parked }
+
+/// A request to bring a block into view. [serial] changes on every request,
+/// so asking for the same block twice still scrolls.
+class FocusRequest {
+  const FocusRequest(this.artifact, this.anchor, this.serial);
+  final String artifact;
+  final String anchor;
+  final int serial;
+}
+
+/// UI state around an open [Project]: selection, history, tree expansion,
+/// and live reload when the folder changes on disk (e.g. an agent edited it).
+///
+/// Every mutation goes through [mutate], which reports [ProjectException]s
+/// via [onError] instead of throwing into widget code.
+class Workspace extends ChangeNotifier {
+  Workspace(this.project, {required this.onError}) {
+    _watch = project.watch().listen((_) => _reloadFromDisk());
+  }
+
+  final Project project;
+  final void Function(String message) onError;
+  late final StreamSubscription<void> _watch;
+
+  String? _selected;
+  String? get selected => _selected;
+
+  final _back = <String>[];
+  final _forward = <String>[];
+  bool get canGoBack => _back.isNotEmpty;
+  bool get canGoForward => _forward.isNotEmpty;
+
+  FocusRequest? _focus;
+  FocusRequest? get focus => _focus;
+  int _focusSerial = 0;
+
+  SidebarTab _tab = SidebarTab.tree;
+  SidebarTab get tab => _tab;
+  set tab(SidebarTab value) {
+    _tab = value;
+    notifyListeners();
+  }
+
+  final expanded = <String>{};
+
+  /// Bumped on every change, so widgets can cheaply tell the data moved.
+  int revision = 0;
+
+  Artifact? get current => _selected == null ? null : project.artifact(_selected!);
+
+  void open(String id, {String? anchor, bool record = true}) {
+    if (project.artifact(id) == null) {
+      onError('That artifact no longer exists.');
+      return;
+    }
+    if (record && _selected != null && _selected != id) {
+      _back.add(_selected!);
+      _forward.clear();
+    }
+    _selected = id;
+    reveal(id);
+    _focus = anchor == null ? null : FocusRequest(id, anchor, ++_focusSerial);
+    notifyListeners();
+  }
+
+  void back() {
+    if (_back.isEmpty) return;
+    if (_selected != null) _forward.add(_selected!);
+    _selected = _back.removeLast();
+    _focus = null;
+    reveal(_selected!);
+    notifyListeners();
+  }
+
+  void forward() {
+    if (_forward.isEmpty) return;
+    if (_selected != null) _back.add(_selected!);
+    _selected = _forward.removeLast();
+    _focus = null;
+    reveal(_selected!);
+    notifyListeners();
+  }
+
+  /// Expands the tree down to [id].
+  void reveal(String id) {
+    for (final a in project.ancestors(id)) {
+      expanded.add(a.id);
+    }
+  }
+
+  void toggleExpanded(String id) {
+    if (!expanded.remove(id)) expanded.add(id);
+    notifyListeners();
+  }
+
+  /// Runs [op] on the project and refreshes listeners. Returns null (after
+  /// reporting it) if the project rejected the operation.
+  T? mutate<T>(T Function(Project project) op) {
+    try {
+      final result = op(project);
+      _changed();
+      return result;
+    } on ProjectException catch (e) {
+      onError(e.message);
+      _changed();
+      return null;
+    }
+  }
+
+  /// Moves [id] next to or into [target]. [position] is `before`, `after`
+  /// or `inside`.
+  void moveRelative(String id, String target, String position) {
+    final t = project.artifact(target);
+    if (t == null || id == target) return;
+    mutate((p) {
+      switch (position) {
+        case 'inside':
+          p.moveArtifact(id, parent: target);
+          expanded.add(target);
+        case 'after':
+          p.moveArtifact(id, parent: t.parent, after: target);
+        default:
+          final siblings = p.children(t.parent).where((s) => s.id != id).toList();
+          final index = siblings.indexWhere((s) => s.id == target);
+          if (index <= 0) {
+            p.moveArtifact(id, parent: t.parent, first: true);
+          } else {
+            p.moveArtifact(id, parent: t.parent, after: siblings[index - 1].id);
+          }
+      }
+    });
+  }
+
+  void _reloadFromDisk() {
+    final changes = project.refresh();
+    if (changes.isEmpty) return;
+    _changed();
+  }
+
+  void _changed() {
+    revision++;
+    if (_selected != null && project.artifact(_selected!) == null) {
+      _selected = null;
+    }
+    _back.removeWhere((id) => project.artifact(id) == null);
+    _forward.removeWhere((id) => project.artifact(id) == null);
+    notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _watch.cancel();
+    super.dispose();
+  }
+}
+
+class WorkspaceScope extends InheritedNotifier<Workspace> {
+  const WorkspaceScope({
+    super.key,
+    required Workspace workspace,
+    required super.child,
+  }) : super(notifier: workspace);
+
+  static Workspace of(BuildContext context) => context
+      .dependOnInheritedWidgetOfExactType<WorkspaceScope>()!
+      .notifier!;
+
+  /// For callbacks: reads the workspace without subscribing to changes.
+  static Workspace read(BuildContext context) =>
+      context.getInheritedWidgetOfExactType<WorkspaceScope>()!.notifier!;
+}

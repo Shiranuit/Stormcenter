@@ -167,18 +167,32 @@ claude -p --input-format stream-json --output-format stream-json \
 - **Chat panel:** one long-running session, with the events streamed into the UI.
 - **`@claude` in a comment:** starts a run whose prompt contains the thread, the anchored block and the artifact's neighbours (parent, children, relations). The agent replies with the `comment` tool and edits through the other tools. The app's folder watcher shows those edits live.
 
-## UI (phase 2+)
+## UI
 
-- **Tree view:** built from `parent`/`order`, with drag to move and status badges.
-- **Document view:** markdown with rendered embeds, anchored comments in the margin, a relations and backlinks panel, and "promote section" on headings. Candidate editor: `super_editor` (its nodes have ids that line up with block anchors).
-- **Whiteboard:** a custom canvas with per-node level of detail (zoomed out, cards show only a title or thumbnail). Nested boards have a "focus" mode (double-click to enter, Esc to leave) so outer and inner pan/zoom don't compete.
-- **Questions / parked view:** every `question` and `parked` artifact across the project.
-- **Platform:** Linux desktop build running through WSLg, so the app can launch `claude` from the same environment. Keep projects on the Linux filesystem, not `/mnt/c`, because inotify file watching doesn't work across that boundary.
+The app is a Linux desktop build that runs under WSLg. It shows three panes:
+
+- **Sidebar:** **Tree** (built from `parent`/`order`; drag a row above or below another to reorder, onto it to nest; right-click for new child, rename, status, move to top level, delete), **Questions** and **Parked** (every artifact with that status, grouped by top-level topic).
+- **Document:** breadcrumb, editable title, status chip, tags, and buttons for *Child*, *Link* and *Source*. The body is a list of rendered blocks:
+  - Click a block to edit its markdown in place. Ctrl+Enter or clicking away saves, Esc cancels. The block's anchor is hidden while editing and put back on save.
+  - The hover menu (⋮⋮) has *Promote to artifact*, *Link this block to…*, *Copy link to block*, *Insert text below* and *Delete block*.
+  - Embeds render inline and read-only, collapsible, with nested embeds collapsed. Clicking embedded text opens that artifact at that block.
+  - Blocks with relations show a link badge.
+  - Children the body doesn't embed or link are listed under **Inside**, so branches created from the tree or by an agent stay visible.
+  - *Source* edits the whole body as raw markdown.
+- **Relations panel:** typed relations in both directions, with the block snippet at each end (click to jump to that block, ✕ to remove), backlinks, and details.
+- **Search:** Ctrl+K (or Ctrl+P), with keyboard navigation. Alt+←/→ moves through history.
+- **Import:** files go into the current artifact or the top level, and markdown can be split into a tree by headings.
+
+**Live reload:** the app watches `items/`, `files/`, `boards/`, `relations/` and `comments/` one folder at a time, because Dart's recursive watch only reports the top level on Linux. Atomic writes arrive as moves from a temp file, so a move counts when its destination matters. An agent's edits appear within about 150 ms.
+
+**Still to come:** whiteboard canvas (phase 3), comment threads and the agent (phase 4), PDF/video/audio previews (phase 5), and undo (deletions already go to `.brainstorm/trash`).
+
+**Dev driver:** set `BRAINSTORM_DRIVE=steps.json` to script the running app (open, tab, palette, link, wait, shot, exit; see `lib/dev/driver.dart`). Combined with `xvfb-run`, this gives headless screenshots for checking UI changes.
 
 ## Phases
 
-1. **Core, importer and MCP server** (this phase).
-2. Tree view, document view, relations panel, promotion, questions view.
+1. **Core, importer and MCP server.** Done.
+2. **Tree view, document view, relations panel, promotion, questions view.** Done.
 3. Whiteboard: artifact cards, shapes, connectors becoming relations, nested boards.
 4. Comments, `@claude` mentions, chat panel.
 5. Rich media (PDF, video, audio).

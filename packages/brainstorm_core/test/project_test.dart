@@ -391,4 +391,19 @@ Intro to places.
       "The designer's 10 favourites: Something unknown",
     ]);
   });
+
+  test('watch fires for atomic writes from another process', () async {
+    final events = <void>[];
+    final sub = project
+        .watch(debounce: const Duration(milliseconds: 50))
+        .listen(events.add);
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    Project.open(project.root).createArtifact(title: 'From elsewhere');
+    for (var i = 0; i < 40 && events.isEmpty; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    }
+    await sub.cancel();
+    expect(events, isNotEmpty);
+    expect(project.refresh().artifacts, hasLength(1));
+  });
 }

@@ -120,24 +120,47 @@ class Project {
       ..threads.addAll(_threads.refresh(problems));
   }
 
+  static const _dataFolders = [
+    'items',
+    'files',
+    'boards',
+    'relations',
+    'comments',
+  ];
+
   /// Fires (debounced) whenever something in the project folder changes.
   /// Callers then [refresh] to learn what.
+  ///
+  /// Each data folder is watched on its own: recursive watching is not
+  /// reliable on Linux, where it only reports the top level.
   Stream<void> watch({Duration debounce = const Duration(milliseconds: 150)}) {
     late StreamController<void> controller;
-    StreamSubscription<FileSystemEvent>? sub;
+    final subs = <StreamSubscription<FileSystemEvent>>[];
     Timer? timer;
+
+    void onEvent(FileSystemEvent event) {
+      // Atomic writes show up as a move from a temp file, so a move counts
+      // when its destination is relevant.
+      final paths = [
+        event.path,
+        if (event is FileSystemMoveEvent) ?event.destination,
+      ];
+      if (!paths.any((path) => !p.basename(path).contains('.tmp-'))) return;
+      timer?.cancel();
+      timer = Timer(debounce, () => controller.add(null));
+    }
+
     controller = StreamController<void>(
       onListen: () {
-        sub = Directory(root).watch(recursive: true).listen((event) {
-          final rel = p.relative(event.path, from: root);
-          if (rel.startsWith('.brainstorm') || rel.contains('.tmp-')) return;
-          timer?.cancel();
-          timer = Timer(debounce, () => controller.add(null));
-        });
+        for (final folder in _dataFolders) {
+          final dir = Directory(p.join(root, folder))
+            ..createSync(recursive: true);
+          subs.add(dir.watch().listen(onEvent));
+        }
       },
       onCancel: () async {
         timer?.cancel();
-        await sub?.cancel();
+        await Future.wait(subs.map((s) => s.cancel()));
       },
     );
     return controller.stream;
@@ -478,13 +501,15 @@ class Project {
 
   // ------------------------------------------------------- blocks & promote
 
-  /// Finds a block by [anchor], [heading] title or a [snippet] of its text,
+  /// Finds a block by [anchor], [heading] title, a [snippet] of its text or
+  /// its [blockIndex] in [MarkdownDoc.blocks],
   /// and returns its anchor, adding one if needed.
   String anchorBlock(
     String id, {
     String? anchor,
     String? heading,
     String? snippet,
+    int? blockIndex,
   }) {
     final a = require(id);
     final doc = MarkdownDoc(a.body);
@@ -494,6 +519,7 @@ class Project {
       anchor: anchor,
       heading: heading,
       snippet: snippet,
+      blockIndex: blockIndex,
     );
     final result = doc.ensureAnchor(block);
     if (doc.text != a.body) {
@@ -512,6 +538,7 @@ class Project {
     String? anchor,
     String? heading,
     String? snippet,
+    int? blockIndex,
     String? title,
     ArtifactStatus status = ArtifactStatus.open,
   }) {
@@ -523,6 +550,7 @@ class Project {
       anchor: anchor,
       heading: heading,
       snippet: snippet,
+      blockIndex: blockIndex,
     );
     if (block.type == BlockType.embed) {
       throw ProjectException('That block is already an embedded artifact');
@@ -812,10 +840,16 @@ class Project {
     String? anchor,
     String? heading,
     String? snippet,
+    int? blockIndex,
   }) {
     final Block? block;
     final String what;
-    if (anchor != null) {
+    if (blockIndex != null) {
+      block = blockIndex >= 0 && blockIndex < doc.blocks.length
+          ? doc.blocks[blockIndex]
+          : null;
+      what = 'index $blockIndex';
+    } else if (anchor != null) {
       block = doc.blockByAnchor(anchor.replaceFirst('^', ''));
       what = 'anchor ^$anchor';
     } else if (heading != null) {

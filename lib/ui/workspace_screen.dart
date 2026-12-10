@@ -1,0 +1,243 @@
+import 'package:brainstorm_core/brainstorm_core.dart';
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../app/app_state.dart';
+import '../state/workspace.dart';
+import 'dialogs.dart';
+import 'document/document_view.dart';
+import 'relations_panel.dart';
+import 'sidebar.dart';
+
+class WorkspaceScreen extends StatefulWidget {
+  const WorkspaceScreen({super.key});
+
+  @override
+  State<WorkspaceScreen> createState() => _WorkspaceScreenState();
+}
+
+class _WorkspaceScreenState extends State<WorkspaceScreen> {
+  double _sidebar = 290;
+  double _panel = 320;
+  bool _showPanel = true;
+
+  @override
+  Widget build(BuildContext context) {
+    final ws = WorkspaceScope.of(context);
+    final width = MediaQuery.sizeOf(context).width;
+    final sidebar = _sidebar.clamp(200.0, width * 0.4);
+    final panel = _panel.clamp(240.0, width * 0.35);
+
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.keyK, control: true): () =>
+            showSearchPalette(context),
+        const SingleActivator(LogicalKeyboardKey.keyP, control: true): () =>
+            showSearchPalette(context),
+        const SingleActivator(LogicalKeyboardKey.arrowLeft, alt: true): ws.back,
+        const SingleActivator(LogicalKeyboardKey.arrowRight, alt: true): ws.forward,
+      },
+      child: Focus(
+        autofocus: true,
+        child: Scaffold(
+          body: Column(
+            children: [
+              _Toolbar(
+                showPanel: _showPanel,
+                onTogglePanel: () => setState(() => _showPanel = !_showPanel),
+              ),
+              const Divider(),
+              Expanded(
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    SizedBox(width: sidebar, child: const Sidebar()),
+                    _ResizeHandle(onDrag: (dx) => setState(() => _sidebar = sidebar + dx)),
+                    const Expanded(child: DocumentView()),
+                    if (_showPanel && ws.current != null) ...[
+                      _ResizeHandle(onDrag: (dx) => setState(() => _panel = panel - dx)),
+                      SizedBox(width: panel, child: const RelationsPanel()),
+                    ],
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _Toolbar extends StatelessWidget {
+  const _Toolbar({required this.showPanel, required this.onTogglePanel});
+
+  final bool showPanel;
+  final VoidCallback onTogglePanel;
+
+  @override
+  Widget build(BuildContext context) {
+    final ws = WorkspaceScope.of(context);
+    final app = AppScope.of(context);
+    final scheme = Theme.of(context).colorScheme;
+
+    return Container(
+      height: 46,
+      color: scheme.surfaceContainerLow,
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+      child: Row(
+        children: [
+          MenuAnchor(
+            builder: (context, controller, _) => TextButton(
+              onPressed: () => controller.isOpen ? controller.close() : controller.open(),
+              style: TextButton.styleFrom(foregroundColor: scheme.onSurface),
+              child: Row(
+                children: [
+                  Icon(Icons.bubble_chart_rounded, size: 18, color: scheme.primary),
+                  const SizedBox(width: 8),
+                  Text(ws.project.name, style: const TextStyle(fontWeight: FontWeight.w600)),
+                  const Icon(Icons.arrow_drop_down_rounded, size: 18),
+                ],
+              ),
+            ),
+            menuChildren: [
+              MenuItemButton(
+                leadingIcon: const Icon(Icons.folder_open_rounded, size: 18),
+                onPressed: () => openProjectFlow(context),
+                child: const Text('Open project…'),
+              ),
+              MenuItemButton(
+                leadingIcon: const Icon(Icons.add_rounded, size: 18),
+                onPressed: () => newProjectFlow(context),
+                child: const Text('New project…'),
+              ),
+              for (final path in app.settings.recentProjects.where((p) => p != ws.project.root).take(5))
+                MenuItemButton(
+                  leadingIcon: const Icon(Icons.history_rounded, size: 18),
+                  onPressed: () {
+                    final error = app.openProject(path);
+                    if (error != null) showMessage(error);
+                  },
+                  child: Text(path.split('/').last),
+                ),
+              const Divider(),
+              MenuItemButton(
+                leadingIcon: const Icon(Icons.close_rounded, size: 18),
+                onPressed: app.close,
+                child: const Text('Close project'),
+              ),
+            ],
+          ),
+          const SizedBox(width: 4),
+          IconButton(
+            tooltip: 'Back (Alt+←)',
+            iconSize: 18,
+            onPressed: ws.canGoBack ? ws.back : null,
+            icon: const Icon(Icons.arrow_back_rounded),
+          ),
+          IconButton(
+            tooltip: 'Forward (Alt+→)',
+            iconSize: 18,
+            onPressed: ws.canGoForward ? ws.forward : null,
+            icon: const Icon(Icons.arrow_forward_rounded),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Align(
+              alignment: Alignment.center,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 460),
+                child: Material(
+                  color: scheme.surfaceContainerLowest,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(8),
+                    side: BorderSide(color: scheme.outlineVariant),
+                  ),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(8),
+                    onTap: () => showSearchPalette(context),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                      child: Row(
+                        children: [
+                          Icon(Icons.search_rounded, size: 17, color: scheme.onSurfaceVariant),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text('Search', style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 13)),
+                          ),
+                          Text('Ctrl K', style: TextStyle(color: scheme.outline, fontSize: 11.5)),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          MenuAnchor(
+            builder: (context, controller, _) => FilledButton.tonalIcon(
+              onPressed: () => controller.isOpen ? controller.close() : controller.open(),
+              icon: const Icon(Icons.add_rounded, size: 18),
+              label: const Text('New'),
+            ),
+            menuChildren: [
+              MenuItemButton(
+                leadingIcon: const Icon(Icons.note_add_outlined, size: 18),
+                onPressed: () => createArtifactFlow(context),
+                child: const Text('Note at top level'),
+              ),
+              if (ws.current != null)
+                MenuItemButton(
+                  leadingIcon: const Icon(Icons.subdirectory_arrow_right_rounded, size: 18),
+                  onPressed: () => createArtifactFlow(context, parent: ws.current!.id),
+                  child: Text('Note inside "${_short(ws.current!.title)}"'),
+                ),
+              MenuItemButton(
+                leadingIcon: const Icon(Icons.dashboard_customize_outlined, size: 18),
+                onPressed: () => createArtifactFlow(context, parent: ws.current?.id, kind: ArtifactKind.board),
+                child: const Text('Whiteboard'),
+              ),
+            ],
+          ),
+          const SizedBox(width: 6),
+          IconButton(
+            tooltip: 'Import files…',
+            iconSize: 19,
+            onPressed: () => importFlow(context),
+            icon: const Icon(Icons.file_download_outlined),
+          ),
+          IconButton(
+            tooltip: showPanel ? 'Hide relations panel' : 'Show relations panel',
+            iconSize: 19,
+            isSelected: showPanel,
+            onPressed: onTogglePanel,
+            icon: const Icon(Icons.view_sidebar_outlined),
+          ),
+        ],
+      ),
+    );
+  }
+
+  static String _short(String s) => s.length > 28 ? '${s.substring(0, 27)}…' : s;
+}
+
+class _ResizeHandle extends StatelessWidget {
+  const _ResizeHandle({required this.onDrag});
+  final void Function(double dx) onDrag;
+
+  @override
+  Widget build(BuildContext context) => MouseRegion(
+    cursor: SystemMouseCursors.resizeColumn,
+    child: GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onHorizontalDragUpdate: (d) => onDrag(d.delta.dx),
+      child: SizedBox(
+        width: 5,
+        child: Center(
+          child: Container(width: 1, color: Theme.of(context).colorScheme.outlineVariant),
+        ),
+      ),
+    ),
+  );
+}
