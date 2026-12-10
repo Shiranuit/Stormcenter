@@ -812,8 +812,8 @@ Intro to places.
         final a = project.createArtifact(title: 'A');
         project.placeOnKanban(k.id, a.id, column: 'Later');
         project.setKanbanColumns(k.id, [
-          (id: null, title: 'Next'),
-          (id: null, title: 'Maybe'),
+          (id: null, title: 'Next', tag: null),
+          (id: null, title: 'Maybe', tag: null),
         ]);
         final kb = project.readKanban(k.id);
         expect(kb.columns.map((c) => c.title), ['Next', 'Maybe']);
@@ -829,6 +829,88 @@ Intro to places.
       project.placeOnKanban(k.id, a.id);
       project.deleteArtifact(a.id);
       expect(project.readKanban(k.id).columns.first.cards, isEmpty);
+    });
+
+    test('tied columns show tagged documents, within the scope', () {
+      final combat = project.createArtifact(title: 'Combat', kind: ArtifactKind.folder);
+      final inner = project.createArtifact(title: 'Weapons', kind: ArtifactKind.folder, parent: combat.id);
+      final lore = project.createArtifact(title: 'Lore', kind: ArtifactKind.folder);
+      final k = project.createArtifact(
+        title: 'Questions',
+        kind: ArtifactKind.kanban,
+        parent: combat.id,
+        kanbanTemplate: KanbanTemplate.questions,
+      );
+      final q1 = project.ask('Parry arrows?', parent: combat.id);
+      final q2 = project.ask('Two-handed parry?', parent: inner.id);
+      project.ask('Who drowned the coast?', parent: lore.id);
+      final done = project.createArtifact(title: 'Stamina cost', parent: combat.id, tags: ['decided']);
+
+      var kb = project.readKanban(k.id);
+      expect(kb.scope.folder, combat.id);
+      expect(kb.columns.map((c) => (c.title, c.tag)), [
+        ('Open', 'question'),
+        ('Answered', 'answered'),
+        ('Decided', 'decided'),
+      ]);
+      expect(kb.column('Open')!.cards, [q1.id, q2.id], reason: 'any depth, other folders left out');
+      expect(kb.column('Decided')!.cards, [done.id]);
+
+      // Answering elsewhere moves the card.
+      project.answer(q1.id);
+      kb = project.readKanban(k.id);
+      expect(kb.column('Open')!.cards, [q2.id]);
+      expect(kb.column('Answered')!.cards, [q1.id]);
+
+      // Dropping swaps the board's column tags and keeps the order.
+      project.placeOnKanban(k.id, q2.id, column: 'Answered', index: 0);
+      expect(project.require(q2.id).tags, ['answered']);
+      expect(project.readKanban(k.id).column('Answered')!.cards, [q2.id, q1.id]);
+
+      // Out of scope is refused; removing a tied card removes its tag.
+      final outside = project.createArtifact(title: 'Outside', parent: lore.id);
+      expect(
+        () => project.placeOnKanban(k.id, outside.id, column: 'Open'),
+        throwsA(isA<ProjectException>()),
+      );
+      project.removeFromKanban(k.id, done.id);
+      expect(project.require(done.id).tags, isEmpty);
+      expect(project.readKanban(k.id).column('Decided')!.cards, isEmpty);
+    });
+
+    test('hand-placed cards win; tying and untying keep the cards', () {
+      final k = project.createArtifact(title: 'K', kind: ArtifactKind.kanban);
+      final a = project.createArtifact(title: 'A', tags: ['question']);
+      final b = project.createArtifact(title: 'B');
+      project.setKanbanColumns(k.id, [
+        (id: 'Now', title: 'Now', tag: null),
+        (id: null, title: 'Open', tag: '#question'),
+      ]);
+      expect(project.readKanban(k.id).column('Open')!.cards, [a.id]);
+
+      project.placeOnKanban(k.id, a.id, column: 'Now');
+      var kb = project.readKanban(k.id);
+      expect(kb.column('Now')!.cards, [a.id], reason: 'placed by hand');
+      expect(kb.column('Open')!.cards, isEmpty);
+      expect(project.require(a.id).tags, ['question'], reason: 'a plain column leaves tags alone');
+
+      project.placeOnKanban(k.id, b.id, column: 'Now');
+      project.setKanbanColumns(k.id, [(id: 'Now', title: 'Now', tag: 'urgent'), (id: 'Open', title: 'Open', tag: 'question')]);
+      expect(project.require(b.id).tags, ['urgent'], reason: 'tying tags the cards');
+      expect(project.readKanban(k.id).column('Now')!.cards, [a.id, b.id]);
+
+      project.setKanbanColumns(k.id, [(id: 'Now', title: 'Now', tag: null)]);
+      expect(project.readKanban(k.id).column('Now')!.cards, [a.id, b.id], reason: 'untying keeps them by hand');
+      expect(
+        () => project.setKanbanColumns(k.id, [(id: null, title: 'X', tag: 'q'), (id: null, title: 'Y', tag: 'q')]),
+        throwsA(isA<ProjectException>()),
+      );
+
+      // Renaming a tag follows into the columns.
+      project.setKanbanColumns(k.id, [(id: 'Now', title: 'Now', tag: 'urgent')]);
+      project.renameTag('urgent', 'hot');
+      expect(project.readKanban(k.id).columns.single.tag, 'hot');
+      expect(project.readKanban(k.id).columns.single.cards, [a.id, b.id]);
     });
   });
 }

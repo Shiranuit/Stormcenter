@@ -192,7 +192,7 @@ A stdio server. Before every call it reloads only the files whose mtime changed,
 | Questions | `ask_question` (about a document or block, in its folder), `answer_question` (write the answer, point at a document that answers it, or both), `reopen_question` |
 | Tags | `list_tags` (counts and colours), `set_tag_color` |
 | Boards | `read_board`, `place_on_board`, `connect_on_board`, `update_board_nodes`, `remove_from_board` |
-| Kanban | `read_kanban`, `place_on_kanban` (add or move a card: column and position), `remove_from_kanban`, `set_kanban_columns` |
+| Kanban | `read_kanban`, `place_on_kanban` (add or move a card: column and position; into a tied column it swaps the tags), `remove_from_kanban`, `set_kanban_columns` (`"Open #question"` ties a column), `set_kanban_scope`; `create_artifact` takes a Kanban `template` |
 
 Comments the agent writes are authored `claude`.
 
@@ -242,8 +242,10 @@ The app is a Linux desktop build that runs under WSLg. Its layout:
 - **Kanban** (Kanban artifacts):
   - Columns scroll horizontally. Double-click a title to rename it, and use the ⋯ menu to add or delete a column.
   - Drag cards between and within columns; the insertion line shows where a card will land. Tree rows can be dropped in to add cards.
-  - "Add card" creates a new document (in the Kanban's folder) or adds an existing artifact.
-  - Cards show their state tag, title, the first paragraph, folder, tags, and open threads. Right-click to toggle built-in tags or remove a card.
+  - A column can be tied to a tag (column menu: *Tie to a tag…* / *Untie*). It then shows every document with that tag, and its tag chip sits next to its title. When a board has tied columns, a bar above them sets what they draw from: a folder (at any depth) and/or a tag.
+  - New Kanbans start from a template: *Priorities* (Now / Next / Later), *Questions* (Open / Answered / Decided, tied, showing the folder it is created in) or *Empty*.
+  - "Add card" creates a new document (in the folder the board shows, else the Kanban's own folder) or adds an existing artifact.
+  - Cards show their state tag, title, the first paragraph, folder, tags, and open threads. Right-click to toggle built-in tags or remove a card (from a tied column, that removes its tag).
   - Kanbans embedded in documents or placed on whiteboards show a compact column summary.
 - **Editing markdown:** block editing and *Source* use re_editor, a code editor. It has markdown highlighting, line numbers (in Source), find/replace (Ctrl+F) and line moves (Alt+↑/↓), and it stays fast on long documents. Ctrl+Enter, Ctrl+S and Esc are reserved from its own bindings. When the `code` CLI is on PATH, a *VS Code* button opens the artifact's file in VS Code (through WSL remote), and saving there live-reloads in the app.
 - **Media:** PDFs open in a full viewer (pdfrx, PDFium bundled). Video and audio play inline (video_player through fvp/libmdk, software decoding, because hardware-decoder probing crashes under WSL).
@@ -317,6 +319,11 @@ A document lives in exactly one folder. It can sit on any number of whiteboards 
 
 For a tied column, `order` only ranks cards: membership comes from the tag. A plain column lists its `cards`.
 
+As built (`Project.readKanban` resolves the tied columns, so the app and the agent see the same cards):
+- A card placed by hand in a plain column stays there, even if it carries a column tag. Moving it to a plain column leaves its tags alone.
+- Newly tagged documents join the bottom of their tied column. A document outside the scope folder can't be dropped into a tied column, and a scope tag is added on drop.
+- Nothing disappears when columns change: tying a plain column tags its cards, untying keeps the current cards by hand, and deleting a plain column moves its cards to the first plain column left. Renaming a tag follows into columns and scope. **Done.**
+
 ### The whiteboard as the main surface
 
 - **No home board.** It's too early to know how people will work, so the app opens nothing at first and you open a board yourself. Folders, tags, search and Kanbans stay in the sidebar.
@@ -357,7 +364,7 @@ For a tied column, `order` only ranks cards: membership comes from the tag. A pl
 
 1. Model: `document` kind, folders-only containment, status as tags with the built-in tags. Core, MCP, importer and app all change together. **Done.**
 2. Ask and Answer, and the question page. **Done.**
-3. Kanbans tied to tags, with scope and templates.
+3. Kanbans tied to tags, with scope and templates. **Done.**
 4. Whiteboard as the main surface: card tags and colours, comment pins.
 5. Dragging blocks out of document cards on whiteboards.
 
