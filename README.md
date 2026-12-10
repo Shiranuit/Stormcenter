@@ -1,6 +1,6 @@
 # Brainstorm
 
-A local tool for brainstorming that doesn't flatten thinking: ideas branch into a tree, link to each other with typed relations, get parked or marked as open questions, and get promoted from a section into their own page. A local Claude Code agent works on the same files through MCP.
+A local tool for brainstorming that doesn't flatten thinking: ideas branch into a tree, link to each other with typed relations, get parked or marked as open questions, get promoted from a section into their own page, and get laid out on whiteboards that can nest. A local Claude Code agent works on the same files through MCP: mention `@claude` in a comment or chat with it in the side panel.
 
 Design and file format: [`docs/DESIGN.md`](docs/DESIGN.md).
 
@@ -8,9 +8,19 @@ Design and file format: [`docs/DESIGN.md`](docs/DESIGN.md).
 
 - `lib/`: the Flutter app (Linux desktop).
 - `packages/brainstorm_core/`: the pure Dart model, the markdown importer and the MCP server. See its [README](packages/brainstorm_core/README.md).
+- `tool/install.sh`: builds and installs the app for the current user.
 - `brainstorm/`: the original flat notes of the game brainstorm.
 
-## Run
+## Install
+
+```sh
+tool/install.sh            # release build into ~/.local/share/brainstorm, launcher in ~/.local/bin
+brainstorm [project-folder]
+```
+
+Brainstorm also appears in the app menu (and through WSLg, in the Windows Start menu). The Claude features use your local `claude` CLI and its login.
+
+## Run from source
 
 ```sh
 flutter run -d linux -a /path/to/project      # or: open/create a project from the home screen

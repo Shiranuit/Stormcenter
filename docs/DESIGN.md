@@ -17,10 +17,15 @@ When you brainstorm in flat markdown files, every new question becomes a buried 
 ## Repository layout
 
 ```
-brainstorm/                     Flutter app (UI), phase 2+
-packages/brainstorm_core/       pure Dart: model, file format, operations
+lib/                            Flutter app (Linux desktop)
+  state/workspace.dart          open project, selection, history, undo, live reload
+  agent/agent_service.dart      Claude Code runs (chat and @claude comments)
+  ui/                           tree, documents, whiteboard, side panel, media
+  dev/driver.dart               scripted UI driver for headless screenshots
+packages/brainstorm_core/       pure Dart: model, file format, operations, undo journal
   bin/brainstorm_import.dart    markdown importer CLI
   bin/brainstorm_mcp.dart       stdio MCP server CLI
+tool/install.sh                 release build + per-user install
 docs/DESIGN.md                  this file
 ```
 
@@ -35,6 +40,8 @@ my-project/
   relations/<id>.json                   one file per typed relation
   comments/<id>.json                    one file per comment thread
   .brainstorm/trash/                    deleted artifacts and their files (recoverable)
+  .brainstorm/mcp.json                  MCP config the app hands to Claude Code
+  .brainstorm/agent/                    chat history and per-run logs (stream-json)
 ```
 
 Each relation and each comment thread gets its own file, so the app and an agent writing at the same moment don't overwrite each other's changes.
@@ -155,49 +162,70 @@ A stdio server. Before every call it reloads only the files whose mtime changed,
 
 Comments the agent writes are authored `claude`.
 
-### Agent runs from the app (phase 4)
+### Agent runs from the app
 
-The app launches the local CLI in streaming mode with the project's MCP server attached:
+`lib/agent/agent_service.dart` runs the local CLI once per request, with only the project's MCP server:
 
 ```
-claude -p --input-format stream-json --output-format stream-json \
-       --mcp-config <project>/.brainstorm/mcp.json [--resume <session>]
+claude -p "<prompt>" --output-format stream-json --verbose \
+       --mcp-config <project>/.brainstorm/mcp.json --strict-mcp-config \
+       --allowedTools mcp__brainstorm --disallowedTools Bash Edit Write NotebookEdit \
+       --append-system-prompt "<how to work in Brainstorm>" [--resume <session>]
 ```
 
-- **Chat panel:** one long-running session, with the events streamed into the UI.
-- **`@claude` in a comment:** starts a run whose prompt contains the thread, the anchored block and the artifact's neighbours (parent, children, relations). The agent replies with the `comment` tool and edits through the other tools. The app's folder watcher shows those edits live.
+- The brainstorm tools are pre-approved. Shell and direct file edits are disallowed, so every change goes through `brainstorm_core`, stays consistent, and shows up live. Read-only file tools stay available.
+- **Chat (Claude tab):** each message runs `--resume` on the conversation's session, prefixed with the artifact being viewed (the "About: …" chip turns this off). Tool calls are listed as they happen, and `[[id|Title]]` links in replies are clickable. History and the session id are kept in `.brainstorm/agent/chat.json`.
+- **`@claude` in a comment:** starts a separate run whose prompt holds the thread, the anchored block and the artifact id. Claude acts with the tools, then replies in the thread through `comment`. The thread shows "Claude is working on it…" with a Stop button. Failures are posted to the thread.
+- **The MCP server binary** comes from `$BRAINSTORM_MCP` (the installed launcher sets it), or is compiled from this repository into `~/.local/share/brainstorm/bin` on first use and rebuilt when the sources are newer.
+- `$BRAINSTORM_AGENT_MODEL` picks a model, and `$BRAINSTORM_CLAUDE` the CLI path. Every run's raw event stream is logged under `.brainstorm/agent/logs/`.
 
 ## UI
 
-The app is a Linux desktop build that runs under WSLg. It shows three panes:
+The app is a Linux desktop build that runs under WSLg. Its layout:
 
-- **Sidebar:** **Tree** (built from `parent`/`order`; drag a row above or below another to reorder, onto it to nest; right-click for new child, rename, status, move to top level, delete), **Questions** and **Parked** (every artifact with that status, grouped by top-level topic).
+- **Toolbar:** project menu (open, new, recent, close), back/forward, undo/redo, search, New, Import, and a toggle for the side panel.
+- **Sidebar:**
+  - **Tree:** built from `parent`/`order`. Drag a row above or below another to reorder, or onto it to nest. Right-click for new note or board inside, rename, status, move to top level, and delete. Rows also drag onto whiteboards.
+  - **Questions** and **Parked:** every artifact with that status, grouped by top-level topic.
 - **Document:** breadcrumb, editable title, status chip, tags, and buttons for *Child*, *Link* and *Source*. The body is a list of rendered blocks:
   - Click a block to edit its markdown in place. Ctrl+Enter or clicking away saves, Esc cancels. The block's anchor is hidden while editing and put back on save.
-  - The hover menu (⋮⋮) has *Promote to artifact*, *Link this block to…*, *Copy link to block*, *Insert text below* and *Delete block*.
-  - Embeds render inline and read-only, collapsible, with nested embeds collapsed. Clicking embedded text opens that artifact at that block.
-  - Blocks with relations show a link badge.
+  - The hover menu (⋮⋮) has *Promote to artifact*, *Link this block to…*, *Copy link to block*, *Comment on this block*, *Insert text below* and *Delete block*.
+  - Embeds render inline, collapsible, with nested embeds collapsed. Embedded boards show a fitted preview, PDFs their first page, and video and audio a player. Clicking embedded text opens that artifact at that block.
+  - Blocks show a badge for relations and one for open comment threads.
   - Children the body doesn't embed or link are listed under **Inside**, so branches created from the tree or by an agent stay visible.
   - *Source* edits the whole body as raw markdown.
-- **Relations panel:** typed relations in both directions, with the block snippet at each end (click to jump to that block, ✕ to remove), backlinks, and details.
+- **Whiteboard** (board artifacts):
+  - **View:** wheel zooms around the cursor, and dragging the background pans (also middle or right drag).
+  - **Select:** shift-drag draws a selection rectangle, and Ctrl+A selects everything.
+  - **Edit:** drag to move, use the corner handle to resize, and Del to remove from the board (the artifact itself stays).
+  - **Tools:** new note (created as a child of the board), add an existing artifact, sticky, text, rectangle, ellipse and diamond. Double-clicking the background drops a sticky.
+  - **Double-click** edits a node's text, opens an artifact, or enters a nested board.
+  - **Connect:** drag a selected node's ⊕ handle onto another node. Between two artifacts this creates a relation (solid line), whose type you can change from the selection bar. Other connectors are dashed and visual only. Double-click a connector to label it.
+  - **Cards:** notes show their markdown and collapse to a title when zoomed out. Images, PDFs (first page), video (first frame) and nested boards always render.
+  - **Nested boards:** each has its own viewport, saved in the parent node's `view`. Double-click (or the selection bar) to enter one and pan, zoom or edit inside it. Esc or clicking outside leaves.
+- **Media:** PDFs open in a full viewer (pdfrx, PDFium bundled). Video and audio play inline (video_player through fvp/libmdk, software decoding, because hardware-decoder probing crashes under WSL).
+- **Side panel:** **Links** (typed relations in both directions with the block snippet at each end, backlinks, details), **Comments** (threads on the page or a block; reply, resolve or reopen; `@claude`), and **Claude** (chat).
 - **Search:** Ctrl+K (or Ctrl+P), with keyboard navigation. Alt+←/→ moves through history.
 - **Import:** files go into the current artifact or the top level, and markdown can be split into a tree by headings.
 
+**Undo:** every app action is one transaction in `brainstorm_core`'s journal, which records the previous bytes of each file it touches (writes, renames, moves to trash, copied imports). Ctrl+Z, Ctrl+Shift+Z and Ctrl+Y act on the project unless a text field has focus. Claude works in another process and isn't journaled. If a file in the step being undone has changed since, the undo is refused and history is cleared, so the agent's work is never silently overwritten.
+
 **Live reload:** the app watches `items/`, `files/`, `boards/`, `relations/` and `comments/` one folder at a time, because Dart's recursive watch only reports the top level on Linux. Atomic writes arrive as moves from a temp file, so a move counts when its destination matters. An agent's edits appear within about 150 ms.
 
-**Still to come:** whiteboard canvas (phase 3), comment threads and the agent (phase 4), PDF/video/audio previews (phase 5), and undo (deletions already go to `.brainstorm/trash`).
-
-**Dev driver:** set `BRAINSTORM_DRIVE=steps.json` to script the running app (open, tab, palette, link, wait, shot, exit; see `lib/dev/driver.dart`). Combined with `xvfb-run`, this gives headless screenshots for checking UI changes.
+**Dev driver:** set `BRAINSTORM_DRIVE=steps.json` to script the running app (open, tab, panel, palette, link, comment, chat, waitAgent, wait, shot, exit; see `lib/dev/driver.dart`). Combined with `xvfb-run`, this gives headless screenshots for checking UI changes.
 
 ## Phases
 
 1. **Core, importer and MCP server.** Done.
 2. **Tree view, document view, relations panel, promotion, questions view.** Done.
-3. Whiteboard: artifact cards, shapes, connectors becoming relations, nested boards.
-4. Comments, `@claude` mentions, chat panel.
-5. Rich media (PDF, video, audio).
+3. **Whiteboard:** artifact cards, shapes, connectors becoming relations, nested boards. Done.
+4. **Comments, `@claude` mentions, chat panel.** Done.
+5. **Rich media (PDF, video, audio).** Done.
+6. **Undo/redo and a per-user install.** Done.
 
 ## Open questions
 
 - Connector ↔ relation policy (provisional rule above).
 - Whether board edges between artifacts should appear automatically on every board where both ends are placed.
+- Whether agent changes should be undoable too: Claude could open a transaction through MCP, or project folders could be git repositories with an auto-commit per run.
+- PDF text for the agent (today the LLM reads text and images only, by design).
