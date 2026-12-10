@@ -108,7 +108,7 @@ Promoting a block or heading section:
 2. replaces the section in the source with `![[newId|Title]]`,
 3. retargets every relation or comment thread that pointed at an anchor inside the moved text.
 
-Read with embeds expanded, the source looks the same as before. A promoted **list item** leaves a link (`- [[newId|Title]]`) instead of an embed, so the list stays a list, and `asLink` leaves a link for any block (for dragging a block out on a whiteboard).
+Read with embeds expanded, the source looks the same as before. A promoted **list item** leaves a link (`- [[newId|Title]]`) instead of an embed, so the list stays a list, and `asLink` leaves a link for any block (for dragging a block out on a whiteboard). A short one-line block is all title, so its new document starts with an empty body.
 
 ### Importing flat markdown
 
@@ -236,6 +236,7 @@ The app is a Linux desktop build that runs under WSLg. Its layout:
   - **Edit:** drag to move, use the corner handle to resize, and Del to remove from the board (the artifact itself stays).
   - **Right-click** a card for Open, *Ask a question about it* (the question lands beside it, connected by its `questions` relation), *Comment on it…* (a thread on that document), its comments, tags and *Remove*. Right-click a sticky, shape or text, or an empty spot, for *Comment here* (a thread pinned there), new document or sticky.
   - **Cards** show their tag chips and a badge with their open threads. Their accent is the colour set on the card (selection bar swatches; stored as the node's `color`, this board only), else the colour of the first tag.
+  - **Drag a block out:** a selected document card shows a ⋮⋮ handle beside each block. Dragging one out onto the board (`Project.promoteOntoBoard`) makes it a document in the source's folder, leaves a link in the source, and puts the new card where it was dropped, connected to its source by an `expands` relation. A heading takes its section. One undo step.
   - **Pinned comments** are bubbles that follow their node (or stay at their point); clicking one opens it in the Comments panel. A removed node leaves its threads pinned where it was.
   - **Tools:** new document (created in the board's folder), add an existing artifact, sticky, text, rectangle, ellipse and diamond. Double-clicking the background drops a sticky.
   - **Double-click** edits a node's text, opens an artifact, or enters a nested board.
@@ -369,7 +370,7 @@ As built (`Project.readKanban` resolves the tied columns, so the app and the age
 2. Ask and Answer, and the question page. **Done.**
 3. Kanbans tied to tags, with scope and templates. **Done.**
 4. Whiteboard as the main surface: card tags and colours, comment pins. **Done.**
-5. Dragging blocks out of document cards on whiteboards.
+5. Dragging blocks out of document cards on whiteboards. **Done.**
 
 ### Settled
 
@@ -386,7 +387,7 @@ As built (`Project.readKanban` resolves the tied columns, so the app and the age
 6. **Undo/redo and a per-user install.** Done.
 7. **Kanban boards for prioritising, and a code editor for markdown (plus Open in VS Code).** Done.
 8. **Folders, one creation dialog with a place picker, quick questions linked to documents, coloured and searchable tags.** Done.
-9. **The redesign** (see *Next: the redesign*). Planned.
+9. **The redesign** (see *Next: the redesign*). Done.
 
 ## Open questions
 

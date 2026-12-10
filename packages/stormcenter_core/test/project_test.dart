@@ -497,6 +497,50 @@ Text about beacons.
       expect(project.thread(onNode.id)!.pin!.node, sticky.id, reason: 'undo restores the pin');
     });
 
+    test('dragging a block out of a card makes a linked document beside it', () {
+      final folder = project.createArtifact(title: 'Combat', kind: ArtifactKind.folder);
+      final board = project.createArtifact(title: 'Board', kind: ArtifactKind.board, parent: folder.id);
+      final doc = project.createArtifact(
+        title: 'Parry',
+        parent: folder.id,
+        body: 'Intro line.\n\n## Timing\n\nA tight window.\n\nPerfect parries refund stamina. ^pp01\n',
+      );
+      final card = project.placeOnBoard(board.id, [
+        BoardNode(id: '', type: BoardNodeType.artifact, artifact: doc.id, x: 0, y: 0),
+      ]).single;
+      project.comment(artifactId: doc.id, anchor: 'pp01', author: 'user', body: 'Too generous?');
+
+      final out = project.promoteOntoBoard(board.id, card.id, blockIndex: 1, x: 400, y: 50);
+      expect(out.document.title, 'Timing');
+      expect(out.document.parent, folder.id);
+      expect(out.document.body, 'A tight window.\n\nPerfect parries refund stamina. ^pp01\n');
+      expect(project.require(doc.id).body, 'Intro line.\n\n[[${out.document.id}|Timing]]\n');
+      expect((out.node.x, out.node.y), (400, 50));
+
+      final r = project.relations.single;
+      expect((r.type, r.from.artifact, r.to.artifact), ('expands', out.document.id, doc.id));
+      expect(project.readBoard(board.id).edges.single.relation, r.id);
+      expect(project.threadsFor(out.document.id), hasLength(1), reason: 'threads inside the block follow it');
+
+      final sticky = project.placeOnBoard(board.id, [BoardNode(id: '', type: BoardNodeType.sticky, text: 'x')]).single;
+      expect(
+        () => project.promoteOntoBoard(board.id, sticky.id, blockIndex: 0, x: 0, y: 0),
+        throwsA(isA<ProjectException>()),
+      );
+    });
+
+    test('a short one-line block becomes a title with an empty body', () {
+      final doc = project.createArtifact(title: 'Doc', body: 'Fire spreads fast. ^fs01\n\nA longer paragraph that goes well past the eight words of a title.\n');
+      final t = project.comment(artifactId: doc.id, anchor: 'fs01', author: 'user', body: 'How fast?');
+      final short = project.promote(doc.id, blockIndex: 0, asLink: true);
+      expect((short.title, short.body), ('Fire spreads fast.', ''));
+      expect((project.thread(t.id)!.artifact, project.thread(t.id)!.anchor), (short.id, null));
+
+      final long = project.promote(doc.id, snippet: 'A longer paragraph');
+      expect(long.title, 'A longer paragraph that goes well past the');
+      expect(long.body, 'A longer paragraph that goes well past the eight words of a title.\n');
+    });
+
     test('a connector can stand for an existing relation', () {
       final board = project.createArtifact(title: 'Board', kind: ArtifactKind.board);
       final doc = project.createArtifact(title: 'Doc');

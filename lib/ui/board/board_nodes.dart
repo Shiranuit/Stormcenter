@@ -30,6 +30,18 @@ Color? namedColor(String? name) => stickyColors[name];
 Color? cardAccent(Project project, BoardNode node, Artifact a) =>
     namedColor(node.color) ?? (a.tags.isEmpty ? null : tagColor(project, a.tags.first));
 
+/// A block being dragged out of a document card ([nodeId]) on a board.
+class BlockDrag {
+  const BlockDrag({required this.nodeId, required this.artifactId, required this.blockIndex, required this.body});
+  final String nodeId;
+  final String artifactId;
+  final int blockIndex;
+
+  /// The document's body when the drag started: [blockIndex] only means
+  /// something while it is unchanged.
+  final String body;
+}
+
 /// Content of a board node at world size (the canvas scales it).
 class BoardNodeView extends StatelessWidget {
   const BoardNodeView({
@@ -44,7 +56,15 @@ class BoardNodeView extends StatelessWidget {
     required this.nestedFocused,
     required this.onNestedViewChanged,
     required this.onExitNested,
+    this.blockHandles = false,
+    this.onBlockPointerDown,
   });
+
+  /// Show a drag handle beside each block of a document card.
+  final bool blockHandles;
+
+  /// Called when a press lands on a block handle, before the canvas sees it.
+  final VoidCallback? onBlockPointerDown;
 
   final BoardNode node;
   final double zoom;
@@ -63,7 +83,8 @@ class BoardNodeView extends StatelessWidget {
     switch (node.type) {
       case BoardNodeType.artifact:
         return _ArtifactCard(node: node, zoom: zoom, depth: depth, ancestors: ancestors,
-            nestedFocused: nestedFocused, onNestedViewChanged: onNestedViewChanged, onExitNested: onExitNested);
+            nestedFocused: nestedFocused, onNestedViewChanged: onNestedViewChanged, onExitNested: onExitNested,
+            blockHandles: blockHandles, onBlockPointerDown: onBlockPointerDown);
       case BoardNodeType.sticky:
         final color = namedColor(node.color) ?? stickyColors['yellow']!;
         return Container(
@@ -224,6 +245,8 @@ class _ArtifactCard extends StatelessWidget {
     required this.nestedFocused,
     required this.onNestedViewChanged,
     required this.onExitNested,
+    this.blockHandles = false,
+    this.onBlockPointerDown,
   });
 
   final BoardNode node;
@@ -233,6 +256,8 @@ class _ArtifactCard extends StatelessWidget {
   final bool nestedFocused;
   final void Function(BoardViewport view) onNestedViewChanged;
   final VoidCallback onExitNested;
+  final bool blockHandles;
+  final VoidCallback? onBlockPointerDown;
 
   @override
   Widget build(BuildContext context) {
@@ -370,7 +395,7 @@ class _ArtifactCard extends StatelessWidget {
             : Center(child: Icon(Icons.broken_image_outlined, color: scheme.outline));
       case ArtifactKind.document:
         body = Padding(
-          padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
+          padding: const EdgeInsets.fromLTRB(6, 0, 12, 10),
           child: ShaderMask(
             shaderCallback: (r) => const LinearGradient(
               begin: Alignment.topCenter,
@@ -382,11 +407,7 @@ class _ArtifactCard extends StatelessWidget {
             child: OverflowBox(
               alignment: Alignment.topLeft,
               maxHeight: double.infinity,
-              child: MarkdownView(
-                source: _preview(a.body),
-                titleOf: (id) => ws.project.artifact(id)?.title,
-                onWikiLink: (id, anchor) {},
-              ),
+              child: _blocks(ws.project, a, scheme),
             ),
           ),
         );
@@ -448,12 +469,100 @@ class _ArtifactCard extends StatelessWidget {
     );
   }
 
+  /// The body block by block (as far as a card can show), each with a drag
+  /// handle in the left gutter when [blockHandles] is on.
+  Widget _blocks(Project project, Artifact a, ColorScheme scheme) {
+    final doc = MarkdownDoc(a.body);
+    final rows = <Widget>[];
+    var shown = 0;
+    for (var i = 0; i < doc.blocks.length && shown < 1600; i++) {
+      final b = doc.blocks[i];
+      final text = doc.blockText(b);
+      shown += text.length;
+      final draggable = blockHandles && b.type != BlockType.embed && b.type != BlockType.rule;
+      rows.add(
+        Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            SizedBox(
+              width: 22,
+              child: draggable
+                  ? Listener(
+                      onPointerDown: (_) => onBlockPointerDown?.call(),
+                      child: Draggable<BlockDrag>(
+                        data: BlockDrag(nodeId: node.id, artifactId: a.id, blockIndex: i, body: a.body),
+                        dragAnchorStrategy: pointerDragAnchorStrategy,
+                        feedback: _BlockFeedback(text: withoutAnchors(text)),
+                        child: MouseRegion(
+                          cursor: SystemMouseCursors.grab,
+                          child: Tooltip(
+                            message: b.type == BlockType.heading
+                                ? 'Drag this section out onto the board'
+                                : 'Drag this block out onto the board',
+                            child: Padding(
+                              padding: const EdgeInsets.only(right: 2),
+                              child: Icon(Icons.drag_indicator_rounded, size: 20, color: scheme.onSurfaceVariant),
+                            ),
+                          ),
+                        ),
+                      ),
+                    )
+                  : null,
+            ),
+            Expanded(
+              child: IgnorePointer(
+                child: MarkdownView(
+                  source: _preview(text),
+                  titleOf: (id) => project.artifact(id)?.title,
+                  onWikiLink: (id, anchor) {},
+                ),
+              ),
+            ),
+          ],
+          ),
+        ),
+      );
+    }
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: rows);
+  }
+
   /// First part of a body, with embeds shown as their titles.
   static String _preview(String body) {
     final text = body.length > 1600 ? body.substring(0, 1600) : body;
     return text.replaceAllMapped(
       RegExp(r'^\s*!\[\[([a-z0-9]+)(?:\|([^\]]*))?\]\]\s*$', multiLine: true),
       (m) => '- [[${m[1]}${m[2] == null ? '' : '|${m[2]}'}]]',
+    );
+  }
+}
+
+class _BlockFeedback extends StatelessWidget {
+  const _BlockFeedback({required this.text});
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Material(
+      elevation: 6,
+      color: scheme.surfaceContainerLowest,
+      borderRadius: BorderRadius.circular(8),
+      child: Container(
+        width: 240,
+        padding: const EdgeInsets.all(10),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: scheme.primary),
+        ),
+        child: Text(
+          text.trim(),
+          maxLines: 4,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(fontSize: 13, color: scheme.onSurface),
+        ),
+      ),
     );
   }
 }

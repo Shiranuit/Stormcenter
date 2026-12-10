@@ -86,6 +86,10 @@ class BoardCanvasState extends State<BoardCanvas> {
   /// The current press is a right-click (a menu unless it pans).
   bool _secondary = false;
 
+  /// The current press landed on a block handle of a document card: the
+  /// handle drags the block, so the canvas leaves the press alone.
+  bool _blockPress = false;
+
   Duration? _lastDownTime;
   Offset? _lastDownPos;
   MouseCursor _cursor = SystemMouseCursors.basic;
@@ -582,6 +586,39 @@ class BoardCanvasState extends State<BoardCanvas> {
     }
   }
 
+  /// A block dragged out of a document card and dropped at [global]: it
+  /// becomes its own document there (dropping it back on its card does
+  /// nothing).
+  void _dropBlock(BlockDrag drag, Offset global) {
+    final box = context.findRenderObject() as RenderBox?;
+    final source = _board?.node(drag.nodeId);
+    if (box == null || source == null) return;
+    final world = _toWorld(box.globalToLocal(global));
+    if (_worldRect(source).contains(world)) return;
+    if (_ws.project.artifact(drag.artifactId)?.body != drag.body) {
+      _ws.onError('The document changed while you were dragging. Try again.');
+      return;
+    }
+    final out = _ws.mutate(
+      label: 'Drag a block out',
+      (p) => p.promoteOntoBoard(
+        widget.boardId,
+        drag.nodeId,
+        blockIndex: drag.blockIndex,
+        x: (world.dx - 140).roundToDouble(),
+        y: (world.dy - 30).roundToDouble(),
+      ),
+    );
+    if (out == null) return;
+    setState(() {
+      _selected
+        ..clear()
+        ..add(out.node.id);
+      _selectedEdge = null;
+    });
+    widget.onStateChanged?.call();
+  }
+
   /// Bubbles for the open threads pinned on this board, in screen space.
   List<Widget> _pins(Board board, ColorScheme scheme) {
     final out = <Widget>[];
@@ -651,6 +688,10 @@ class BoardCanvasState extends State<BoardCanvas> {
   void _onPointerDown(PointerDownEvent e) {
     final board = _board;
     if (board == null) return;
+    if (_blockPress) {
+      _blockPress = false;
+      return;
+    }
     final local = e.localPosition;
     final world = _toWorld(local);
     if (_insideInteractiveChild(world)) return;
@@ -950,7 +991,8 @@ class BoardCanvasState extends State<BoardCanvas> {
                       width: n.w,
                       height: n.h,
                       child: IgnorePointer(
-                        ignoring: _editing != n.id && _focusedNested != n.id,
+                        // A card with block handles takes presses on them.
+                        ignoring: _editing != n.id && _focusedNested != n.id && !_handlesOn(n, single, ws),
                         child: BoardNodeView(
                           node: n,
                           zoom: _zoom,
@@ -962,6 +1004,8 @@ class BoardCanvasState extends State<BoardCanvas> {
                           nestedFocused: _focusedNested == n.id,
                           onNestedViewChanged: (v) => _nestedViewChanged(n.id, v),
                           onExitNested: _exitNested,
+                          blockHandles: _handlesOn(n, single, ws),
+                          onBlockPointerDown: () => _blockPress = true,
                         ),
                       ),
                     ),
@@ -1026,41 +1070,54 @@ class BoardCanvasState extends State<BoardCanvas> {
           return IgnorePointer(child: ClipRect(child: canvas));
         }
 
-        return DragTarget<String>(
-          onWillAcceptWithDetails: (d) => d.data != widget.boardId,
-          onAcceptWithDetails: (d) {
-            final box = context.findRenderObject() as RenderBox?;
-            if (box == null) return;
-            placeArtifact(d.data, world: _toWorld(box.globalToLocal(d.offset)));
-          },
-          builder: (context, candidates, _) => Stack(
-            children: [
-              Positioned.fill(child: ClipRect(child: interactiveCanvas)),
-              if (candidates.isNotEmpty)
-                Positioned.fill(
-                  child: IgnorePointer(
-                    child: Container(
-                      decoration: BoxDecoration(
-                        border: Border.all(color: scheme.primary, width: 2),
-                        color: scheme.primary.withValues(alpha: 0.04),
+        // Blocks dragged out of document cards, and artifacts from the tree.
+        return DragTarget<BlockDrag>(
+          onAcceptWithDetails: (d) => _dropBlock(d.data, d.offset),
+          builder: (context, _, _) => DragTarget<String>(
+            onWillAcceptWithDetails: (d) => d.data != widget.boardId,
+            onAcceptWithDetails: (d) {
+              final box = context.findRenderObject() as RenderBox?;
+              if (box == null) return;
+              placeArtifact(d.data, world: _toWorld(box.globalToLocal(d.offset)));
+            },
+            builder: (context, candidates, _) => Stack(
+              children: [
+                Positioned.fill(child: ClipRect(child: interactiveCanvas)),
+                if (candidates.isNotEmpty)
+                  Positioned.fill(
+                    child: IgnorePointer(
+                      child: Container(
+                        decoration: BoxDecoration(
+                          border: Border.all(color: scheme.primary, width: 2),
+                          color: scheme.primary.withValues(alpha: 0.04),
+                        ),
                       ),
                     ),
                   ),
-                ),
-              if (widget.depth == 0) ..._pins(board, scheme),
-              ..._selectionBar(scheme),
-              if (widget.depth > 0)
-                Positioned(
-                  right: 8,
-                  top: 8,
-                  child: _NestedBadge(onExit: widget.onExit),
-                ),
-            ],
+                if (widget.depth == 0) ..._pins(board, scheme),
+                ..._selectionBar(scheme),
+                if (widget.depth > 0)
+                  Positioned(
+                    right: 8,
+                    top: 8,
+                    child: _NestedBadge(onExit: widget.onExit),
+                  ),
+              ],
+            ),
           ),
         );
       },
     );
   }
+
+  /// Whether node [n] shows drag handles on its blocks: a document card,
+  /// selected on its own, on an interactive top-level board.
+  bool _handlesOn(BoardNode n, BoardNode? single, Workspace ws) =>
+      widget.depth == 0 &&
+      widget.interactive &&
+      single?.id == n.id &&
+      _editing == null &&
+      ws.project.artifact(n.artifact ?? '')?.kind == ArtifactKind.document;
 
   List<Widget> _selectionBar(ColorScheme scheme) {
     final board = _board!;
