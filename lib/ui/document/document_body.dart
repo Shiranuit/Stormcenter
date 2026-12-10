@@ -9,6 +9,7 @@ import 'package:re_editor/re_editor.dart';
 
 import '../board/board_screen.dart';
 import '../editor/markdown_editor.dart';
+import '../kanban/kanban_screen.dart';
 import '../media.dart';
 import '../../state/workspace.dart';
 import '../dialogs.dart';
@@ -744,6 +745,9 @@ class EmbeddedBody extends StatelessWidget {
     final children = <Widget>[];
     if (artifact.kind == ArtifactKind.board) {
       children.add(BoardPreview(artifact: artifact, ancestors: ancestors));
+    }
+    if (artifact.kind == ArtifactKind.kanban) {
+      children.add(KanbanPreview(kanbanId: artifact.id));
     }
     final media = artifact.file == null ? null : p.join(ws.project.root, artifact.file!);
     if (media != null && File(media).existsSync()) {

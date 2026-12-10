@@ -37,6 +37,7 @@ my-project/
   items/<slug>--<id>.md                 one file per artifact (every kind)
   files/<id>.<ext>                      payload of image / pdf / video / audio / file artifacts
   boards/<id>.board.json                payload of whiteboard artifacts
+  boards/<id>.kanban.json               payload of Kanban artifacts
   relations/<id>.json                   one file per typed relation
   comments/<id>.json                    one file per comment thread
   .brainstorm/trash/                    deleted artifacts and their files (recoverable)
@@ -54,7 +55,7 @@ Every artifact, whatever its kind, is a markdown file with YAML frontmatter. For
 ---
 id: "k3m9x2ab"
 title: "Culture regions"
-kind: note            # note | board | image | pdf | video | audio | file
+kind: note            # note | board | kanban | image | pdf | video | audio | file
 parent: "a1b2c3d4"    # null for top level: the tree is built from this field
 order: 3.0            # sort key among siblings (fractional, so inserting never renumbers)
 status: open          # open | question | parked | decided | dropped
@@ -146,6 +147,22 @@ A whiteboard is an artifact with `kind: board`. Its payload is `boards/<id>.boar
 - An `artifact` node renders that artifact: a markdown card, an image, a PDF page, a player, or **another board** with its own `view` (pan and zoom inside the node). Nested boards are rendered with a depth limit and cycle detection.
 - **Connector policy (provisional):** an edge between two `artifact` nodes creates a real relation (`related` unless a type is given) and records its id in `relation`. Edges that touch free shapes or text are just drawing. Deleting the edge deletes the relation it created. Because `relation` is optional, this rule can change without a migration.
 
+### Kanban boards
+
+A Kanban is an artifact with `kind: kanban`. It is for prioritising: columns left to right, and cards top to bottom by priority. Its payload is `boards/<id>.kanban.json`:
+
+```json
+{ "version": 1,
+  "columns": [
+    { "id": "c1a2b3", "title": "Now",   "cards": ["k3m9x2ab", "p0q1r2s3"] },
+    { "id": "c4d5e6", "title": "Next",  "cards": [] },
+    { "id": "c7f8g9", "title": "Later", "cards": ["zz11yy22"] } ] }
+```
+
+- Each card is a reference to an artifact, and an artifact appears at most once per Kanban. Several Kanbans can prioritise the same ideas differently.
+- Deleting an artifact removes its cards. Dropping a column moves its cards to the first remaining column.
+- New boards start with Now / Next / Later.
+
 ## Agent integration
 
 ### MCP server (`brainstorm_mcp --project <dir>`)
@@ -159,6 +176,7 @@ A stdio server. Before every call it reloads only the files whose mtime changed,
 | Structure | `promote`, `anchor_block`, `link`, `unlink`, `list_relations` |
 | Comments | `list_threads`, `comment`, `resolve_thread` |
 | Boards | `read_board`, `place_on_board`, `connect_on_board`, `update_board_nodes`, `remove_from_board` |
+| Kanban | `read_kanban`, `place_on_kanban` (add or move a card: column and position), `remove_from_kanban`, `set_kanban_columns` |
 
 Comments the agent writes are authored `claude`.
 
@@ -203,6 +221,13 @@ The app is a Linux desktop build that runs under WSLg. Its layout:
   - **Connect:** drag a selected node's ⊕ handle onto another node. Between two artifacts this creates a relation (solid line), whose type you can change from the selection bar. Other connectors are dashed and visual only. Double-click a connector to label it.
   - **Cards:** notes show their markdown and collapse to a title when zoomed out. Images, PDFs (first page), video (first frame) and nested boards always render.
   - **Nested boards:** each has its own viewport, saved in the parent node's `view`. Double-click (or the selection bar) to enter one and pan, zoom or edit inside it. Esc or clicking outside leaves.
+- **Kanban** (Kanban artifacts):
+  - Columns scroll horizontally. Double-click a title to rename it, and use the ⋯ menu to add or delete a column.
+  - Drag cards between and within columns; the insertion line shows where a card will land. Tree rows can be dropped in to add cards.
+  - "Add card" creates a new note (a child of the Kanban) or adds an existing artifact.
+  - Cards show status, title, the first paragraph, parent, tags, and counts of children and open threads. Right-click to change status or remove a card.
+  - Kanbans embedded in documents or placed on whiteboards show a compact column summary.
+- **Editing markdown:** block editing and *Source* use re_editor, a code editor. It has markdown highlighting, line numbers (in Source), find/replace (Ctrl+F) and line moves (Alt+↑/↓), and it stays fast on long documents. Ctrl+Enter, Ctrl+S and Esc are reserved from its own bindings. When the `code` CLI is on PATH, a *VS Code* button opens the artifact's file in VS Code (through WSL remote), and saving there live-reloads in the app.
 - **Media:** PDFs open in a full viewer (pdfrx, PDFium bundled). Video and audio play inline (video_player through fvp/libmdk, software decoding, because hardware-decoder probing crashes under WSL).
 - **Side panel:** **Links** (typed relations in both directions with the block snippet at each end, backlinks, details), **Comments** (threads on the page or a block; reply, resolve or reopen; `@claude`), and **Claude** (chat).
 - **Search:** Ctrl+K (or Ctrl+P), with keyboard navigation. Alt+←/→ moves through history.
@@ -212,7 +237,7 @@ The app is a Linux desktop build that runs under WSLg. Its layout:
 
 **Live reload:** the app watches `items/`, `files/`, `boards/`, `relations/` and `comments/` one folder at a time, because Dart's recursive watch only reports the top level on Linux. Atomic writes arrive as moves from a temp file, so a move counts when its destination matters. An agent's edits appear within about 150 ms.
 
-**Dev driver:** set `BRAINSTORM_DRIVE=steps.json` to script the running app (open, tab, panel, palette, link, comment, chat, waitAgent, wait, shot, exit; see `lib/dev/driver.dart`). Combined with `xvfb-run`, this gives headless screenshots for checking UI changes.
+**Dev driver:** set `BRAINSTORM_DRIVE=steps.json` to script the running app (open, tab, panel, palette, link, tap on visible text, comment, chat, waitAgent, undo, wait, shot, exit; see `lib/dev/driver.dart`). Combined with `xvfb-run`, this gives headless screenshots for checking UI changes.
 
 ## Phases
 
@@ -222,6 +247,7 @@ The app is a Linux desktop build that runs under WSLg. Its layout:
 4. **Comments, `@claude` mentions, chat panel.** Done.
 5. **Rich media (PDF, video, audio).** Done.
 6. **Undo/redo and a per-user install.** Done.
+7. **Kanban boards for prioritising, and a code editor for markdown (plus Open in VS Code).** Done.
 
 ## Open questions
 

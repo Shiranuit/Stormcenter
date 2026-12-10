@@ -6,6 +6,7 @@ import 'package:dart_mcp/server.dart';
 import 'package:path/path.dart' as p;
 
 import 'board.dart';
+import 'kanban.dart';
 import 'markdown.dart';
 import 'model.dart';
 import 'project.dart';
@@ -106,11 +107,13 @@ base class BrainstormMcpServer extends MCPServer with ToolsSupport {
     (
       Tool(
         name: 'create_artifact',
-        description: 'Creates a note or a whiteboard.',
+        description: 'Creates a note, a whiteboard or a Kanban board.',
         inputSchema: Schema.object(
           properties: {
             'title': Schema.string(),
-            'kind': Schema.string(description: 'note (default) or board.'),
+            'kind': Schema.string(
+              description: 'note (default), board (whiteboard) or kanban (prioritisation columns).',
+            ),
             'parent': Schema.string(
               description: 'Parent artifact id; omit for top level.',
             ),
@@ -344,6 +347,67 @@ base class BrainstormMcpServer extends MCPServer with ToolsSupport {
     ),
     (
       Tool(
+        name: 'read_kanban',
+        description:
+            'Columns of a Kanban board (left to right) with their cards in '
+            'order; each card is an artifact.',
+        inputSchema: Schema.object(
+          properties: {'id': Schema.string()},
+          required: ['id'],
+        ),
+        annotations: ToolAnnotations(readOnlyHint: true),
+      ),
+      _readKanban,
+    ),
+    (
+      Tool(
+        name: 'place_on_kanban',
+        description:
+            'Adds an artifact as a card, or moves its card: into a column '
+            '(id or title; default the first) at a position (0 = top; '
+            'default the bottom). Order within a column is priority.',
+        inputSchema: Schema.object(
+          properties: {
+            'kanban': Schema.string(),
+            'artifact': Schema.string(),
+            'column': Schema.string(),
+            'position': Schema.int(),
+          },
+          required: ['kanban', 'artifact'],
+        ),
+      ),
+      _placeOnKanban,
+    ),
+    (
+      Tool(
+        name: 'remove_from_kanban',
+        description: 'Removes a card (the artifact itself is kept).',
+        inputSchema: Schema.object(
+          properties: {'kanban': Schema.string(), 'artifact': Schema.string()},
+          required: ['kanban', 'artifact'],
+        ),
+      ),
+      _removeFromKanban,
+    ),
+    (
+      Tool(
+        name: 'set_kanban_columns',
+        description:
+            'Sets the columns, left to right, by title (pass existing titles '
+            'or ids to keep their cards; cards of dropped columns move to the '
+            'first column).',
+        inputSchema: Schema.object(
+          properties: {
+            'kanban': Schema.string(),
+            'columns': Schema.list(items: Schema.string()),
+          },
+          required: ['kanban', 'columns'],
+        ),
+      ),
+      _setKanbanColumns,
+    ),
+    (
+      Tool(
         name: 'read_board',
         description: 'Nodes and connectors of a whiteboard, with positions.',
         inputSchema: Schema.object(
@@ -548,9 +612,12 @@ base class BrainstormMcpServer extends MCPServer with ToolsSupport {
     final b = StringBuffer()..write(_header(a));
     final content = <Content>[];
     switch (a.kind) {
-      case ArtifactKind.note || ArtifactKind.board:
+      case ArtifactKind.note || ArtifactKind.board || ArtifactKind.kanban:
         if (a.kind == ArtifactKind.board) {
           b.writeln('(whiteboard: use read_board for its content)');
+        }
+        if (a.kind == ArtifactKind.kanban) {
+          b.writeln('(Kanban: use read_kanban for its columns)');
         }
       case ArtifactKind.image:
         final file = File(p.join(project.root, a.file!));
@@ -591,9 +658,9 @@ base class BrainstormMcpServer extends MCPServer with ToolsSupport {
 
   CallToolResult _create(Map<String, Object?> args) {
     final kindName = _optString(args, 'kind') ?? 'note';
-    if (kindName != 'note' && kindName != 'board') {
+    if (!const {'note', 'board', 'kanban'}.contains(kindName)) {
       throw _ArgumentError(
-        'kind must be note or board (use import_file for media)',
+        'kind must be note, board or kanban (use import_file for media)',
       );
     }
     final parent = _optString(args, 'parent');
@@ -768,6 +835,50 @@ base class BrainstormMcpServer extends MCPServer with ToolsSupport {
   }
 
   // --------------------------------------------------------------- boards
+
+  String _kanbanText(String id, Kanban k) {
+    final b = StringBuffer('# ${project.require(id).title} [$id]\n');
+    for (final c in k.columns) {
+      b.writeln('\n## ${c.title} {${c.id}} (${c.cards.length})');
+      for (final card in c.cards) {
+        final a = project.artifact(card);
+        b.writeln(a == null ? '- missing artifact $card' : '  ${_line(a)}');
+      }
+    }
+    return b.toString();
+  }
+
+  CallToolResult _readKanban(Map<String, Object?> args) {
+    final id = _string(args, 'id');
+    return _text(_kanbanText(id, project.readKanban(id)));
+  }
+
+  CallToolResult _placeOnKanban(Map<String, Object?> args) {
+    final id = _string(args, 'kanban');
+    final k = project.placeOnKanban(
+      id,
+      _string(args, 'artifact'),
+      column: _optString(args, 'column'),
+      index: _optInt(args, 'position'),
+    );
+    return _text(_kanbanText(id, k));
+  }
+
+  CallToolResult _removeFromKanban(Map<String, Object?> args) {
+    final id = _string(args, 'kanban');
+    return _text(
+      _kanbanText(id, project.removeFromKanban(id, _string(args, 'artifact'))),
+    );
+  }
+
+  CallToolResult _setKanbanColumns(Map<String, Object?> args) {
+    final id = _string(args, 'kanban');
+    final k = project.setKanbanColumns(id, [
+      for (final c in _optStrings(args, 'columns') ?? const <String>[])
+        (id: c, title: c),
+    ]);
+    return _text(_kanbanText(id, k));
+  }
 
   CallToolResult _readBoard(Map<String, Object?> args) {
     final id = _string(args, 'id');
@@ -1001,7 +1112,7 @@ class _ArgumentError implements Exception {
 }
 
 const _statusList = 'open, question, parked, decided or dropped.';
-const _kindList = 'note, board, image, pdf, video, audio or file.';
+const _kindList = 'note, board, kanban, image, pdf, video, audio or file.';
 
 String _string(Map<String, Object?> args, String key) {
   final value = args[key];

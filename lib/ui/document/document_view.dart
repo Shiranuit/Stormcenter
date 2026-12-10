@@ -8,6 +8,7 @@ import 'package:re_editor/re_editor.dart';
 
 import '../board/board_screen.dart';
 import '../editor/markdown_editor.dart';
+import '../kanban/kanban_screen.dart';
 import '../media.dart';
 
 import '../../state/workspace.dart';
@@ -127,6 +128,16 @@ class _DocumentViewState extends State<DocumentView> {
       );
     }
 
+    if (a.kind == ArtifactKind.kanban) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(padding: const EdgeInsets.symmetric(horizontal: 16), child: header),
+          Expanded(child: KanbanScreen(key: ValueKey('kanban-${a.id}'), kanbanId: a.id)),
+        ],
+      );
+    }
+
     if (a.kind == ArtifactKind.board) {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -180,7 +191,7 @@ class _DocumentViewState extends State<DocumentView> {
     switch (a.kind) {
       case ArtifactKind.note:
         return null;
-      case ArtifactKind.board:
+      case ArtifactKind.board || ArtifactKind.kanban:
         return null;
       case ArtifactKind.image:
         if (file == null || !file.existsSync()) {

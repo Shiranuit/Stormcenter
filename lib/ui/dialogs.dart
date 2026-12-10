@@ -405,7 +405,11 @@ Future<void> createArtifactFlow(
   final ws = WorkspaceScope.read(context);
   final title = await promptText(
     context,
-    title: kind == ArtifactKind.board ? 'New whiteboard' : 'New note',
+    title: switch (kind) {
+      ArtifactKind.board => 'New whiteboard',
+      ArtifactKind.kanban => 'New Kanban',
+      _ => 'New note',
+    },
     hint: 'Title',
     action: 'Create',
   );

@@ -320,6 +320,10 @@ class AgentService extends ChangeNotifier {
       'comment' => 'Commented',
       'place_on_board' => 'Placed on a board',
       'connect_on_board' => 'Connected on a board',
+      'read_kanban' => 'Read a Kanban',
+      'place_on_kanban' => 'Moved a card',
+      'remove_from_kanban' => 'Removed a card',
+      'set_kanban_columns' => 'Changed Kanban columns',
       _ => short.replaceAll('_', ' '),
     };
     return subject == null ? verb : '$verb: $subject';

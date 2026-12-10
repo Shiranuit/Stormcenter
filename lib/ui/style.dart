@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 IconData kindIcon(ArtifactKind kind) => switch (kind) {
   ArtifactKind.note => Icons.notes_rounded,
   ArtifactKind.board => Icons.dashboard_outlined,
+  ArtifactKind.kanban => Icons.view_kanban_outlined,
   ArtifactKind.image => Icons.image_outlined,
   ArtifactKind.pdf => Icons.picture_as_pdf_outlined,
   ArtifactKind.video => Icons.movie_outlined,

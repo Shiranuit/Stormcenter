@@ -386,6 +386,7 @@ class _ArtifactTreeState extends State<ArtifactTree> {
       items: [
         item('note', Icons.note_add_outlined, 'New note inside'),
         item('board', Icons.dashboard_customize_outlined, 'New whiteboard inside'),
+        item('kanban', Icons.view_kanban_outlined, 'New Kanban inside'),
         const PopupMenuDivider(),
         item('rename', Icons.edit_outlined, 'Rename…'),
         for (final s in ArtifactStatus.values)
@@ -402,6 +403,8 @@ class _ArtifactTreeState extends State<ArtifactTree> {
         await createArtifactFlow(context, parent: a.id);
       case 'board':
         await createArtifactFlow(context, parent: a.id, kind: ArtifactKind.board);
+      case 'kanban':
+        await createArtifactFlow(context, parent: a.id, kind: ArtifactKind.kanban);
       case 'rename':
         final title = await promptText(context, title: 'Rename', initial: a.title, action: 'Rename');
         if (title != null && title.trim().isNotEmpty) {

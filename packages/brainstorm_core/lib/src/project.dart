@@ -10,6 +10,7 @@ import 'board.dart';
 import 'frontmatter.dart';
 import 'ids.dart';
 import 'journal.dart';
+import 'kanban.dart';
 import 'markdown.dart';
 import 'model.dart';
 
@@ -420,6 +421,20 @@ class Project {
       a.file = 'boards/${a.id}.board.json';
       _writeBoardFile(a.file!, Board());
     }
+    if (kind == ArtifactKind.kanban) {
+      a.file = 'boards/${a.id}.kanban.json';
+      _journalled(
+        p.join(root, a.file!),
+        _prettyJson.convert(
+          Kanban(
+            columns: [
+              for (final title in Kanban.defaultColumns)
+                KanbanColumn(id: 'c${newId(5)}', title: title),
+            ],
+          ).toJson(),
+        ),
+      );
+    }
     _saveArtifact(a, touch: false);
     return a;
   }
@@ -596,6 +611,16 @@ class Project {
         (e) => gone.contains(e.from) || gone.contains(e.to),
       );
       writeBoard(board.id, data);
+    }
+    for (final k in artifacts.where((x) => x.kind == ArtifactKind.kanban)) {
+      final data = readKanban(k.id);
+      var changed = false;
+      for (final c in data.columns) {
+        final before = c.cards.length;
+        c.cards.removeWhere(ids.contains);
+        changed |= c.cards.length != before;
+      }
+      if (changed) writeKanban(k.id, data);
     }
     final dangling = [
       for (final x in artifacts)
@@ -960,6 +985,115 @@ class Project {
       }
     }
     writeBoard(boardId, board);
+  }
+
+  // --------------------------------------------------------------- kanban
+
+  Kanban readKanban(String id) {
+    final a = require(id);
+    if (a.kind != ArtifactKind.kanban || a.file == null) {
+      throw ProjectException('"${a.title}" is not a Kanban board');
+    }
+    final file = File(p.join(root, a.file!));
+    if (!file.existsSync()) return Kanban();
+    return Kanban.fromJson((jsonDecode(file.readAsStringSync()) as Map).cast());
+  }
+
+  void writeKanban(String id, Kanban kanban) {
+    final a = require(id);
+    if (a.kind != ArtifactKind.kanban) {
+      throw ProjectException('"${a.title}" is not a Kanban board');
+    }
+    a.file ??= 'boards/${a.id}.kanban.json';
+    _journalled(p.join(root, a.file!), _prettyJson.convert(kanban.toJson()));
+    _saveArtifact(a);
+  }
+
+  /// Puts [artifactId] in [column] (id or title; the first column when
+  /// null) at [index] (the end when null), moving it if it is already on
+  /// the board.
+  Kanban placeOnKanban(
+    String kanbanId,
+    String artifactId, {
+    String? column,
+    int? index,
+  }) {
+    final kanban = readKanban(kanbanId);
+    if (artifactId == kanbanId) {
+      throw ProjectException('A Kanban cannot contain itself');
+    }
+    require(artifactId);
+    if (kanban.columns.isEmpty) {
+      kanban.columns.add(
+        KanbanColumn(id: 'c${newId(5)}', title: Kanban.defaultColumns.first),
+      );
+    }
+    final target = column == null
+        ? kanban.columns.first
+        : kanban.column(column) ??
+              (throw ProjectException('No column "$column" on this Kanban'));
+    final from = kanban.columnOf(artifactId);
+    var at = index ?? target.cards.length;
+    if (from != null) {
+      final old = from.cards.indexOf(artifactId);
+      from.cards.removeAt(old);
+      if (identical(from, target) && old < at) at--;
+    }
+    target.cards.insert(at.clamp(0, target.cards.length), artifactId);
+    writeKanban(kanbanId, kanban);
+    return kanban;
+  }
+
+  Kanban removeFromKanban(String kanbanId, String artifactId) {
+    final kanban = readKanban(kanbanId);
+    for (final c in kanban.columns) {
+      c.cards.remove(artifactId);
+    }
+    writeKanban(kanbanId, kanban);
+    return kanban;
+  }
+
+  /// Replaces the column list: existing columns are matched by id (or
+  /// title) and keep their cards; cards of dropped columns move to the
+  /// first column.
+  Kanban setKanbanColumns(
+    String kanbanId,
+    List<({String? id, String title})> columns,
+  ) {
+    if (columns.isEmpty) {
+      throw ProjectException('A Kanban needs at least one column');
+    }
+    final kanban = readKanban(kanbanId);
+    final next = <KanbanColumn>[];
+    final used = <KanbanColumn>{};
+    for (final spec in columns) {
+      final existing =
+          (spec.id == null ? null : kanban.column(spec.id!)) ??
+          kanban.column(spec.title);
+      if (existing != null && used.add(existing)) {
+        existing.title = spec.title.trim().isEmpty
+            ? existing.title
+            : spec.title.trim();
+        next.add(existing);
+      } else {
+        next.add(
+          KanbanColumn(
+            id: 'c${newId(5)}',
+            title: spec.title.trim().isEmpty ? 'Untitled' : spec.title.trim(),
+          ),
+        );
+      }
+    }
+    for (final dropped in kanban.columns.where((c) => !used.contains(c))) {
+      next.first.cards.addAll(
+        dropped.cards.where((id) => !next.any((c) => c.cards.contains(id))),
+      );
+    }
+    kanban.columns
+      ..clear()
+      ..addAll(next);
+    writeKanban(kanbanId, kanban);
+    return kanban;
   }
 
   // ------------------------------------------------------------- internals

@@ -617,4 +617,72 @@ Intro to places.
     expect(child.order, isNot(1));
     expect(child.order, lessThan(2));
   });
+
+  group('kanban', () {
+    test('cards move between columns and keep priority order', () {
+      final k = project.createArtifact(
+        title: 'Priorities',
+        kind: ArtifactKind.kanban,
+      );
+      expect(project.readKanban(k.id).columns.map((c) => c.title), [
+        'Now',
+        'Next',
+        'Later',
+      ]);
+      final a = project.createArtifact(title: 'A');
+      final b = project.createArtifact(title: 'B');
+      final c = project.createArtifact(title: 'C');
+      project.placeOnKanban(k.id, a.id);
+      project.placeOnKanban(k.id, b.id);
+      project.placeOnKanban(k.id, c.id, column: 'next');
+      project.placeOnKanban(k.id, b.id, index: 0);
+      expect(project.readKanban(k.id).column('Now')!.cards, [b.id, a.id]);
+      project.placeOnKanban(k.id, a.id, column: 'Next', index: 0);
+      final kb = project.readKanban(k.id);
+      expect(kb.column('Now')!.cards, [b.id]);
+      expect(kb.column('Next')!.cards, [a.id, c.id]);
+    });
+
+    test('moving down within a column lands where asked', () {
+      final k = project.createArtifact(title: 'K', kind: ArtifactKind.kanban);
+      final ids = [
+        for (final t in ['1', '2', '3']) project.createArtifact(title: t).id,
+      ];
+      for (final id in ids) {
+        project.placeOnKanban(k.id, id);
+      }
+      project.placeOnKanban(k.id, ids[0], index: 2);
+      expect(project.readKanban(k.id).columns.first.cards, [
+        ids[1],
+        ids[0],
+        ids[2],
+      ]);
+    });
+
+    test(
+      'columns can be renamed, reordered and dropped without losing cards',
+      () {
+        final k = project.createArtifact(title: 'K', kind: ArtifactKind.kanban);
+        final a = project.createArtifact(title: 'A');
+        project.placeOnKanban(k.id, a.id, column: 'Later');
+        project.setKanbanColumns(k.id, [
+          (id: null, title: 'Next'),
+          (id: null, title: 'Maybe'),
+        ]);
+        final kb = project.readKanban(k.id);
+        expect(kb.columns.map((c) => c.title), ['Next', 'Maybe']);
+        expect(kb.columns.first.cards, [
+          a.id,
+        ], reason: 'cards of dropped columns move to the first');
+      },
+    );
+
+    test('deleting an artifact removes its card', () {
+      final k = project.createArtifact(title: 'K', kind: ArtifactKind.kanban);
+      final a = project.createArtifact(title: 'A');
+      project.placeOnKanban(k.id, a.id);
+      project.deleteArtifact(a.id);
+      expect(project.readKanban(k.id).columns.first.cards, isEmpty);
+    });
+  });
 }

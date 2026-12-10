@@ -7,6 +7,7 @@ import 'package:path/path.dart' as p;
 
 import '../../state/workspace.dart';
 import '../document/markdown_view.dart';
+import '../kanban/kanban_screen.dart';
 import '../media.dart';
 import '../style.dart';
 import 'board_canvas.dart';
@@ -256,7 +257,7 @@ class _ArtifactCard extends StatelessWidget {
 
     // Zoomed far out, a title reads better than unreadable content.
     // Only text gets unreadable; images, PDFs and boards still show.
-    final compact = a.kind == ArtifactKind.note && (node.w * zoom < 150 || node.h * zoom < 70);
+    final compact = (a.kind == ArtifactKind.note || a.kind == ArtifactKind.kanban) && (node.w * zoom < 150 || node.h * zoom < 70);
     final header = Padding(
       padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
       child: Row(
@@ -334,6 +335,8 @@ class _ArtifactCard extends StatelessWidget {
             ),
           ),
         );
+      case ArtifactKind.kanban:
+        body = Padding(padding: const EdgeInsets.all(4), child: KanbanPreview(kanbanId: a.id, maxCards: 6));
       case ArtifactKind.pdf when a.file != null:
         body = PdfThumbnail(path: p.join(ws.project.root, a.file!));
       case ArtifactKind.video when a.file != null:

@@ -286,6 +286,11 @@ class _Toolbar extends StatelessWidget {
                 ),
                 child: const Text('Whiteboard'),
               ),
+              MenuItemButton(
+                leadingIcon: const Icon(Icons.view_kanban_outlined, size: 18),
+                onPressed: () => createArtifactFlow(context, parent: ws.current?.id, kind: ArtifactKind.kanban),
+                child: const Text('Kanban'),
+              ),
             ],
           ),
           const SizedBox(width: 6),

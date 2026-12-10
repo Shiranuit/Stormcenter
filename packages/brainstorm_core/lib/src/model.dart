@@ -1,6 +1,7 @@
 enum ArtifactKind {
   note,
   board,
+  kanban,
   image,
   pdf,
   video,
