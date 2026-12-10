@@ -82,6 +82,29 @@ void main() {
     expect(project.require(a.id).body, '1 two two\n');
   });
 
+  test('a thread can quote the words it is about, in its block', () {
+    final a = project.createArtifact(title: 'A', body: 'Beacons light up the hills. ^b1\n');
+    final t = project.comment(
+      artifactId: a.id,
+      anchor: 'b1',
+      quote: '  light up  ',
+      author: 'user',
+      body: 'how far?',
+    );
+    expect(t.quote, 'light up');
+    expect(Project.open(project.root).thread(t.id)!.quote, 'light up');
+
+    // Replies keep the quote; a quote without a block is refused.
+    project.comment(threadId: t.id, author: 'claude', body: '10 km');
+    expect(Project.open(project.root).thread(t.id)!.quote, 'light up');
+    expect(
+      () => project.comment(artifactId: a.id, quote: 'x', author: 'user', body: '?'),
+      throwsA(isA<ProjectException>()),
+    );
+    // Older files have no quote.
+    expect(project.comment(artifactId: a.id, author: 'user', body: 'page').quote, isNull);
+  });
+
   group('promote', () {
     test('a heading section becomes a child, with embed and retargeting', () {
       final src = project.createArtifact(

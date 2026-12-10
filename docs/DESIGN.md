@@ -120,12 +120,12 @@ The type is free text. Suggested types: `related`, `expands`, `questions`, `answ
 `comments/<id>.json` holds one thread anchored to an artifact, and optionally to a block anchor:
 
 ```json
-{ "id": "t...", "artifact": "k3m9x2ab", "anchor": "x81mfa", "resolved": false,
-  "created": "…",
+{ "id": "t...", "artifact": "k3m9x2ab", "anchor": "x81mfa", "quote": "visible at 10 km",
+  "resolved": false, "created": "…",
   "comments": [ { "id": "c...", "author": "user", "body": "@claude expand this", "created": "…" } ] }
 ```
 
-`author` is `user` or `claude`.
+`author` is `user` or `claude`. `quote` is optional: the words within the anchored block that the thread is about, as rendered (no markdown syntax). It needs an anchor, and it moves with the thread when the block is promoted. It is plain text rather than character offsets, so it survives edits elsewhere in the block. If the words are edited away, the thread stays on its block and the quote is just no longer highlighted.
 
 ### Whiteboards
 
@@ -207,6 +207,7 @@ The app is a Linux desktop build that runs under WSLg. Its layout:
   - **Questions** and **Parked:** every artifact with that status, grouped by top-level topic.
 - **Document:** breadcrumb, editable title, status chip, tags, and buttons for *Child*, *Link* and *Source*. The body is a list of rendered blocks:
   - Click a block to edit its markdown in place. Ctrl+Enter or clicking away saves, Esc cancels. The block's anchor is hidden while editing and put back on save.
+  - Drag to select rendered text, within a block or across several (Ctrl+C copies). While a selection exists, a comment button takes the place of the ⋮⋮ handle in the margin of the block where the selection starts. It, *Comment* in the right-click menu, and Ctrl+Alt+M open a thread on that block quoting the selected words. Quoted words are highlighted in the document. Comments and chat replies are selectable too.
   - The hover menu (⋮⋮) has *Promote to artifact*, *Link this block to…*, *Copy link to block*, *Comment on this block*, *Insert text below* and *Delete block*.
   - Embeds render inline, collapsible, with nested embeds collapsed. Embedded boards show a fitted preview, PDFs their first page, and video and audio a player. Clicking embedded text opens that artifact at that block.
   - Blocks show a badge for relations and one for open comment threads.
@@ -229,7 +230,7 @@ The app is a Linux desktop build that runs under WSLg. Its layout:
   - Kanbans embedded in documents or placed on whiteboards show a compact column summary.
 - **Editing markdown:** block editing and *Source* use re_editor, a code editor. It has markdown highlighting, line numbers (in Source), find/replace (Ctrl+F) and line moves (Alt+↑/↓), and it stays fast on long documents. Ctrl+Enter, Ctrl+S and Esc are reserved from its own bindings. When the `code` CLI is on PATH, a *VS Code* button opens the artifact's file in VS Code (through WSL remote), and saving there live-reloads in the app.
 - **Media:** PDFs open in a full viewer (pdfrx, PDFium bundled). Video and audio play inline (video_player through fvp/libmdk, software decoding, because hardware-decoder probing crashes under WSL).
-- **Side panel:** **Links** (typed relations in both directions with the block snippet at each end, backlinks, details), **Comments** (threads on the page or a block; reply, resolve or reopen; `@claude`), and **Claude** (chat).
+- **Side panel:** **Links** (typed relations in both directions with the block snippet at each end, backlinks, details), **Comments** (threads on the page, a block, or quoted words in a block; reply, resolve or reopen; `@claude`), and **Claude** (chat).
 - **Search:** Ctrl+K (or Ctrl+P), with keyboard navigation. Alt+←/→ moves through history.
 - **Import:** files go into the current artifact or the top level, and markdown can be split into a tree by headings.
 

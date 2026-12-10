@@ -65,12 +65,16 @@ class Workspace extends ChangeNotifier {
   /// Block the next new comment thread attaches to.
   String? commentAnchor;
 
+  /// Text selected in [commentAnchor]'s block that the next thread is about.
+  String? commentQuote;
+
   /// Bumped to ask the panel to show (and reveal) the comments.
   int commentRequest = 0;
 
-  void showComments({String? anchor}) {
+  void showComments({String? anchor, String? quote}) {
     _panelTab = PanelTab.comments;
     commentAnchor = anchor;
+    commentQuote = anchor == null ? null : quote;
     commentRequest++;
     notifyListeners();
   }
@@ -92,7 +96,7 @@ class Workspace extends ChangeNotifier {
       _back.add(_selected!);
       _forward.clear();
     }
-    if (_selected != id) commentAnchor = null;
+    if (_selected != id) commentAnchor = commentQuote = null;
     _selected = id;
     reveal(id);
     _focus = anchor == null ? null : FocusRequest(id, anchor, ++_focusSerial);
