@@ -5,6 +5,7 @@ import 'dart:ui' as ui;
 import 'package:stormcenter_core/stormcenter_core.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../app/app_state.dart';
@@ -23,7 +24,7 @@ final screenshotKey = GlobalKey();
 /// `{"mutate": "status:question"}`, `{"panel": "links|comments|claude"}`,
 /// `{"comment": "text", "on": "block snippet"}`, `{"chat": "message"}`,
 /// `{"tap": "visible text", "index": 0}`, `{"waitAgent": ms}`, `{"wait": ms}`, `{"shot": "out.png"}`,
-/// `{"exit": true}`.
+/// `{"profileOpen": 40}` (opens that many artifacts and prints timings), `{"exit": true}`.
 Future<void> runDriver(String scriptPath, AppState app) async {
   final steps = (jsonDecode(File(scriptPath).readAsStringSync()) as List).cast<Map>();
   await Future<void>.delayed(const Duration(milliseconds: 800));
@@ -102,6 +103,8 @@ Future<void> _run(Map<String, Object?> step, AppState app) async {
       }
     case {'tap': final String text}:
       _tapText(text, index: (step['index'] as int?) ?? 0);
+    case {'profileOpen': final int count}:
+      await _profileOpen(_ws(app), count);
     case {'undo': true}:
       _ws(app).undo();
     case {'wait': final int ms}:
@@ -153,6 +156,41 @@ void _tapText(String query, {int index = 0}) {
   final binding = GestureBinding.instance;
   binding.handlePointerEvent(PointerDownEvent(position: at, pointer: 9000));
   binding.handlePointerEvent(PointerUpEvent(position: at, pointer: 9000));
+}
+
+/// Opens [count] artifacts one after another and reports how long each
+/// takes to show (open → end of frame), and the frames' build and raster
+/// times, on stderr.
+Future<void> _profileOpen(Workspace ws, int count) async {
+  final timings = <ui.FrameTiming>[];
+  void collect(List<ui.FrameTiming> t) => timings.addAll(t);
+  SchedulerBinding.instance.addTimingsCallback(collect);
+  final ids = ws.project.artifacts.map((a) => a.id).toList()..sort();
+  final walls = <(int, String)>[];
+  for (final id in ids.take(count)) {
+    final sw = Stopwatch()..start();
+    ws.open(id);
+    await WidgetsBinding.instance.endOfFrame;
+    walls.add((sw.elapsedMilliseconds, ws.project.artifact(id)!.title));
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+  }
+  // Frame timings arrive in batches.
+  await Future<void>.delayed(const Duration(seconds: 1));
+  SchedulerBinding.instance.removeTimingsCallback(collect);
+
+  String stats(Iterable<int> ms) {
+    final l = ms.toList()..sort();
+    if (l.isEmpty) return 'n/a';
+    return 'avg ${l.reduce((a, b) => a + b) ~/ l.length} ms, median ${l[l.length ~/ 2]} ms, max ${l.last} ms';
+  }
+
+  walls.sort((a, b) => b.$1.compareTo(a.$1));
+  stderr
+    ..writeln('profileOpen: ${walls.length} opens')
+    ..writeln('  open → frame: ${stats(walls.map((w) => w.$1))}')
+    ..writeln('  build:  ${stats(timings.map((t) => t.buildDuration.inMilliseconds))}')
+    ..writeln('  raster: ${stats(timings.map((t) => t.rasterDuration.inMilliseconds))}')
+    ..writeln('  slowest: ${walls.take(5).map((w) => '${w.$1} ms "${w.$2}"').join(', ')}');
 }
 
 Future<void> _settle() async {

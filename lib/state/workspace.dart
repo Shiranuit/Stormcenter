@@ -85,6 +85,25 @@ class Workspace extends ChangeNotifier {
   /// Bumped on every change, so widgets can cheaply tell the data moved.
   int revision = 0;
 
+  /// Links into each artifact from other bodies, rebuilt once per [revision]
+  /// instead of scanning every body whenever a panel rebuilds.
+  Map<String, List<Backlink>> _backlinks = {};
+  int _backlinksRevision = -1;
+
+  List<Backlink> backlinks(String id) {
+    if (_backlinksRevision != revision) {
+      final index = <String, List<Backlink>>{};
+      for (final a in project.artifacts) {
+        for (final link in extractLinks(a.body)) {
+          if (link.target != a.id) (index[link.target] ??= []).add(Backlink(a, link));
+        }
+      }
+      _backlinks = index;
+      _backlinksRevision = revision;
+    }
+    return _backlinks[id] ?? const [];
+  }
+
   Artifact? get current => _selected == null ? null : project.artifact(_selected!);
 
   void open(String id, {String? anchor, bool record = true}) {
