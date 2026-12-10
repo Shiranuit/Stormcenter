@@ -335,30 +335,27 @@ void main() {
     expect(errors, isEmpty);
   });
 
-  testWidgets('answering a question here, with a document, and reopening it', variant: _linux, (tester) async {
+  testWidgets('marking a question answered, linking an answer, and reopening it', variant: _linux, (tester) async {
     final doc = project.createArtifact(title: 'Parry rules');
     final other = project.createArtifact(title: 'Ranged defence');
     final q = project.ask('Can you parry arrows?', about: Endpoint(doc.id));
+    project.updateArtifact(q.id, body: 'Only with a shield.\n');
     await pumpApp(tester);
     ws.open(q.id);
     await tester.pumpAndSettle();
     expect(find.text('Open question'), findsOneWidget);
     expect(find.widgetWithText(ActionChip, 'Parry rules'), findsOneWidget, reason: 'what it is about');
+    expect(find.text('Write the answer in this document, then mark it answered.'), findsOneWidget);
 
-    await tester.tap(find.text('Answer'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Write the answer here…'));
-    await tester.pumpAndSettle();
-    await tester.enterText(inDialog(find.byType(TextField)), 'Only with a shield.');
-    await tester.tap(inDialog(find.text('Answer')));
+    await tester.tap(find.text('Mark answered'));
     await tester.pumpAndSettle();
     expect(project.require(q.id).tags, [BuiltInTag.answered]);
-    expect(project.require(q.id).body, '## Answer\n\nOnly with a shield.\n');
+    expect(project.require(q.id).body, 'Only with a shield.\n', reason: 'what was written stays as it is');
     expect(find.text('Answered'), findsOneWidget);
+    expect(find.text('Mark answered'), findsNothing);
+    expect(ws.undoLabel, 'Mark answered');
 
-    await tester.tap(find.text('Add an answer'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('A document already answers it…'));
+    await tester.tap(find.text('Link an answer…'));
     await tester.pumpAndSettle();
     await tester.enterText(find.descendant(of: find.byType(Dialog), matching: find.byType(TextField)), 'ranged');
     await tester.pumpAndSettle();
