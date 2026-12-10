@@ -135,6 +135,52 @@ void main() {
     });
   });
 
+  group('questions', () {
+    test('ask links a question to a document or one of its blocks', () {
+      final folder = project.createArtifact(title: 'Combat', kind: ArtifactKind.folder);
+      final doc = project.createArtifact(title: 'Parry', parent: folder.id, body: 'Costs stamina. ^st01\n');
+      final q = project.ask(
+        'Can you parry arrows?',
+        about: Endpoint(doc.id, 'st01'),
+        details: '  With a shield?  ',
+        parent: folder.id,
+      );
+      expect(q.tags, [BuiltInTag.question]);
+      expect(q.body, 'With a shield?\n');
+      expect(q.parent, folder.id);
+      expect(project.aboutOf(q.id).single.anchor, 'st01');
+      expect(project.questionsAbout(doc.id).map((a) => a.id), [q.id]);
+      expect(
+        () => project.ask('?', about: Endpoint(doc.id, 'nope')),
+        throwsA(isA<ProjectException>()),
+      );
+    });
+
+    test('answer writes or links the answer, swaps the tag; reopen swaps back', () {
+      final doc = project.createArtifact(title: 'Parry');
+      final q = project.ask('Can you parry arrows?', about: Endpoint(doc.id), details: 'Context.');
+      final ans = project.createArtifact(title: 'Ranged defence');
+
+      project.answer(q.id, text: 'Only with a shield.', by: ans.id);
+      var now = project.require(q.id);
+      expect(now.tags, [BuiltInTag.answered]);
+      expect(now.body, 'Context.\n\n## Answer\n\nOnly with a shield.\n');
+      expect(project.answersTo(q.id).map((a) => a.id), [ans.id]);
+      expect(project.questionsAbout(doc.id).map((a) => a.id), [q.id], reason: 'answered ones still listed');
+
+      // A second answer adds to the same section and doesn't duplicate links.
+      project.answer(q.id, text: 'Or a parry ring.', by: ans.id);
+      now = project.require(q.id);
+      expect(now.body, 'Context.\n\n## Answer\n\nOnly with a shield.\n\nOr a parry ring.\n');
+      expect(project.relations.where((r) => r.type == Project.answersRelation), hasLength(1));
+
+      project.reopen(q.id);
+      expect(project.require(q.id).tags, [BuiltInTag.question]);
+      expect(project.answersTo(q.id), hasLength(1));
+      expect(() => project.answer(q.id, by: q.id), throwsA(isA<ProjectException>()));
+    });
+  });
+
   test('broken files are reported, not fatal', () {
     File(p.join(project.root, 'items', 'bad.md')).writeAsStringSync('nope');
     project.refresh();

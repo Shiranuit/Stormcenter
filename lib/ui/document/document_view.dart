@@ -15,6 +15,7 @@ import '../../state/workspace.dart';
 import '../dialogs.dart';
 import '../style.dart';
 import 'document_body.dart';
+import 'questions.dart';
 
 class DocumentView extends StatefulWidget {
   const DocumentView({super.key});
@@ -153,7 +154,12 @@ class _DocumentViewState extends State<DocumentView> {
       artifact: a,
       header: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [header, ?preview],
+        children: [
+          header,
+          if (isQuestion(a)) QuestionBar(question: a),
+          QuestionsAbout(artifact: a),
+          ?preview,
+        ],
       ),
     );
   }

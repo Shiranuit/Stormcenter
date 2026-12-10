@@ -189,6 +189,7 @@ A stdio server. Before every call it reloads only the files whose mtime changed,
 | Edit | `create_artifact` (folder, document, board or kanban), `update_artifact`, `edit_body` (exact-match replace), `move_artifact`, `delete_artifact` (to trash), `import_file` |
 | Structure | `promote`, `anchor_block`, `link`, `unlink`, `list_relations` |
 | Comments | `list_threads`, `comment`, `resolve_thread` |
+| Questions | `ask_question` (about a document or block, in its folder), `answer_question` (write the answer, point at a document that answers it, or both), `reopen_question` |
 | Tags | `list_tags` (counts and colours), `set_tag_color` |
 | Boards | `read_board`, `place_on_board`, `connect_on_board`, `update_board_nodes`, `remove_from_board` |
 | Kanban | `read_kanban`, `place_on_kanban` (add or move a card: column and position), `remove_from_kanban`, `set_kanban_columns` |
@@ -222,10 +223,10 @@ The app is a Linux desktop build that runs under WSLg. Its layout:
   - **Tree:** folders and what they hold, from `parent`/`order`. Drag a row above or below another to reorder, or onto a folder to put it inside. Right-click a folder for a new folder, document, whiteboard or Kanban inside; any row for a question about it, rename, add tag, toggling the built-in tags, *Move to…* (any folder or the top level), and delete. Rows also drag onto whiteboards.
   - **Questions** and **Parked:** every document tagged `question` or `parked`, grouped by top-level folder, with what each is about (↳). *New question* / *Park an idea* at the top.
   - **Tags** (tag icon): every tag with its count and colour. Pick one to list what carries it; right-click to recolour, reset, or rename (renaming onto an existing tag merges them). Clicking a tag chip anywhere opens this tab on it.
-- **Document:** breadcrumb (its folders), editable title, coloured tag chips, and buttons for *Tag* (autocompletes existing and built-in tags), *Ask* (a question linked to this document), *Link* and *Source*. A folder also has *Add* (folder, document, whiteboard or Kanban inside) and shows its contents as cards above its description. The body is a list of rendered blocks:
+- **Document:** breadcrumb (its folders), editable title, coloured tag chips, and buttons for *Tag* (autocompletes existing and built-in tags), *Ask* (a question linked to this document), *Link* and *Source*. Under the header, a question shows a bar with what it is about, *Answer ▾* (write it here, answer with a new document, a document already answers it, just mark it answered), what answers it, and *Reopen*; any other page lists the questions asked about it, open ones first. A folder also has *Add* (folder, document, whiteboard or Kanban inside) and shows its contents as cards above its description. The body is a list of rendered blocks:
   - Click a block to edit its markdown in place. Ctrl+Enter or clicking away saves, Esc cancels. The block's anchor is hidden while editing and put back on save.
   - Drag to select rendered text, within a block or across several (Ctrl+C copies). While a selection exists, a comment button takes the place of the ⋮⋮ handle in the margin of the block where the selection starts. It, *Comment* in the right-click menu, and Ctrl+Alt+M open a thread on that block quoting the selected words. Quoted words are highlighted in the document. Comments and chat replies are selectable too.
-  - The hover menu (⋮⋮) has *Promote to document*, *Link this block to…*, *Copy link to block*, *Comment on this block*, *Insert text below* and *Delete block*.
+  - The hover menu (⋮⋮) has *Promote to document*, *Link this block to…*, *Copy link to block*, *Comment on this block*, *Ask a question about this block*, *Insert text below* and *Delete block*. Selected text can also be asked about (right-click → *Ask a question*): the question links to the block and quotes the words.
   - Embeds render inline, collapsible, with nested embeds collapsed. Embedded boards show a fitted preview, PDFs their first page, and video and audio a player. Clicking embedded text opens that artifact at that block.
   - Blocks show a badge for relations and one for open comment threads.
   - *Source* edits the whole body as raw markdown.
@@ -291,6 +292,7 @@ A document lives in exactly one folder. It can sit on any number of whiteboards 
   - *Answer with a document* creates a new document, or picks an existing one, linked `answers` → the question.
   - Either way, `#question` becomes `#answered`. Reopening swaps the tags back.
 - A question's page lists what it is about and what answers it. A document's page lists its open questions.
+- Core: `Project.ask`, `answer`, `reopen`, `questionsAbout`, `answersTo`, `aboutOf`. **Done.**
 
 ### Kanban columns tied to tags
 
@@ -354,7 +356,7 @@ For a tied column, `order` only ranks cards: membership comes from the tag. A pl
 ### Steps
 
 1. Model: `document` kind, folders-only containment, status as tags with the built-in tags. Core, MCP, importer and app all change together. **Done.**
-2. Ask and Answer, and the question page.
+2. Ask and Answer, and the question page. **Done.**
 3. Kanbans tied to tags, with scope and templates.
 4. Whiteboard as the main surface: card tags and colours, comment pins.
 5. Dragging blocks out of document cards on whiteboards.

@@ -491,15 +491,18 @@ List<Place> placesIn(Project project) {
 ///
 /// With [idea] set to [BuiltInTag.question] or [BuiltInTag.parked], it
 /// creates a document with that tag instead, with optional details and the
-/// document it is about ([about] preselects one), linked `questions` or
-/// `related`. Those don't open once created, so whatever you were reading
-/// stays in front of you; everything else opens.
+/// document it is about ([about] preselects one, [aboutAnchor] a block in
+/// it), linked `questions` or `related`. [details] prefills the details,
+/// e.g. with quoted words. Those don't open once created, so whatever you
+/// were reading stays in front of you; everything else opens.
 Future<Artifact?> createFlow(
   BuildContext context, {
   ArtifactKind kind = ArtifactKind.document,
   String? idea,
   String? parent,
   String? about,
+  String? aboutAnchor,
+  String details = '',
 }) async {
   final ws = WorkspaceScope.read(context);
   final result = await showDialog<_NewArtifact>(
@@ -511,6 +514,7 @@ Future<Artifact?> createFlow(
         idea: idea,
         place: parent ?? defaultPlace(ws.project, ws.current),
         about: about,
+        details: details,
       ),
     ),
   );
@@ -520,7 +524,17 @@ Future<Artifact?> createFlow(
     BuiltInTag.parked => 'Parked idea',
     _ => kindLabel(kind),
   };
+  // The block only counts while the document it is in is still chosen.
+  final anchor = result.about == about ? aboutAnchor : null;
   final created = ws.mutate(label: 'New ${noun.toLowerCase()}', (p) {
+    if (idea == BuiltInTag.question) {
+      return p.ask(
+        result.title,
+        about: result.about == null ? null : Endpoint(result.about!, anchor),
+        details: result.details,
+        parent: result.place,
+      );
+    }
     final a = p.createArtifact(
       title: result.title,
       kind: idea == null ? kind : ArtifactKind.document,
@@ -528,13 +542,7 @@ Future<Artifact?> createFlow(
       tags: [?idea],
       body: result.details.isEmpty ? '' : '${result.details}\n',
     );
-    if (result.about != null) {
-      p.link(
-        Endpoint(a.id),
-        Endpoint(result.about!),
-        type: idea == BuiltInTag.question ? 'questions' : 'related',
-      );
-    }
+    if (result.about != null) p.link(Endpoint(a.id), Endpoint(result.about!, anchor));
     return a;
   });
   if (created == null) return null;
@@ -566,12 +574,14 @@ class _CreateDialog extends StatefulWidget {
     required this.idea,
     required this.place,
     required this.about,
+    this.details = '',
   });
 
   final ArtifactKind kind;
   final String? idea;
   final String? place;
   final String? about;
+  final String details;
 
   @override
   State<_CreateDialog> createState() => _CreateDialogState();
@@ -579,7 +589,7 @@ class _CreateDialog extends StatefulWidget {
 
 class _CreateDialogState extends State<_CreateDialog> {
   final _title = TextEditingController();
-  final _details = TextEditingController();
+  late final _details = TextEditingController(text: widget.details);
   late String? _place = widget.place;
   late String? _about = widget.about;
   bool _choosingAbout = false;

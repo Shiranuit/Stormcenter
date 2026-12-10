@@ -106,18 +106,48 @@ class _DocumentBodyState extends State<DocumentBody> {
     WidgetsBinding.instance.scheduleFrame();
   }
 
-  /// Opens a new comment thread on the selected text, in its first block.
-  void _commentOnSelection() {
+  /// The selection's first block, anchored, and the selected words; null
+  /// when nothing commentable is selected.
+  (String anchor, String text)? _anchorSelection() {
     final armed = _armedSelection;
     _armedSelection = null;
     final index = armed?.$1 ?? _selectionBlock;
     final text = (armed?.$2 ?? _selectedText).trim();
-    if (index == null) return;
-    final doc = MarkdownDoc(WorkspaceScope.read(context).project.artifact(artifact.id)?.body ?? '');
-    if (index >= doc.blocks.length || !_commentable(doc.blocks[index])) return;
+    if (index == null) return null;
     final ws = WorkspaceScope.read(context);
+    final doc = MarkdownDoc(ws.project.artifact(artifact.id)?.body ?? '');
+    if (index >= doc.blocks.length || !_commentable(doc.blocks[index])) return null;
     final anchor = ws.mutate(label: 'Anchor block', (p) => p.anchorBlock(artifact.id, blockIndex: index));
-    if (anchor != null) ws.showComments(anchor: anchor, quote: text.isEmpty ? null : text);
+    return anchor == null ? null : (anchor, text);
+  }
+
+  /// Opens a new comment thread on the selected text, in its first block.
+  void _commentOnSelection() {
+    final target = _anchorSelection();
+    if (target == null) return;
+    WorkspaceScope.read(context).showComments(
+      anchor: target.$1,
+      quote: target.$2.isEmpty ? null : target.$2,
+    );
+  }
+
+  /// Asks a question about the selected text, linked to its first block,
+  /// with the words quoted in its details.
+  void _askOnSelection() {
+    final target = _anchorSelection();
+    if (target != null) _ask(target.$1, quote: target.$2);
+  }
+
+  Future<void> _ask(String anchor, {String quote = ''}) async {
+    final ws = WorkspaceScope.read(context);
+    await createFlow(
+      context,
+      idea: BuiltInTag.question,
+      parent: defaultPlace(ws.project, artifact),
+      about: artifact.id,
+      aboutAnchor: anchor,
+      details: quote.isEmpty ? '' : quote.split('\n').map((l) => '> $l').join('\n'),
+    );
   }
 
   @override
@@ -304,6 +334,9 @@ class _DocumentBodyState extends State<DocumentBody> {
       case 'comment':
         final anchor = ws.mutate(label: 'Anchor block', (p) => p.anchorBlock(artifact.id, blockIndex: index));
         if (anchor != null) ws.showComments(anchor: anchor);
+      case 'ask':
+        final anchor = ws.mutate(label: 'Anchor block', (p) => p.anchorBlock(artifact.id, blockIndex: index));
+        if (anchor != null) await _ask(anchor);
       case 'insert':
         _startInsert(index);
       case 'delete':
@@ -446,7 +479,7 @@ class _DocumentBodyState extends State<DocumentBody> {
                   anchors: region.contextMenuAnchors,
                   buttonItems: [
                     ...region.contextMenuButtonItems,
-                    if (_selectionBlock != null)
+                    if (_selectionBlock != null) ...[
                       ContextMenuButtonItem(
                         label: 'Comment',
                         onPressed: () {
@@ -454,6 +487,14 @@ class _DocumentBodyState extends State<DocumentBody> {
                           _commentOnSelection();
                         },
                       ),
+                      ContextMenuButtonItem(
+                        label: 'Ask a question',
+                        onPressed: () {
+                          ContextMenuController.removeAny();
+                          _askOnSelection();
+                        },
+                      ),
+                    ],
                   ],
                 ),
                 child: Column(
@@ -726,6 +767,7 @@ class _BlockTileState extends State<_BlockTile> {
         if (canPromote) _item('link', Icons.add_link_rounded, 'Link this block to…'),
         if (canPromote) _item('copy', Icons.content_copy_rounded, 'Copy link to block'),
         if (canPromote) _item('comment', Icons.add_comment_outlined, 'Comment on this block'),
+        if (canPromote) _item('ask', Icons.help_outline_rounded, 'Ask a question about this block'),
         const PopupMenuDivider(),
         _item('insert', Icons.add_rounded, 'Insert text below'),
         _item('delete', Icons.delete_outline_rounded, 'Delete block'),

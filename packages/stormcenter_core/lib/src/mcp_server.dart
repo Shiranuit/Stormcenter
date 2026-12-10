@@ -20,7 +20,7 @@ Stormcenter project: folders of documents (markdown), whiteboards, Kanbans, imag
 - Blocks inside a body can carry an anchor `^abc123` at the end of their last line. Use anchor_block to get or add one, then point relations or comments at it.
 - `[[id]]`, `[[id|label]]` and `[[id#^anchor|label]]` are links. A line holding only `![[id|Title]]` embeds a child artifact.
 - Prefer small, precise changes: edit_body (exact-match replace) over rewriting a whole body, and promote to split a section into its own artifact instead of copying text.
-- Record unanswered questions and deferred ideas as their own documents tagged question or parked, in the folder of the topic they belong to, rather than burying them in prose. Link a question to what it is about with a questions relation (question → document).
+- Record unanswered questions with ask_question (a document tagged question, linked to what it is about) and deferred ideas as documents tagged parked, in the folder of the topic they belong to, rather than burying them in prose. When a question gets answered, use answer_question: write the answer in it, or point at the document that answers it.
 - Comments you write are attributed to claude.''';
 
 /// MCP server exposing a [Project] over stdio. Every call first reloads
@@ -110,9 +110,7 @@ base class StormcenterMcpServer extends MCPServer with ToolsSupport {
         name: 'create_artifact',
         description:
             'Creates a document, a folder, a whiteboard or a Kanban board. '
-            'To record an open question, create a document titled with the '
-            'question, tagged question, and link it (type questions) to what '
-            'it is about.',
+            'For an open question use ask_question instead.',
         inputSchema: Schema.object(
           properties: {
             'title': Schema.string(),
@@ -320,6 +318,55 @@ base class StormcenterMcpServer extends MCPServer with ToolsSupport {
         annotations: ToolAnnotations(readOnlyHint: true),
       ),
       _listThreads,
+    ),
+    (
+      Tool(
+        name: 'ask_question',
+        description:
+            'Records an open question as its own document tagged question, '
+            'linked (type questions) to the document or block it is about. '
+            'It goes in that document\'s folder unless parent says otherwise.',
+        inputSchema: Schema.object(
+          properties: {
+            'question': Schema.string(description: 'The question, as its title.'),
+            'about': Schema.string(description: 'Artifact id it is about.'),
+            'about_anchor': Schema.string(description: 'Block anchor within it.'),
+            'details': Schema.string(description: 'Markdown body.'),
+            'parent': Schema.string(description: 'Folder id; "" for the top level.'),
+          },
+          required: ['question'],
+        ),
+      ),
+      _ask,
+    ),
+    (
+      Tool(
+        name: 'answer_question',
+        description:
+            'Marks a question answered (tag question becomes answered). '
+            'Write the answer into the question with answer, and/or point at '
+            'a document that answers it with answered_by (linked as answers).',
+        inputSchema: Schema.object(
+          properties: {
+            'id': Schema.string(description: 'The question.'),
+            'answer': Schema.string(description: 'Markdown, added under "## Answer".'),
+            'answered_by': Schema.string(description: 'Id of a document that answers it.'),
+          },
+          required: ['id'],
+        ),
+      ),
+      _answer,
+    ),
+    (
+      Tool(
+        name: 'reopen_question',
+        description: 'Opens an answered question again; its answers stay linked.',
+        inputSchema: Schema.object(
+          properties: {'id': Schema.string()},
+          required: ['id'],
+        ),
+      ),
+      _reopen,
     ),
     (
       Tool(
@@ -856,6 +903,36 @@ base class StormcenterMcpServer extends MCPServer with ToolsSupport {
     }
     return _text(b.toString());
   }
+
+  CallToolResult _ask(Map<String, Object?> args) {
+    final aboutId = _optString(args, 'about');
+    final about = aboutId == null
+        ? null
+        : Endpoint(aboutId, _optAnchor(args, 'about_anchor'));
+    final parentArg = args['parent'];
+    final parent = parentArg is String
+        ? (parentArg.isEmpty ? null : parentArg)
+        : (aboutId == null ? null : project.require(aboutId).parent);
+    final q = project.ask(
+      _string(args, 'question'),
+      about: about,
+      details: _optString(args, 'details') ?? '',
+      parent: parent,
+    );
+    return _text('Asked ${_line(q)}');
+  }
+
+  CallToolResult _answer(Map<String, Object?> args) {
+    final q = project.answer(
+      _string(args, 'id'),
+      text: _optString(args, 'answer'),
+      by: _optString(args, 'answered_by'),
+    );
+    return _text('Answered ${_line(q)}');
+  }
+
+  CallToolResult _reopen(Map<String, Object?> args) =>
+      _text('Reopened ${_line(project.reopen(_string(args, 'id')))}');
 
   CallToolResult _listTags(Map<String, Object?> args) {
     final counts = project.tagCounts();
