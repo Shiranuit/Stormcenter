@@ -8,6 +8,7 @@ import 'package:path/path.dart' as p;
 
 import '../../app/theme.dart';
 import '../board/board_screen.dart';
+import '../media.dart';
 import '../../state/workspace.dart';
 import '../dialogs.dart';
 import '../style.dart';
@@ -742,6 +743,16 @@ class EmbeddedBody extends StatelessWidget {
     final children = <Widget>[];
     if (artifact.kind == ArtifactKind.board) {
       children.add(BoardPreview(artifact: artifact, ancestors: ancestors));
+    }
+    final media = artifact.file == null ? null : p.join(ws.project.root, artifact.file!);
+    if (media != null && File(media).existsSync()) {
+      switch (artifact.kind) {
+        case ArtifactKind.pdf:
+          children.add(SizedBox(height: 360, child: PdfThumbnail(path: media)));
+        case ArtifactKind.video || ArtifactKind.audio:
+          children.add(MediaPlayer(path: media, audioOnly: artifact.kind == ArtifactKind.audio));
+        default:
+      }
     }
     if (artifact.kind == ArtifactKind.image && artifact.file != null) {
       children.add(

@@ -7,6 +7,7 @@ import 'package:path/path.dart' as p;
 
 import '../../state/workspace.dart';
 import '../document/markdown_view.dart';
+import '../media.dart';
 import '../style.dart';
 import 'board_canvas.dart';
 import 'board_painters.dart';
@@ -254,7 +255,8 @@ class _ArtifactCard extends StatelessWidget {
     }
 
     // Zoomed far out, a title reads better than unreadable content.
-    final compact = node.w * zoom < 150 || node.h * zoom < 70;
+    // Only text gets unreadable; images, PDFs and boards still show.
+    final compact = a.kind == ArtifactKind.note && (node.w * zoom < 150 || node.h * zoom < 70);
     final header = Padding(
       padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
       child: Row(
@@ -332,6 +334,10 @@ class _ArtifactCard extends StatelessWidget {
             ),
           ),
         );
+      case ArtifactKind.pdf when a.file != null:
+        body = PdfThumbnail(path: p.join(ws.project.root, a.file!));
+      case ArtifactKind.video when a.file != null:
+        body = MediaPlayer(path: p.join(ws.project.root, a.file!), audioOnly: false, controls: false);
       default:
         body = Center(
           child: Column(
@@ -350,7 +356,7 @@ class _ArtifactCard extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           header,
-          if (a.kind == ArtifactKind.board || a.kind == ArtifactKind.image) const Divider(height: 1),
+          if (a.kind != ArtifactKind.note) const Divider(height: 1),
           Expanded(child: ClipRect(child: body)),
         ],
       ),

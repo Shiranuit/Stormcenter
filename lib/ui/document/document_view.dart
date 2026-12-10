@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
 import '../board/board_screen.dart';
+import '../media.dart';
 
 import '../../app/theme.dart';
 import '../../state/workspace.dart';
@@ -112,6 +113,17 @@ class _DocumentViewState extends State<DocumentView> {
       );
     }
 
+    final pdf = a.kind == ArtifactKind.pdf && a.file != null ? File(p.join(ws.project.root, a.file!)) : null;
+    if (pdf != null && pdf.existsSync()) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(padding: const EdgeInsets.symmetric(horizontal: 16), child: header),
+          Expanded(child: PdfFullView(key: ValueKey('pdf-${a.id}'), path: pdf.path)),
+        ],
+      );
+    }
+
     if (a.kind == ArtifactKind.board) {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -181,12 +193,24 @@ class _DocumentViewState extends State<DocumentView> {
             ),
           ),
         );
+      case ArtifactKind.video || ArtifactKind.audio when file != null && file.existsSync():
+        return Padding(
+          padding: const EdgeInsets.only(left: 28, top: 12, bottom: 8),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: 560),
+            child: MediaPlayer(
+              key: ValueKey('media-${a.id}'),
+              path: file.path,
+              audioOnly: a.kind == ArtifactKind.audio,
+            ),
+          ),
+        );
       case _:
         final size = file != null && file.existsSync() ? _size(file.lengthSync()) : 'missing';
         return card(
           kindIcon(a.kind),
           p.basename(a.file ?? ''),
-          '${a.kind.name.toUpperCase()} · $size · preview comes in phase 5',
+          '${a.kind.name.toUpperCase()} · $size',
         );
     }
   }

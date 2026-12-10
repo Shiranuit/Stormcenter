@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:fvp/fvp.dart' as fvp;
 import 'package:material_ui/material_ui.dart';
 
 import 'app/app_state.dart';
@@ -13,6 +14,8 @@ import 'ui/workspace_screen.dart';
 /// Usage: `brainstorm [project-folder]` (or BRAINSTORM_PROJECT=...).
 void main(List<String> args) {
   WidgetsFlutterBinding.ensureInitialized();
+  // video_player has no Linux backend of its own; fvp (libmdk) provides it.
+  fvp.registerWith(options: {'video.decoders': ['FFmpeg']});
   final app = AppState(Settings.load());
   final initial = args.where((a) => !a.startsWith('-')).firstOrNull ??
       Platform.environment['BRAINSTORM_PROJECT'];
