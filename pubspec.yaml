@@ -18,6 +18,8 @@ dependencies:
   pdfrx: ^3.6.0
   video_player: ^2.14.1
   fvp: ^0.40.0
+  re_editor: ^0.10.0
+  re_highlight: ^0.0.3
 
 dev_dependencies:
   flutter_test:

@@ -5,9 +5,10 @@ import 'package:brainstorm_core/brainstorm_core.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
+import 'package:re_editor/re_editor.dart';
 
-import '../../app/theme.dart';
 import '../board/board_screen.dart';
+import '../editor/markdown_editor.dart';
 import '../media.dart';
 import '../../state/workspace.dart';
 import '../dialogs.dart';
@@ -28,7 +29,7 @@ class _Edit {
     required this.anchor,
     required this.anchorOnOwnLine,
     required String text,
-  }) : controller = TextEditingController(text: text);
+  }) : controller = CodeLineEditingController.fromText(text);
 
   final int? blockIndex;
   final int insertAfter;
@@ -36,7 +37,7 @@ class _Edit {
   final String original;
   final String? anchor;
   final bool anchorOnOwnLine;
-  final TextEditingController controller;
+  final CodeLineEditingController controller;
   final focus = FocusNode();
 
   void dispose() {
@@ -146,7 +147,13 @@ class _DocumentBodyState extends State<DocumentBody> {
   void _setEdit(_Edit edit) {
     setState(() => _edit = edit);
     edit.focus.addListener(() {
-      if (!edit.focus.hasFocus && identical(_edit, edit)) _commit();
+      if (edit.focus.hasFocus || !identical(_edit, edit)) return;
+      // Commit after the focus change finishes dispatching: removing the
+      // editor while its own focus listeners run breaks re_editor.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && identical(_edit, edit) && !edit.focus.hasFocus) _commit();
+      });
+      WidgetsBinding.instance.scheduleFrame();
     });
     WidgetsBinding.instance.addPostFrameCallback((_) => edit.focus.requestFocus());
   }
@@ -390,7 +397,6 @@ class _DocumentBodyState extends State<DocumentBody> {
   }
 
   Widget _editor(_Edit edit) {
-    final scheme = Theme.of(context).colorScheme;
     return Padding(
       padding: const EdgeInsets.fromLTRB(_gutter, 4, 0, 4),
       child: CallbackShortcuts(
@@ -399,25 +405,16 @@ class _DocumentBodyState extends State<DocumentBody> {
           const SingleActivator(LogicalKeyboardKey.enter, control: true): () =>
               edit.focus.unfocus(),
         },
-        child: TextField(
+        child: MarkdownEditor(
           controller: edit.controller,
           focusNode: edit.focus,
-          maxLines: null,
-          style: TextStyle(fontFamily: monoFont, fontSize: 13, height: 1.5, color: scheme.onSurface),
-          decoration: InputDecoration(
-            filled: true,
-            fillColor: scheme.surfaceContainerLow,
-            hintText: 'Markdown. Ctrl+Enter or click away to save, Esc to cancel.',
-            contentPadding: const EdgeInsets.all(10),
-            border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(6),
-              borderSide: BorderSide(color: scheme.primary),
-            ),
-            focusedBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(6),
-              borderSide: BorderSide(color: scheme.primary, width: 1.5),
-            ),
-          ),
+          grow: true,
+          minLines: 2,
+          reservedKeys: const [
+            SingleActivator(LogicalKeyboardKey.enter, control: true),
+            SingleActivator(LogicalKeyboardKey.escape),
+          ],
+          hint: 'Markdown. Ctrl+Enter or click away to save, Esc to cancel.',
         ),
       ),
     );

@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:brainstorm_core/brainstorm_core.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -21,7 +22,7 @@ final screenshotKey = GlobalKey();
 /// `{"palette": true}`, `{"link": true}`, `{"pop": true}`,
 /// `{"mutate": "status:question"}`, `{"panel": "links|comments|claude"}`,
 /// `{"comment": "text", "on": "block snippet"}`, `{"chat": "message"}`,
-/// `{"waitAgent": ms}`, `{"wait": ms}`, `{"shot": "out.png"}`,
+/// `{"tap": "visible text", "index": 0}`, `{"waitAgent": ms}`, `{"wait": ms}`, `{"shot": "out.png"}`,
 /// `{"exit": true}`.
 Future<void> runDriver(String scriptPath, AppState app) async {
   final steps = (jsonDecode(File(scriptPath).readAsStringSync()) as List).cast<Map>();
@@ -99,6 +100,8 @@ Future<void> _run(Map<String, Object?> step, AppState app) async {
           (ws.agent.chatRunning || ws.agent.threadRuns.isNotEmpty)) {
         await Future<void>.delayed(const Duration(milliseconds: 300));
       }
+    case {'tap': final String text}:
+      _tapText(text, index: (step['index'] as int?) ?? 0);
     case {'undo': true}:
       _ws(app).undo();
     case {'wait': final int ms}:
@@ -126,6 +129,30 @@ BuildContext _innerContext(BuildContext navigatorContext) {
 
   (navigatorContext as Element).visitChildElements(visit);
   return found ?? navigatorContext;
+}
+
+/// Taps the centre of the [index]th visible text containing [query].
+void _tapText(String query, {int index = 0}) {
+  final hits = <RenderBox>[];
+  void visit(Element e) {
+    final w = e.widget;
+    final text = switch (w) {
+      RichText() => w.text.toPlainText(),
+      _ => null,
+    };
+    if (text != null && text.contains(query)) {
+      final box = e.renderObject;
+      if (box is RenderBox && box.hasSize && box.attached) hits.add(box);
+    }
+    e.visitChildElements(visit);
+  }
+
+  WidgetsBinding.instance.rootElement!.visitChildElements(visit);
+  if (hits.length <= index) throw StateError('No text "$query" on screen');
+  final at = hits[index].localToGlobal(hits[index].size.center(Offset.zero));
+  final binding = GestureBinding.instance;
+  binding.handlePointerEvent(PointerDownEvent(position: at, pointer: 9000));
+  binding.handlePointerEvent(PointerUpEvent(position: at, pointer: 9000));
 }
 
 Future<void> _settle() async {

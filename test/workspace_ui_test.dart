@@ -10,6 +10,11 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
+import 'package:re_editor/re_editor.dart';
+
+/// re_editor reads defaultTargetPlatform once to pick desktop or mobile
+/// key handling, and flutter_test defaults to Android.
+final _linux = TargetPlatformVariant.only(TargetPlatform.linux);
 
 void main() {
   late Directory dir;
@@ -49,7 +54,7 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  testWidgets('clicking a block edits it and keeps its anchor', (tester) async {
+  testWidgets('clicking a block edits it and keeps its anchor', variant: _linux, (tester) async {
     final a = project.createArtifact(
       title: 'Doc',
       body: 'First paragraph ^keep01\n\nSecond paragraph\n',
@@ -60,12 +65,11 @@ void main() {
 
     await tester.tap(find.text('First paragraph'));
     await tester.pumpAndSettle();
-    final field = find.byWidgetPredicate(
-      (w) => w is TextField && w.controller?.text == 'First paragraph',
-    );
-    expect(field, findsOneWidget, reason: 'editor shows the source without its anchor');
+    final editor = tester.widget<CodeEditor>(find.byType(CodeEditor));
+    expect(editor.controller!.text, 'First paragraph', reason: 'editor shows the source without its anchor');
 
-    await tester.enterText(field, 'First paragraph, **edited**');
+    editor.controller!.text = 'First paragraph, **edited**';
+    await tester.pump();
     await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
@@ -79,7 +83,7 @@ void main() {
     expect(errors, isEmpty);
   });
 
-  testWidgets('Add text appends a block', (tester) async {
+  testWidgets('Add text appends a block', variant: _linux, (tester) async {
     final a = project.createArtifact(title: 'Doc', body: 'Only one\n');
     await pumpApp(tester);
     ws.open(a.id);
@@ -87,7 +91,8 @@ void main() {
 
     await tester.tap(find.text('Add text'));
     await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextField).last, '- a new idea');
+    tester.widget<CodeEditor>(find.byType(CodeEditor)).controller!.text = '- a new idea';
+    await tester.pump();
     await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
@@ -96,7 +101,7 @@ void main() {
     expect(project.require(a.id).body, 'Only one\n\n- a new idea\n');
   });
 
-  testWidgets('promoting a section from the block menu', (tester) async {
+  testWidgets('promoting a section from the block menu', variant: _linux, (tester) async {
     final a = project.createArtifact(
       title: 'Doc',
       body: 'Intro\n\n## Beacons\nVisible from afar.\n\n## Other\nRest\n',
@@ -121,7 +126,7 @@ void main() {
     await drain(tester);
   });
 
-  testWidgets('creating a relation from the header', (tester) async {
+  testWidgets('creating a relation from the header', variant: _linux, (tester) async {
     final a = project.createArtifact(title: 'Dragons');
     project.createArtifact(title: 'Caves', body: 'Where dragons sleep.\n');
     await pumpApp(tester);
@@ -149,7 +154,7 @@ void main() {
     expect(find.text('depends-on'), findsOneWidget);
   });
 
-  testWidgets('the questions tab lists questions', (tester) async {
+  testWidgets('the questions tab lists questions', variant: _linux, (tester) async {
     final root = project.createArtifact(title: 'World');
     project.createArtifact(
       title: 'How big is a region?',
@@ -163,7 +168,7 @@ void main() {
     expect(find.text('in World'), findsOneWidget);
   });
 
-  testWidgets('tree drops move before, after and inside', (tester) async {
+  testWidgets('tree drops move before, after and inside', variant: _linux, (tester) async {
     final x = project.createArtifact(title: 'X');
     final y = project.createArtifact(title: 'Y');
     final z = project.createArtifact(title: 'Z');
@@ -182,7 +187,7 @@ void main() {
     expect(find.text('Z'), findsOneWidget, reason: 'parent auto-expanded on drop');
   });
 
-  testWidgets('external changes on disk show up', (tester) async {
+  testWidgets('external changes on disk show up', variant: _linux, (tester) async {
     final a = project.createArtifact(title: 'Doc', body: 'Before\n');
     await pumpApp(tester);
     ws.open(a.id);
@@ -204,7 +209,7 @@ void main() {
     expect(find.text('After the agent', findRichText: true), findsOneWidget);
   });
 
-  testWidgets('commenting on a block from its menu', (tester) async {
+  testWidgets('commenting on a block from its menu', variant: _linux, (tester) async {
     final a = project.createArtifact(title: 'Doc', body: 'Intro\n\nThe block to discuss\n');
     await pumpApp(tester);
     ws.open(a.id);
@@ -235,7 +240,7 @@ void main() {
     await drain(tester);
   });
 
-  testWidgets('Ctrl+Z undoes a promotion and Ctrl+Shift+Z redoes it', (tester) async {
+  testWidgets('Ctrl+Z undoes a promotion and Ctrl+Shift+Z redoes it', variant: _linux, (tester) async {
     final a = project.createArtifact(title: 'Doc', body: 'Intro\n\n## Part\nDetails\n');
     await pumpApp(tester);
     ws.open(a.id);

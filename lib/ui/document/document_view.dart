@@ -4,11 +4,12 @@ import 'package:brainstorm_core/brainstorm_core.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
+import 'package:re_editor/re_editor.dart';
 
 import '../board/board_screen.dart';
+import '../editor/markdown_editor.dart';
 import '../media.dart';
 
-import '../../app/theme.dart';
 import '../../state/workspace.dart';
 import '../dialogs.dart';
 import '../style.dart';
@@ -22,7 +23,7 @@ class DocumentView extends StatefulWidget {
 }
 
 class _DocumentViewState extends State<DocumentView> {
-  TextEditingController? _source;
+  CodeLineEditingController? _source;
   String? _sourceFor;
 
   @override
@@ -34,7 +35,7 @@ class _DocumentViewState extends State<DocumentView> {
   void _openSource(Artifact a) {
     _source?.dispose();
     setState(() {
-      _source = TextEditingController(text: a.body);
+      _source = CodeLineEditingController.fromText(a.body);
       _sourceFor = a.id;
     });
   }
@@ -90,20 +91,22 @@ class _DocumentViewState extends State<DocumentView> {
                       const SingleActivator(LogicalKeyboardKey.escape): () =>
                           _closeSource(save: false),
                     },
-                    child: TextField(
-                      controller: _source,
+                    child: MarkdownEditor(
+                      controller: _source!,
+                      lineNumbers: true,
                       autofocus: true,
-                      maxLines: null,
-                      expands: true,
-                      textAlignVertical: TextAlignVertical.top,
-                      style: TextStyle(fontFamily: monoFont, fontSize: 13, height: 1.55, color: scheme.onSurface),
-                      decoration: InputDecoration(
-                        filled: true,
-                        fillColor: scheme.surfaceContainerLow,
-                        helperText: 'Ctrl+S to save, Esc to discard. Anchors (^abc123) keep links and comments attached: leave them in place.',
-                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(6)),
-                      ),
+                      reservedKeys: const [
+                        SingleActivator(LogicalKeyboardKey.keyS, control: true),
+                        SingleActivator(LogicalKeyboardKey.escape),
+                      ],
                     ),
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: Text(
+                    'Ctrl+S saves, Esc discards, Ctrl+F finds. Keep anchors (^abc123) in place: links and comments hang on them.',
+                    style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
                   ),
                 ),
               ],
@@ -374,6 +377,19 @@ class _HeaderState extends State<_Header> {
                 icon: widget.sourceMode ? Icons.check_rounded : Icons.code_rounded,
                 label: widget.sourceMode ? 'Done' : 'Source',
                 onPressed: widget.onToggleSource,
+              ),
+              FutureBuilder<String?>(
+                future: vsCodeCommand,
+                builder: (context, snap) {
+                  final command = snap.data;
+                  final path = ws.project.pathOf(a.id);
+                  if (command == null || path == null) return const SizedBox.shrink();
+                  return _HeaderButton(
+                    icon: Icons.open_in_new_rounded,
+                    label: 'VS Code',
+                    onPressed: () => openInVsCode(command, path),
+                  );
+                },
               ),
             ],
           ),
