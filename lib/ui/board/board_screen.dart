@@ -79,7 +79,7 @@ class _BoardScreenState extends State<BoardScreen> {
               children: [
                 toolButton(BoardTool.select, Icons.near_me_outlined, 'Select and move (Esc)'),
                 const _Sep(),
-                toolButton(BoardTool.note, Icons.note_add_outlined, 'New note on the board'),
+                toolButton(BoardTool.note, Icons.note_add_outlined, 'New document on the board'),
                 IconButton(
                   tooltip: 'Add an existing artifact',
                   iconSize: 19,

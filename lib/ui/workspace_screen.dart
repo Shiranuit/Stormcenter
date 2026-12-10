@@ -21,10 +21,16 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
   double _sidebar = 290;
   double _panel = 340;
   bool _showPanel = true;
+  int _commentRequest = 0;
 
   @override
   Widget build(BuildContext context) {
     final ws = WorkspaceScope.of(context);
+    // Asking for the comments brings the side panel back.
+    if (ws.commentRequest != _commentRequest) {
+      _commentRequest = ws.commentRequest;
+      _showPanel = true;
+    }
     final width = MediaQuery.sizeOf(context).width;
     final sidebar = _sidebar.clamp(200.0, width * 0.4);
     final panel = _panel.clamp(240.0, width * 0.35);

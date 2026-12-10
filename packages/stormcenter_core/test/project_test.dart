@@ -457,6 +457,59 @@ Text about beacons.
         throwsA(isA<ProjectException>()),
       );
     });
+
+    test('threads pin to nodes or points; a removed node leaves its pins in place', () {
+      final board = project.createArtifact(title: 'Board', kind: ArtifactKind.board);
+      final placed = project.placeOnBoard(board.id, [
+        BoardNode(id: '', type: BoardNodeType.sticky, text: 'Hook', x: 100, y: 50, w: 180, h: 120),
+      ]);
+      final sticky = placed.single;
+      final onNode = project.comment(
+        artifactId: board.id,
+        pin: BoardPin.node(sticky.id),
+        author: 'user',
+        body: 'Too vague',
+      );
+      final onPoint = project.comment(
+        artifactId: board.id,
+        pin: const BoardPin.at(-40, 300),
+        author: 'user',
+        body: 'Something goes here',
+      );
+      expect(project.thread(onNode.id)!.pin!.node, sticky.id);
+      expect(project.describePin(onNode), 'sticky ${sticky.id} "Hook"');
+      expect(project.thread(onPoint.id)!.pin!.x, -40);
+      expect(
+        () => project.comment(artifactId: board.id, pin: const BoardPin.node('nope'), author: 'user', body: 'x'),
+        throwsA(isA<ProjectException>()),
+      );
+      final doc = project.createArtifact(title: 'Doc');
+      expect(
+        () => project.comment(artifactId: doc.id, pin: const BoardPin.at(0, 0), author: 'user', body: 'x'),
+        throwsA(isA<ProjectException>()),
+        reason: 'only boards take pins',
+      );
+
+      project.transaction('remove', () => project.removeFromBoard(board.id, [sticky.id]));
+      final moved = project.thread(onNode.id)!.pin!;
+      expect((moved.node, moved.x, moved.y), (null, 280, 50), reason: 'at the node\'s top-right corner');
+      project.undo();
+      expect(project.thread(onNode.id)!.pin!.node, sticky.id, reason: 'undo restores the pin');
+    });
+
+    test('a connector can stand for an existing relation', () {
+      final board = project.createArtifact(title: 'Board', kind: ArtifactKind.board);
+      final doc = project.createArtifact(title: 'Doc');
+      final q = project.ask('Why?', about: Endpoint(doc.id));
+      final nodes = project.placeOnBoard(board.id, [
+        BoardNode(id: '', type: BoardNodeType.artifact, artifact: doc.id),
+        BoardNode(id: '', type: BoardNodeType.artifact, artifact: q.id),
+      ]);
+      final r = project.relations.single;
+      final edge = project.connectOnBoard(board.id, nodes[1].id, nodes[0].id, relationId: r.id);
+      expect(edge.relation, r.id);
+      expect(project.relations, hasLength(1));
+    });
   });
 
   test('comments open threads, reply, resolve and reopen', () {

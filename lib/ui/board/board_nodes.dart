@@ -25,6 +25,11 @@ const stickyColors = {
 
 Color? namedColor(String? name) => stickyColors[name];
 
+/// A card's accent: the colour set on the card on this board, else the
+/// colour of its first tag, else none.
+Color? cardAccent(Project project, BoardNode node, Artifact a) =>
+    namedColor(node.color) ?? (a.tags.isEmpty ? null : tagColor(project, a.tags.first));
+
 /// Content of a board node at world size (the canvas scales it).
 class BoardNodeView extends StatelessWidget {
   const BoardNodeView({
@@ -234,7 +239,8 @@ class _ArtifactCard extends StatelessWidget {
     final ws = WorkspaceScope.of(context);
     final scheme = Theme.of(context).colorScheme;
     final a = ws.project.artifact(node.artifact ?? '');
-    final border = nestedFocused ? scheme.primary : scheme.outlineVariant;
+    final accent = a == null ? null : cardAccent(ws.project, node, a);
+    final border = nestedFocused ? scheme.primary : (accent?.withValues(alpha: 0.6) ?? scheme.outlineVariant);
 
     Widget frame(Widget child) => Container(
       decoration: BoxDecoration(
@@ -246,7 +252,14 @@ class _ArtifactCard extends StatelessWidget {
         ],
       ),
       clipBehavior: Clip.antiAlias,
-      child: child,
+      child: accent == null
+          ? child
+          : Stack(
+              children: [
+                Positioned.fill(child: child),
+                Positioned(left: 0, top: 0, bottom: 0, child: Container(width: 5, color: accent)),
+              ],
+            ),
     );
 
     if (a == null) {
@@ -258,30 +271,72 @@ class _ArtifactCard extends StatelessWidget {
     // Zoomed far out, a title reads better than unreadable content.
     // Only text gets unreadable; images, PDFs and boards still show.
     final compact = (a.kind == ArtifactKind.document || a.kind == ArtifactKind.kanban) && (node.w * zoom < 150 || node.h * zoom < 70);
+    final threads = ws.project.threadsFor(a.id).length;
     final header = Padding(
       padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
-      child: Row(
+      child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Padding(padding: const EdgeInsets.only(top: 2), child: artifactIcon(a, scheme, size: 16)),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              a.title,
-              maxLines: compact ? 4 : 2,
-              overflow: TextOverflow.ellipsis,
-              style: titleStyleFor(
-                a,
-                TextStyle(
-                  fontSize: compact ? 22 : 15,
-                  fontWeight: FontWeight.w600,
-                  height: 1.25,
-                  color: scheme.onSurface,
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(padding: const EdgeInsets.only(top: 2), child: artifactIcon(a, scheme, size: 16)),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  a.title,
+                  maxLines: compact ? 4 : 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: titleStyleFor(
+                    a,
+                    TextStyle(
+                      fontSize: compact ? 22 : 15,
+                      fontWeight: FontWeight.w600,
+                      height: 1.25,
+                      color: scheme.onSurface,
+                    ),
+                    scheme,
+                  ),
                 ),
-                scheme,
+              ),
+              if (threads > 0)
+                Padding(
+                  padding: const EdgeInsets.only(left: 6),
+                  child: Tooltip(
+                    message: '$threads open comment thread${threads == 1 ? '' : 's'}',
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: scheme.tertiaryContainer,
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.mode_comment_outlined, size: compact ? 18 : 12, color: scheme.onTertiaryContainer),
+                          const SizedBox(width: 3),
+                          Text(
+                            '$threads',
+                            style: TextStyle(fontSize: compact ? 18 : 11.5, color: scheme.onTertiaryContainer),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          if (a.tags.isNotEmpty && !compact)
+            Padding(
+              padding: const EdgeInsets.only(top: 6, left: 24),
+              child: Wrap(
+                spacing: 4,
+                runSpacing: 4,
+                children: [
+                  for (final t in a.tags) TagChip(tag: t, color: tagColor(ws.project, t), dense: true),
+                ],
               ),
             ),
-          ),
         ],
       ),
     );

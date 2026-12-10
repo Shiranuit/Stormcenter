@@ -7,7 +7,9 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../state/workspace.dart';
+import '../comments_panel.dart';
 import '../dialogs.dart';
+import '../style.dart';
 import 'board_nodes.dart';
 import 'board_painters.dart';
 
@@ -80,6 +82,9 @@ class BoardCanvasState extends State<BoardCanvas> {
   String? _editing;
   String? _focusedNested;
   Timer? _nestedViewSave;
+
+  /// The current press is a right-click (a menu unless it pans).
+  bool _secondary = false;
 
   Duration? _lastDownTime;
   Offset? _lastDownPos;
@@ -309,7 +314,7 @@ class BoardCanvasState extends State<BoardCanvas> {
     final tool = _tool;
     this.tool = BoardTool.select;
     if (tool == BoardTool.note) {
-      final title = await promptText(context, title: 'New note on this board', hint: 'Title', action: 'Create');
+      final title = await promptText(context, title: 'New document on this board', hint: 'Title', action: 'Create');
       if (title == null || title.trim().isEmpty || !mounted) return;
       // The new document goes in the board's folder.
       final a = _ws.mutate(
@@ -436,6 +441,203 @@ class BoardCanvasState extends State<BoardCanvas> {
     _save(edges: [live.id], label: 'Label connector');
   }
 
+  // --------------------------------------------------------- card actions
+
+  Future<void> _contextMenu(Offset global, Offset local) async {
+    final world = _toWorld(local);
+    final node = _hitNode(world);
+    final a = node?.artifact == null ? null : _ws.project.artifact(node!.artifact!);
+    if (node != null) {
+      setState(() {
+        _selected
+          ..clear()
+          ..add(node.id);
+        _selectedEdge = null;
+      });
+      widget.onStateChanged?.call();
+    }
+    final scheme = Theme.of(context).colorScheme;
+    PopupMenuItem<String> item(String value, IconData icon, String label, {Color? color}) => PopupMenuItem(
+      value: value,
+      height: 34,
+      child: Row(
+        children: [
+          Icon(icon, size: 17, color: color ?? scheme.onSurfaceVariant),
+          const SizedBox(width: 10),
+          Flexible(child: Text(label, overflow: TextOverflow.ellipsis)),
+        ],
+      ),
+    );
+    final threads = a == null ? 0 : _ws.project.threadsFor(a.id).length;
+    final choice = await showMenu<String>(
+      context: context,
+      position: RelativeRect.fromLTRB(global.dx, global.dy, global.dx, global.dy),
+      items: [
+        if (a != null) ...[
+          item('open', Icons.open_in_new_rounded, 'Open'),
+          item('ask', Icons.help_outline_rounded, 'Ask a question about it'),
+          item('comment', Icons.add_comment_outlined, 'Comment on it…'),
+          if (threads > 0) item('comments', Icons.mode_comment_outlined, 'Show its comments ($threads)'),
+          const PopupMenuDivider(),
+          item('tag', Icons.sell_outlined, 'Add a tag…'),
+          for (final t in const [BuiltInTag.question, BuiltInTag.parked, BuiltInTag.decided, BuiltInTag.dropped])
+            item(
+              'toggle:$t',
+              builtInTagIcon(t)!,
+              a.hasTag(t) ? 'Remove #$t' : 'Tag #$t',
+              color: builtInTagColors[t],
+            ),
+          const PopupMenuDivider(),
+          item('remove', Icons.delete_outline_rounded, 'Remove from board'),
+        ] else if (node != null) ...[
+          item('pin', Icons.add_comment_outlined, 'Comment here'),
+          item('edit', Icons.edit_outlined, 'Edit text'),
+          const PopupMenuDivider(),
+          item('remove', Icons.delete_outline_rounded, 'Remove from board'),
+        ] else ...[
+          item('pinPoint', Icons.add_comment_outlined, 'Comment here'),
+          item('document', Icons.note_add_outlined, 'New document here'),
+          item('sticky', Icons.sticky_note_2_outlined, 'Sticky note here'),
+        ],
+      ],
+    );
+    if (choice == null || !mounted) return;
+    switch (choice) {
+      case 'open':
+        _ws.open(a!.id);
+      case 'ask':
+        await _askAbout(node!);
+      case 'comment':
+        await commentDialog(context, a!);
+      case 'comments':
+        _ws.open(a!.id);
+        _ws.showComments();
+      case 'tag':
+        final tag = await pickTag(context, exclude: a!.tags.toSet());
+        if (tag != null) {
+          _ws.mutate(label: 'Tag', (p) => p.updateArtifact(a.id, tags: [...a.tags, tag]));
+        }
+      case final String c when c.startsWith('toggle:'):
+        final tag = c.substring(7);
+        _ws.mutate(
+          label: 'Tag',
+          (p) => p.updateArtifact(a!.id, tags: a.hasTag(tag) ? ([...a.tags]..remove(tag)) : [...a.tags, tag]),
+        );
+      case 'remove':
+        deleteSelection();
+      case 'pin':
+        _ws.showComments(pin: BoardPin.node(node!.id));
+      case 'edit':
+        _activate(node!);
+      case 'pinPoint':
+        _ws.showComments(pin: BoardPin.at(world.dx.roundToDouble(), world.dy.roundToDouble()));
+      case 'document':
+        _tool = BoardTool.note;
+        await _createWithTool(world);
+      case 'sticky':
+        _tool = BoardTool.sticky;
+        await _createWithTool(world);
+    }
+  }
+
+  /// Asks a question about the card [node]'s artifact; the question lands
+  /// to its right, connected by the `questions` relation.
+  Future<void> _askAbout(BoardNode node) async {
+    final ws = _ws;
+    final about = ws.project.artifact(node.artifact ?? '');
+    if (about == null) return;
+    final q = await createFlow(
+      context,
+      idea: BuiltInTag.question,
+      about: about.id,
+      parent: defaultPlace(ws.project, about),
+    );
+    if (q == null || !mounted) return;
+    final relation = ws.project.relations
+        .where((r) => r.type == Project.questionsRelation && r.from.artifact == q.id && r.to.artifact == about.id)
+        .firstOrNull;
+    final placed = ws.mutate(label: 'Add to board', (p) {
+      final placed = p.placeOnBoard(widget.boardId, [
+        BoardNode(
+          id: '',
+          type: BoardNodeType.artifact,
+          artifact: q.id,
+          x: node.x + node.w + 80,
+          y: node.y,
+          w: 260,
+          h: 140,
+        ),
+      ]);
+      if (relation != null) {
+        p.connectOnBoard(widget.boardId, placed.single.id, node.id, relationId: relation.id);
+      }
+      return placed;
+    });
+    if (placed != null) {
+      setState(() {
+        _selected
+          ..clear()
+          ..add(placed.single.id);
+      });
+    }
+  }
+
+  /// Bubbles for the open threads pinned on this board, in screen space.
+  List<Widget> _pins(Board board, ColorScheme scheme) {
+    final out = <Widget>[];
+    final view = Offset.zero & _size;
+    for (final t in _ws.project.threadsFor(widget.boardId)) {
+      final pin = t.pin;
+      if (pin == null) continue;
+      final Offset at;
+      if (pin.node case final id?) {
+        final n = board.node(id);
+        if (n == null) continue;
+        at = _screenRect(n).topRight + const Offset(-12, -14);
+      } else {
+        at = Offset(pin.x! * _zoom + _pan.dx, pin.y! * _zoom + _pan.dy) + const Offset(-2, -26);
+      }
+      if (!view.inflate(20).contains(at)) continue;
+      final first = t.comments.isEmpty ? '' : t.comments.first.body;
+      out.add(
+        Positioned(
+          left: at.dx,
+          top: at.dy,
+          child: Tooltip(
+            message: first.length > 160 ? '${first.substring(0, 159)}…' : first,
+            child: Material(
+              color: _ws.focusedThread == t.id ? scheme.primary : scheme.tertiary,
+              shape: RoundedRectangleBorder(
+                side: BorderSide(color: scheme.surface, width: 1.5),
+                borderRadius: const BorderRadius.only(
+                  topLeft: Radius.circular(12),
+                  topRight: Radius.circular(12),
+                  bottomRight: Radius.circular(12),
+                ),
+              ),
+              elevation: 2,
+              child: InkWell(
+                onTap: () => _ws.showComments(thread: t.id),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.mode_comment_rounded, size: 13, color: scheme.onTertiary),
+                      const SizedBox(width: 3),
+                      Text('${t.comments.length}', style: TextStyle(fontSize: 11.5, color: scheme.onTertiary)),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+    return out;
+  }
+
   // ------------------------------------------------------------- pointer
 
   bool _insideInteractiveChild(Offset world) {
@@ -466,6 +668,7 @@ class BoardCanvasState extends State<BoardCanvas> {
     _lastDownPos = local;
     _dragMoved = false;
 
+    _secondary = e.buttons & kSecondaryMouseButton != 0;
     if (e.buttons & (kMiddleMouseButton | kSecondaryMouseButton) != 0) {
       _drag = _Drag.pan;
       return;
@@ -614,7 +817,11 @@ class BoardCanvasState extends State<BoardCanvas> {
       case _Drag.resize:
         if (_dragMoved) _save(nodes: _selected.toList(), label: 'Resize');
       case _Drag.pan:
-        if (_dragMoved) _viewChanged();
+        if (_dragMoved) {
+          _viewChanged();
+        } else if (_secondary && e is PointerUpEvent && widget.interactive) {
+          _contextMenu(e.position, e.localPosition);
+        }
       case _Drag.connect:
         final from = _connectFrom;
         final to = _connectTarget;
@@ -788,7 +995,8 @@ class BoardCanvasState extends State<BoardCanvas> {
             if (board.nodes.isEmpty && widget.depth == 0)
               Center(
                 child: Text(
-                  'Empty board. Pick a tool above, drag notes here from the tree,\nor double-click to drop a sticky note.',
+                  'Empty board. Pick a tool above, drag documents here from the tree,\n'
+                  'double-click to drop a sticky note, or right-click for more.',
                   textAlign: TextAlign.center,
                   style: TextStyle(color: scheme.onSurfaceVariant),
                 ),
@@ -839,6 +1047,7 @@ class BoardCanvasState extends State<BoardCanvas> {
                     ),
                   ),
                 ),
+              if (widget.depth == 0) ..._pins(board, scheme),
               ..._selectionBar(scheme),
               if (widget.depth > 0)
                 Positioned(
@@ -893,7 +1102,24 @@ class BoardCanvasState extends State<BoardCanvas> {
     } else if (_selected.isNotEmpty && _drag == _Drag.none && _editing == null) {
       anchor = _selectionBounds();
       final nodes = board.nodes.where((n) => _selected.contains(n.id)).toList();
-      final colorable = nodes.every((n) => n.type == BoardNodeType.sticky || n.type == BoardNodeType.shape);
+      final cards = nodes.every((n) => n.type == BoardNodeType.artifact);
+      final colorable = cards || nodes.every((n) => n.type == BoardNodeType.sticky || n.type == BoardNodeType.shape);
+      if (cards) {
+        children.add(
+          _BarButton(
+            icon: Icons.format_color_reset_outlined,
+            tooltip: 'Colour from the first tag',
+            selected: nodes.every((n) => n.color == null),
+            onPressed: () {
+              for (final n in nodes) {
+                n.color = null;
+              }
+              setState(() {});
+              _save(nodes: nodes.map((n) => n.id), label: 'Colour');
+            },
+          ),
+        );
+      }
       if (colorable) {
         for (final entry in stickyColors.entries) {
           children.add(
@@ -948,17 +1174,32 @@ class BoardCanvasState extends State<BoardCanvas> {
         }
         if (a != null) {
           children.add(_BarButton(icon: Icons.open_in_new_rounded, tooltip: 'Open', onPressed: () => _ws.open(a.id)));
+          children.add(_BarButton(icon: Icons.help_outline_rounded, tooltip: 'Ask a question about it', onPressed: () => _askAbout(nodes.first)));
+          children.add(_BarButton(icon: Icons.add_comment_outlined, tooltip: 'Comment on it', onPressed: () => commentDialog(context, a)));
         }
       }
       if (nodes.length == 1 && nodes.first.type != BoardNodeType.artifact) {
         children.add(_BarButton(icon: Icons.edit_outlined, tooltip: 'Edit text (double-click)', onPressed: () => _activate(nodes.first)));
+        children.add(
+          _BarButton(
+            icon: Icons.add_comment_outlined,
+            tooltip: 'Comment here',
+            onPressed: () => _ws.showComments(pin: BoardPin.node(nodes.first.id)),
+          ),
+        );
       }
     }
     if (anchor == null) return const [];
     children.add(_BarButton(icon: Icons.delete_outline_rounded, tooltip: 'Remove from board (Del)', onPressed: deleteSelection));
 
     const barHeight = 40.0;
-    final top = (anchor.top - barHeight - 12).clamp(4.0, math.max(4.0, _size.height - barHeight - 4)).toDouble();
+    // Above the selection, clear of the tool palette; below it when there
+    // is no room above.
+    final minTop = widget.depth == 0 ? 60.0 : 4.0;
+    final above = anchor.top - barHeight - 12;
+    final top = (above >= minTop ? above : anchor.bottom + 12)
+        .clamp(minTop, math.max(minTop, _size.height - barHeight - 4))
+        .toDouble();
     return [
       Positioned(
         top: top,

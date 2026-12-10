@@ -1,4 +1,4 @@
-﻿import 'dart:io';
+import 'dart:io';
 
 import 'package:stormcenter/app/app_state.dart';
 import 'package:stormcenter/app/settings.dart';

@@ -189,12 +189,39 @@ class Comment {
   };
 }
 
+/// Where a thread sits on a whiteboard: on a node (it follows the node) or
+/// at a point in board coordinates.
+class BoardPin {
+  const BoardPin.node(String this.node) : x = null, y = null;
+  const BoardPin.at(double this.x, double this.y) : node = null;
+
+  final String? node;
+  final double? x;
+  final double? y;
+
+  static BoardPin? fromJson(Object? json) {
+    if (json is! Map) return null;
+    final node = json['node'];
+    if (node is String && node.isNotEmpty) return BoardPin.node(node);
+    final x = json['x'];
+    final y = json['y'];
+    if (x is num && y is num) return BoardPin.at(x.toDouble(), y.toDouble());
+    return null;
+  }
+
+  Map<String, Object?> toJson() => node != null ? {'node': node} : {'x': x, 'y': y};
+
+  @override
+  String toString() => node != null ? 'node $node' : '(${x!.round()}, ${y!.round()})';
+}
+
 class CommentThread {
   CommentThread({
     required this.id,
     required this.artifact,
     this.anchor,
     this.quote,
+    this.pin,
     this.resolved = false,
     required this.created,
     List<Comment>? comments,
@@ -207,6 +234,9 @@ class CommentThread {
   /// The text the thread is about, as selected in the rendered block
   /// [anchor] (markdown syntax removed). Null for a whole block or page.
   final String? quote;
+
+  /// On a whiteboard: the node or point the thread is pinned to.
+  BoardPin? pin;
   bool resolved;
   final String created;
   final List<Comment> comments;
@@ -216,6 +246,7 @@ class CommentThread {
     artifact: json['artifact'] as String,
     anchor: json['anchor'] as String?,
     quote: json['quote'] as String?,
+    pin: BoardPin.fromJson(json['pin']),
     resolved: json['resolved'] as bool? ?? false,
     created: json['created'] as String? ?? '',
     comments: [
@@ -229,6 +260,7 @@ class CommentThread {
     'artifact': artifact,
     if (anchor != null) 'anchor': anchor,
     if (quote != null) 'quote': quote,
+    if (pin != null) 'pin': pin!.toJson(),
     'resolved': resolved,
     'created': created,
     'comments': [for (final c in comments) c.toJson()],

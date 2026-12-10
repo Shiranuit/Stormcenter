@@ -108,6 +108,8 @@ Future<void> _run(Map<String, Object?> step, AppState app) async {
       }
     case {'tap': final String text}:
       _tapText(text, index: (step['index'] as int?) ?? 0);
+    case {'rightClick': final String text}:
+      _tapText(text, index: (step['index'] as int?) ?? 0, secondary: true);
     case {'profileOpen': final int count}:
       await _profileOpen(_ws(app), count);
     case {'undo': true}:
@@ -139,8 +141,9 @@ BuildContext _innerContext(BuildContext navigatorContext) {
   return found ?? navigatorContext;
 }
 
-/// Taps the centre of the [index]th visible text containing [query].
-void _tapText(String query, {int index = 0}) {
+/// Taps (or, with [secondary], right-clicks) the centre of the [index]th
+/// visible text containing [query].
+void _tapText(String query, {int index = 0, bool secondary = false}) {
   final hits = <RenderBox>[];
   void visit(Element e) {
     final w = e.widget;
@@ -159,8 +162,11 @@ void _tapText(String query, {int index = 0}) {
   if (hits.length <= index) throw StateError('No text "$query" on screen');
   final at = hits[index].localToGlobal(hits[index].size.center(Offset.zero));
   final binding = GestureBinding.instance;
-  binding.handlePointerEvent(PointerDownEvent(position: at, pointer: 9000));
-  binding.handlePointerEvent(PointerUpEvent(position: at, pointer: 9000));
+  final kind = secondary ? PointerDeviceKind.mouse : PointerDeviceKind.touch;
+  binding.handlePointerEvent(
+    PointerDownEvent(position: at, pointer: 9000, kind: kind, buttons: secondary ? kSecondaryMouseButton : kPrimaryButton),
+  );
+  binding.handlePointerEvent(PointerUpEvent(position: at, pointer: 9000, kind: kind));
 }
 
 /// Opens [count] artifacts one after another and reports how long each

@@ -406,7 +406,9 @@ base class StormcenterMcpServer extends MCPServer with ToolsSupport {
         name: 'comment',
         description:
             'Replies to a thread, or opens a new one on an artifact '
-            '(optionally on a block anchor, and on a quoted part of it).',
+            '(optionally on a block anchor, and on a quoted part of it). On '
+            'a whiteboard, a new thread can be pinned to a node (node) or '
+            'a point (x, y in board coordinates).',
         inputSchema: Schema.object(
           properties: {
             'thread': Schema.string(),
@@ -417,6 +419,9 @@ base class StormcenterMcpServer extends MCPServer with ToolsSupport {
                   'New threads only: the exact words in the anchored block '
                   'that the thread is about (as displayed, without markdown).',
             ),
+            'node': Schema.string(description: 'Whiteboard node id to pin to.'),
+            'x': Schema.num(),
+            'y': Schema.num(),
             'body': Schema.string(),
           },
           required: ['body'],
@@ -933,6 +938,7 @@ base class StormcenterMcpServer extends MCPServer with ToolsSupport {
       if (t.quote != null) {
         b.writeln('About the words: "${t.quote!.replaceAll('\n', ' ')}"');
       }
+      if (t.pin != null) b.writeln('Pinned on the board: ${project.describePin(t)}');
       for (final c in t.comments) {
         b.writeln('- ${c.author} (${c.created}): ${c.body}');
       }
@@ -993,6 +999,11 @@ base class StormcenterMcpServer extends MCPServer with ToolsSupport {
       artifactId: _optString(args, 'artifact'),
       anchor: _optAnchor(args, 'anchor'),
       quote: _optString(args, 'quote'),
+      pin: switch ((_optString(args, 'node'), args['x'], args['y'])) {
+        (final String node, _, _) => BoardPin.node(node),
+        (null, final num x, final num y) => BoardPin.at(x.toDouble(), y.toDouble()),
+        _ => null,
+      },
       author: 'claude',
       body: _string(args, 'body'),
     );
@@ -1093,8 +1104,21 @@ base class StormcenterMcpServer extends MCPServer with ToolsSupport {
         BoardNodeType.shape => '${n.shape ?? 'rect'} "${n.text ?? ''}"',
         _ => '"${n.text ?? ''}"',
       };
-      b.writeln('- ${n.id} ${n.type.name} $where: $what');
+      final pins = project
+          .threadsFor(id)
+          .where((t) => t.pin?.node == n.id)
+          .length;
+      b.writeln(
+        '- ${n.id} ${n.type.name} $where: $what'
+        '${n.color == null ? '' : ' colour ${n.color}'}'
+        '${pins == 0 ? '' : ' ($pins comment thread${pins == 1 ? '' : 's'})'}',
+      );
     }
+    final loose = [
+      for (final t in project.threadsFor(id))
+        if (t.pin case BoardPin(:final x?, :final y?)) 'thread ${t.id} @(${x.round()}, ${y.round()})',
+    ];
+    if (loose.isNotEmpty) b.writeln('\nComments pinned to points: ${loose.join(', ')}');
     if (board.edges.isNotEmpty) b.writeln('\nConnectors:');
     for (final e in board.edges) {
       b.writeln(
@@ -1351,3 +1375,4 @@ CallToolResult _error(String message) =>
 extension on String {
   String ifEmpty(String fallback) => isEmpty ? fallback : this;
 }
+

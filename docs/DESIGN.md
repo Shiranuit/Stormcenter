@@ -188,7 +188,7 @@ A stdio server. Before every call it reloads only the files whose mtime changed,
 | Navigate | `project_overview`, `get_tree`, `search` (`tag:x` and `kind:x` filter; an empty query with `tag:question` lists every open question), `read_artifact` (images are returned as image content; embeds can be expanded) |
 | Edit | `create_artifact` (folder, document, board or kanban), `update_artifact`, `edit_body` (exact-match replace), `move_artifact`, `delete_artifact` (to trash), `import_file` |
 | Structure | `promote`, `anchor_block`, `link`, `unlink`, `list_relations` |
-| Comments | `list_threads`, `comment`, `resolve_thread` |
+| Comments | `list_threads` (with where a thread is pinned), `comment` (on a whiteboard, `node` or `x`/`y` pins it), `resolve_thread` |
 | Questions | `ask_question` (about a document or block, in its folder), `answer_question` (write the answer, point at a document that answers it, or both), `reopen_question` |
 | Tags | `list_tags` (counts and colours), `set_tag_color` |
 | Boards | `read_board`, `place_on_board`, `connect_on_board`, `update_board_nodes`, `remove_from_board` |
@@ -234,6 +234,9 @@ The app is a Linux desktop build that runs under WSLg. Its layout:
   - **View:** wheel zooms around the cursor, and dragging the background pans (also middle or right drag).
   - **Select:** shift-drag draws a selection rectangle, and Ctrl+A selects everything.
   - **Edit:** drag to move, use the corner handle to resize, and Del to remove from the board (the artifact itself stays).
+  - **Right-click** a card for Open, *Ask a question about it* (the question lands beside it, connected by its `questions` relation), *Comment on it…* (a thread on that document), its comments, tags and *Remove*. Right-click a sticky, shape or text, or an empty spot, for *Comment here* (a thread pinned there), new document or sticky.
+  - **Cards** show their tag chips and a badge with their open threads. Their accent is the colour set on the card (selection bar swatches; stored as the node's `color`, this board only), else the colour of the first tag.
+  - **Pinned comments** are bubbles that follow their node (or stay at their point); clicking one opens it in the Comments panel. A removed node leaves its threads pinned where it was.
   - **Tools:** new document (created in the board's folder), add an existing artifact, sticky, text, rectangle, ellipse and diamond. Double-clicking the background drops a sticky.
   - **Double-click** edits a node's text, opens an artifact, or enters a nested board.
   - **Connect:** drag a selected node's ⊕ handle onto another node. Between two artifacts this creates a relation (solid line), whose type you can change from the selection bar. Other connectors are dashed and visual only. Double-click a connector to label it.
@@ -365,7 +368,7 @@ As built (`Project.readKanban` resolves the tied columns, so the app and the age
 1. Model: `document` kind, folders-only containment, status as tags with the built-in tags. Core, MCP, importer and app all change together. **Done.**
 2. Ask and Answer, and the question page. **Done.**
 3. Kanbans tied to tags, with scope and templates. **Done.**
-4. Whiteboard as the main surface: card tags and colours, comment pins.
+4. Whiteboard as the main surface: card tags and colours, comment pins. **Done.**
 5. Dragging blocks out of document cards on whiteboards.
 
 ### Settled

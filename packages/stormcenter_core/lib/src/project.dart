@@ -1119,13 +1119,15 @@ class Project {
   // -------------------------------------------------------------- comments
 
   /// Adds a comment to [threadId], or opens a new thread on [artifactId]
-  /// (optionally on block [anchor], and on the [quote]d text inside it).
-  /// Replying reopens a resolved thread.
+  /// (optionally on block [anchor], and on the [quote]d text inside it; or,
+  /// on a whiteboard, [pin]ned to a node or a point). Replying reopens a
+  /// resolved thread.
   CommentThread comment({
     String? threadId,
     String? artifactId,
     String? anchor,
     String? quote,
+    BoardPin? pin,
     required String author,
     required String body,
   }) {
@@ -1142,11 +1144,21 @@ class Project {
       if (q != null && q.isNotEmpty && anchor == null) {
         throw ProjectException('A quote needs the anchor of the block it is in');
       }
+      if (pin != null) {
+        if (anchor != null) {
+          throw ProjectException('A thread is either on a block or pinned on a board');
+        }
+        final board = readBoard(artifactId);
+        if (pin.node case final n? when board.node(n) == null) {
+          throw ProjectException('No node "$n" on this board');
+        }
+      }
       t = CommentThread(
         id: _freshId(_threads.values),
         artifact: artifactId,
         anchor: anchor,
         quote: q == null || q.isEmpty ? null : q,
+        pin: pin,
         created: nowIso(),
       );
     }
@@ -1155,6 +1167,21 @@ class Project {
     );
     _saveThread(t);
     return t;
+  }
+
+  /// Where a pinned thread sits, in words: the node's kind and its text or
+  /// title, or the point.
+  String describePin(CommentThread t) {
+    final pin = t.pin;
+    if (pin == null) return 'not pinned';
+    if (pin.node == null) return 'at (${pin.x!.round()}, ${pin.y!.round()})';
+    final n = _tryReadBoard(require(t.artifact))?.node(pin.node!);
+    if (n == null) return 'node ${pin.node} (gone)';
+    final what = switch (n.type) {
+      BoardNodeType.artifact => '"${artifact(n.artifact ?? '')?.title ?? n.artifact}" [${n.artifact}]',
+      _ => '"${(n.text ?? '').replaceAll('\n', ' ')}"',
+    };
+    return '${n.type.name} ${n.id} $what';
   }
 
   CommentThread resolveThread(String threadId, {bool resolved = true}) {
@@ -1182,9 +1209,27 @@ class Project {
     if (a.kind != ArtifactKind.board) {
       throw ProjectException('"${a.title}" is not a whiteboard');
     }
+    final before = a.file == null ? null : _tryReadBoard(a);
     a.file ??= 'boards/${a.id}.board.json';
     _writeBoardFile(a.file!, board);
     _saveArtifact(a);
+    // Threads pinned to nodes that are gone stay where the node was.
+    if (before == null) return;
+    for (final t in threads.where((t) => t.artifact == id && t.pin?.node != null).toList()) {
+      if (board.node(t.pin!.node!) != null) continue;
+      final old = before.node(t.pin!.node!);
+      if (old == null) continue;
+      t.pin = BoardPin.at(old.x + old.w, old.y);
+      _saveThread(t);
+    }
+  }
+
+  Board? _tryReadBoard(Artifact a) {
+    try {
+      return readBoard(a.id);
+    } on Object {
+      return null;
+    }
   }
 
   /// Adds nodes to a board. Nodes without a position go to the right of the
@@ -1242,7 +1287,8 @@ class Project {
   }
 
   /// Draws a connector. Between two artifact nodes it also creates a relation
-  /// unless [relationType] is null and [asRelation] is false.
+  /// unless [relationType] is null and [asRelation] is false, or stands for
+  /// the existing relation [relationId].
   BoardEdge connectOnBoard(
     String boardId,
     String fromNode,
@@ -1250,6 +1296,7 @@ class Project {
     String? label,
     String? relationType,
     bool asRelation = true,
+    String? relationId,
   }) {
     final board = readBoard(boardId);
     final from =
@@ -1258,8 +1305,11 @@ class Project {
     final to =
         board.node(toNode) ??
         (throw ProjectException('No node "$toNode" on this board'));
-    String? relationId;
-    if (from.artifact != null &&
+    if (relationId != null && relation(relationId) == null) {
+      throw ProjectException('No relation with id "$relationId"');
+    }
+    if (relationId == null &&
+        from.artifact != null &&
         to.artifact != null &&
         (asRelation || relationType != null)) {
       relationId = link(
