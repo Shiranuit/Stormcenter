@@ -541,6 +541,7 @@ Future<Artifact?> createFlow(
       parent: result.place,
       tags: [?idea],
       body: result.details.isEmpty ? '' : '${result.details}\n',
+      kanbanTemplate: result.template,
     );
     if (result.about != null) p.link(Endpoint(a.id), Endpoint(result.about!, anchor));
     return a;
@@ -561,12 +562,22 @@ Future<Artifact?> createFlow(
 }
 
 class _NewArtifact {
-  const _NewArtifact(this.title, this.details, this.place, this.about);
+  const _NewArtifact(this.title, this.details, this.place, this.about, this.template);
   final String title;
   final String details;
   final String? place;
   final String? about;
+  final KanbanTemplate template;
 }
+
+const _templates = {
+  KanbanTemplate.priority: ('Priorities', 'Now, Next, Later: you place the cards.'),
+  KanbanTemplate.questions: (
+    'Questions',
+    'Open, Answered, Decided: filled from the tags, for the folder it is in.',
+  ),
+  KanbanTemplate.empty: ('Empty', 'One column to start from.'),
+};
 
 class _CreateDialog extends StatefulWidget {
   const _CreateDialog({
@@ -593,6 +604,7 @@ class _CreateDialogState extends State<_CreateDialog> {
   late String? _place = widget.place;
   late String? _about = widget.about;
   bool _choosingAbout = false;
+  KanbanTemplate _template = KanbanTemplate.priority;
 
   bool get _isIdea => widget.idea != null;
 
@@ -606,7 +618,7 @@ class _CreateDialogState extends State<_CreateDialog> {
   void _submit() {
     final title = _title.text.trim();
     if (title.isEmpty) return;
-    Navigator.pop(context, _NewArtifact(title, _details.text.trim(), _place, _about));
+    Navigator.pop(context, _NewArtifact(title, _details.text.trim(), _place, _about, _template));
   }
 
   @override
@@ -619,6 +631,7 @@ class _CreateDialogState extends State<_CreateDialog> {
     final heading = switch (widget.idea) {
       BuiltInTag.question => 'New question',
       BuiltInTag.parked => 'Park an idea',
+      _ when widget.kind == ArtifactKind.kanban => 'New Kanban',
       _ => 'New ${kindLabel(widget.kind).toLowerCase()}',
     };
     final label = TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: scheme.onSurfaceVariant);
@@ -677,6 +690,27 @@ class _CreateDialogState extends State<_CreateDialog> {
               ],
               onChanged: (v) => setState(() => _place = v),
             ),
+            if (widget.kind == ArtifactKind.kanban && !_isIdea) ...[
+              const SizedBox(height: 16),
+              Text('Start from', style: label),
+              const SizedBox(height: 4),
+              RadioGroup<KanbanTemplate>(
+                groupValue: _template,
+                onChanged: (v) => setState(() => _template = v ?? _template),
+                child: Column(
+                  children: [
+                    for (final MapEntry(key: t, value: (name, about)) in _templates.entries)
+                      RadioListTile<KanbanTemplate>(
+                        value: t,
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(name),
+                        subtitle: Text(about),
+                      ),
+                  ],
+                ),
+              ),
+            ],
             if (_isIdea) ...[
               const SizedBox(height: 16),
               Text(widget.idea == BuiltInTag.question ? 'About' : 'Related to', style: label),

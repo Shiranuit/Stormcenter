@@ -344,6 +344,19 @@ class Project {
         ..remove(from)
         ..putIfAbsent(target, () => color));
     }
+    for (final k in artifacts.where((x) => x.kind == ArtifactKind.kanban).toList()) {
+      final data = _readKanbanFile(k);
+      var touched = false;
+      for (final c in data.columns.where((c) => c.tag == from)) {
+        c.tag = target;
+        touched = true;
+      }
+      if (data.scope.tag == from) {
+        data.scope = KanbanScope(folder: data.scope.folder, tag: target);
+        touched = true;
+      }
+      if (touched) writeKanban(k.id, data);
+    }
     return changed;
   }
 
@@ -605,6 +618,7 @@ class Project {
     String body = '',
     List<String>? tags,
     double? order,
+    KanbanTemplate kanbanTemplate = KanbanTemplate.priority,
   }) {
     _requireFolder(parent);
     if (kind.hasFilePayload) {
@@ -630,14 +644,7 @@ class Project {
       a.file = 'boards/${a.id}.kanban.json';
       _journalled(
         p.join(root, a.file!),
-        _prettyJson.convert(
-          Kanban(
-            columns: [
-              for (final title in Kanban.defaultColumns)
-                KanbanColumn(id: 'c${newId(5)}', title: title),
-            ],
-          ).toJson(),
-        ),
+        _prettyJson.convert(_kanbanFrom(kanbanTemplate, parent).toJson()),
       );
     }
     _saveArtifact(a, touch: false);
@@ -822,6 +829,10 @@ class Project {
         final before = c.cards.length;
         c.cards.removeWhere(ids.contains);
         changed |= c.cards.length != before;
+      }
+      if (ids.contains(data.scope.folder)) {
+        data.scope = KanbanScope(tag: data.scope.tag);
+        changed = true;
       }
       if (changed) writeKanban(k.id, data);
     }
@@ -1317,14 +1328,74 @@ class Project {
 
   // --------------------------------------------------------------- kanban
 
+  /// The Kanban [id] as it is shown: plain columns as stored, tied columns
+  /// filled with the documents carrying their tag (within the scope), in
+  /// their saved order with newcomers at the bottom. A document placed in a
+  /// plain column by hand stays there; one carrying the tags of several tied
+  /// columns shows in the leftmost.
   Kanban readKanban(String id) {
-    final a = require(id);
+    final k = _readKanbanFile(require(id));
+    final claimed = <String>{
+      for (final c in k.columns)
+        if (!c.isTied) ...c.cards,
+    };
+    for (final c in k.columns.where((c) => c.isTied)) {
+      final members = {
+        for (final a in artifacts)
+          if (a.hasTag(c.tag!) && !claimed.contains(a.id) && _onKanban(k, id, a)) a.id: a,
+      };
+      final ordered = [
+        for (final card in c.cards)
+          if (members.remove(card) != null) card,
+        ...(members.values.toList()..sort((x, y) => x.created.compareTo(y.created))).map(
+          (a) => a.id,
+        ),
+      ];
+      c.cards
+        ..clear()
+        ..addAll(ordered);
+      claimed.addAll(ordered);
+    }
+    return k;
+  }
+
+  /// Whether [a] can be pulled into the tied columns of Kanban [kanbanId].
+  bool _onKanban(Kanban k, String kanbanId, Artifact a) {
+    if (a.kind == ArtifactKind.folder || a.id == kanbanId) return false;
+    if (k.scope.tag case final t? when !a.hasTag(t)) return false;
+    if (k.scope.folder case final f?) {
+      if (!ancestors(a.id).any((x) => x.id == f)) return false;
+    }
+    return true;
+  }
+
+  Kanban _readKanbanFile(Artifact a) {
     if (a.kind != ArtifactKind.kanban || a.file == null) {
       throw ProjectException('"${a.title}" is not a Kanban board');
     }
     final file = File(p.join(root, a.file!));
     if (!file.existsSync()) return Kanban();
     return Kanban.fromJson((jsonDecode(file.readAsStringSync()) as Map).cast());
+  }
+
+  Kanban _kanbanFrom(KanbanTemplate template, String? folder) {
+    String col() => 'c${newId(5)}';
+    return switch (template) {
+      KanbanTemplate.priority => Kanban(
+        columns: [
+          for (final title in Kanban.defaultColumns) KanbanColumn(id: col(), title: title),
+        ],
+      ),
+      KanbanTemplate.questions => Kanban(
+        scope: KanbanScope(folder: folder),
+        columns: [
+          KanbanColumn(id: col(), title: 'Open', tag: BuiltInTag.question),
+          KanbanColumn(id: col(), title: 'Answered', tag: BuiltInTag.answered),
+          KanbanColumn(id: col(), title: 'Decided', tag: BuiltInTag.decided),
+        ],
+      ),
+      KanbanTemplate.empty => Kanban(columns: [KanbanColumn(id: col(), title: 'To sort')]),
+    };
   }
 
   void writeKanban(String id, Kanban kanban) {
@@ -1339,7 +1410,8 @@ class Project {
 
   /// Puts [artifactId] in [column] (id or title; the first column when
   /// null) at [index] (the end when null), moving it if it is already on
-  /// the board.
+  /// the board. Into a tied column, it gains that column's tag (and the
+  /// scope's tag) and loses the tags of the board's other tied columns.
   Kanban placeOnKanban(
     String kanbanId,
     String artifactId, {
@@ -1350,7 +1422,7 @@ class Project {
     if (artifactId == kanbanId) {
       throw ProjectException('A Kanban cannot contain itself');
     }
-    require(artifactId);
+    final a = require(artifactId);
     if (kanban.columns.isEmpty) {
       kanban.columns.add(
         KanbanColumn(id: 'c${newId(5)}', title: Kanban.defaultColumns.first),
@@ -1360,6 +1432,28 @@ class Project {
         ? kanban.columns.first
         : kanban.column(column) ??
               (throw ProjectException('No column "$column" on this Kanban'));
+    if (target.tag case final tag?) {
+      if (a.kind == ArtifactKind.folder) {
+        throw ProjectException('Folders can\'t go in a column tied to #$tag');
+      }
+      if (kanban.scope.folder case final f?
+          when !ancestors(a.id).any((x) => x.id == f)) {
+        throw ProjectException(
+          '"${a.title}" is outside "${artifact(f)?.title ?? f}", the folder this Kanban shows',
+        );
+      }
+      final others = kanban.columnTags.toSet()..remove(tag);
+      final tags = [
+        for (final t in a.tags)
+          if (!others.contains(t)) t,
+        if (!a.hasTag(tag)) tag,
+        if (kanban.scope.tag case final s? when !a.hasTag(s)) s,
+      ];
+      if (tags.length != a.tags.length || !tags.every(a.tags.contains)) {
+        a.tags = tags;
+        _saveArtifact(a);
+      }
+    }
     final from = kanban.columnOf(artifactId);
     var at = index ?? target.cards.length;
     if (from != null) {
@@ -1372,29 +1466,47 @@ class Project {
     return kanban;
   }
 
+  /// Takes [artifactId] off the Kanban. A card in a tied column only leaves
+  /// by losing the board's column tags, so those are removed.
   Kanban removeFromKanban(String kanbanId, String artifactId) {
     final kanban = readKanban(kanbanId);
     for (final c in kanban.columns) {
       c.cards.remove(artifactId);
     }
+    final a = require(artifactId);
+    final columnTags = kanban.columnTags.toSet();
+    if (a.tags.any(columnTags.contains)) {
+      a.tags = [
+        for (final t in a.tags)
+          if (!columnTags.contains(t)) t,
+      ];
+      _saveArtifact(a);
+    }
     writeKanban(kanbanId, kanban);
     return kanban;
   }
 
-  /// Replaces the column list: existing columns are matched by id (or
-  /// title) and keep their cards; cards of dropped columns move to the
-  /// first column.
-  Kanban setKanbanColumns(
-    String kanbanId,
-    List<({String? id, String title})> columns,
-  ) {
+  /// Replaces the column list. Existing columns are matched by id (or
+  /// title). Nothing on the board disappears:
+  /// - tying a plain column to a tag tags its cards;
+  /// - untying a column keeps its current cards, by hand;
+  /// - cards of a dropped plain column move to the first plain column left
+  ///   (documents of a dropped tied column just keep their tag).
+  Kanban setKanbanColumns(String kanbanId, List<KanbanColumnSpec> columns) {
     if (columns.isEmpty) {
       throw ProjectException('A Kanban needs at least one column');
+    }
+    final tags = <String>{};
+    for (final spec in columns) {
+      if (spec.tag case final t? when !tags.add(normalizeTag(t))) {
+        throw ProjectException('Two columns can\'t both show #${normalizeTag(t)}');
+      }
     }
     final kanban = readKanban(kanbanId);
     final next = <KanbanColumn>[];
     final used = <KanbanColumn>{};
     for (final spec in columns) {
+      final tag = spec.tag == null || normalizeTag(spec.tag!).isEmpty ? null : normalizeTag(spec.tag!);
       final existing =
           (spec.id == null ? null : kanban.column(spec.id!)) ??
           kanban.column(spec.title);
@@ -1402,18 +1514,30 @@ class Project {
         existing.title = spec.title.trim().isEmpty
             ? existing.title
             : spec.title.trim();
+        if (tag != null && !existing.isTied) {
+          for (final id in existing.cards) {
+            final a = artifact(id);
+            if (a != null && a.kind != ArtifactKind.folder && !a.hasTag(tag)) {
+              a.tags = [...a.tags, tag];
+              _saveArtifact(a);
+            }
+          }
+        }
+        existing.tag = tag;
         next.add(existing);
       } else {
         next.add(
           KanbanColumn(
             id: 'c${newId(5)}',
             title: spec.title.trim().isEmpty ? 'Untitled' : spec.title.trim(),
+            tag: tag,
           ),
         );
       }
     }
-    for (final dropped in kanban.columns.where((c) => !used.contains(c))) {
-      next.first.cards.addAll(
+    final plain = next.where((c) => !c.isTied).firstOrNull;
+    for (final dropped in kanban.columns.where((c) => !used.contains(c) && !c.isTied)) {
+      plain?.cards.addAll(
         dropped.cards.where((id) => !next.any((c) => c.cards.contains(id))),
       );
     }
@@ -1421,7 +1545,18 @@ class Project {
       ..clear()
       ..addAll(next);
     writeKanban(kanbanId, kanban);
-    return kanban;
+    return readKanban(kanbanId);
+  }
+
+  /// Sets what the Kanban's tied columns draw from: documents inside
+  /// [folder] (a folder id) and/or tagged [tag]. Null means no limit.
+  Kanban setKanbanScope(String kanbanId, {String? folder, String? tag}) {
+    _requireFolder(folder);
+    final kanban = readKanban(kanbanId);
+    final t = tag == null ? null : normalizeTag(tag);
+    kanban.scope = KanbanScope(folder: folder, tag: t == null || t.isEmpty ? null : t);
+    writeKanban(kanbanId, kanban);
+    return readKanban(kanbanId);
   }
 
   // ------------------------------------------------------------- internals

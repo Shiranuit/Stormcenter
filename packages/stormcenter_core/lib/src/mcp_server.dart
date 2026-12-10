@@ -127,6 +127,12 @@ base class StormcenterMcpServer extends MCPServer with ToolsSupport {
             ),
             'body': Schema.string(description: 'Markdown.'),
             'tags': Schema.list(items: Schema.string()),
+            'template': Schema.string(
+              description:
+                  'Kanban only: priority (Now/Next/Later, default), questions '
+                  '(Open/Answered/Decided tied to the question, answered and '
+                  'decided tags, showing this folder) or empty.',
+            ),
           },
           required: ['title'],
         ),
@@ -434,7 +440,8 @@ base class StormcenterMcpServer extends MCPServer with ToolsSupport {
         name: 'read_kanban',
         description:
             'Columns of a Kanban board (left to right) with their cards in '
-            'order; each card is an artifact.',
+            'order; each card is an artifact. A column tied to a tag (#tag) '
+            'shows every document with that tag, within the board\'s scope.',
         inputSchema: Schema.object(
           properties: {'id': Schema.string()},
           required: ['id'],
@@ -449,7 +456,9 @@ base class StormcenterMcpServer extends MCPServer with ToolsSupport {
         description:
             'Adds an artifact as a card, or moves its card: into a column '
             '(id or title; default the first) at a position (0 = top; '
-            'default the bottom). Order within a column is priority.',
+            'default the bottom). Order within a column is priority. Into a '
+            'tied column, the artifact gains its tag and loses the tags of '
+            'the board\'s other tied columns.',
         inputSchema: Schema.object(
           properties: {
             'kanban': Schema.string(),
@@ -465,7 +474,9 @@ base class StormcenterMcpServer extends MCPServer with ToolsSupport {
     (
       Tool(
         name: 'remove_from_kanban',
-        description: 'Removes a card (the artifact itself is kept).',
+        description:
+            'Removes a card (the artifact itself is kept). A card in a tied '
+            'column leaves by losing the board\'s column tags.',
         inputSchema: Schema.object(
           properties: {'kanban': Schema.string(), 'artifact': Schema.string()},
           required: ['kanban', 'artifact'],
@@ -478,8 +489,10 @@ base class StormcenterMcpServer extends MCPServer with ToolsSupport {
         name: 'set_kanban_columns',
         description:
             'Sets the columns, left to right, by title (pass existing titles '
-            'or ids to keep their cards; cards of dropped columns move to the '
-            'first column).',
+            'or ids to keep their cards; cards of dropped plain columns move '
+            'to the first plain column). End a title with #tag to tie the '
+            'column to that tag, e.g. "Open #question"; tying a plain column '
+            'tags its cards.',
         inputSchema: Schema.object(
           properties: {
             'kanban': Schema.string(),
@@ -489,6 +502,24 @@ base class StormcenterMcpServer extends MCPServer with ToolsSupport {
         ),
       ),
       _setKanbanColumns,
+    ),
+    (
+      Tool(
+        name: 'set_kanban_scope',
+        description:
+            'Limits what a Kanban\'s tied columns show: documents inside a '
+            'folder (at any depth) and/or carrying a tag. Omit both to show '
+            'the whole project.',
+        inputSchema: Schema.object(
+          properties: {
+            'kanban': Schema.string(),
+            'folder': Schema.string(description: 'Folder id.'),
+            'tag': Schema.string(),
+          },
+          required: ['kanban'],
+        ),
+      ),
+      _setKanbanScope,
     ),
     (
       Tool(
@@ -758,6 +789,12 @@ base class StormcenterMcpServer extends MCPServer with ToolsSupport {
       parent: parent,
       body: _optString(args, 'body') ?? '',
       tags: _optStrings(args, 'tags')?.map(Project.normalizeTag).toList(),
+      kanbanTemplate: switch (_optString(args, 'template')) {
+        null || 'priority' => KanbanTemplate.priority,
+        'questions' => KanbanTemplate.questions,
+        'empty' => KanbanTemplate.empty,
+        final t => throw _ArgumentError('template must be priority, questions or empty, not "$t"'),
+      },
     );
     final after = _optString(args, 'after');
     if (after != null) {
@@ -974,8 +1011,17 @@ base class StormcenterMcpServer extends MCPServer with ToolsSupport {
 
   String _kanbanText(String id, Kanban k) {
     final b = StringBuffer('# ${project.require(id).title} [$id]\n');
+    if (!k.scope.isEmpty) {
+      final folder = k.scope.folder == null ? null : project.artifact(k.scope.folder!);
+      b.writeln([
+        'Shows:',
+        if (folder != null) 'inside ${folder.title} [${folder.id}]',
+        if (k.scope.tag != null) 'tagged #${k.scope.tag}',
+      ].join(' '));
+    }
     for (final c in k.columns) {
-      b.writeln('\n## ${c.title} {${c.id}} (${c.cards.length})');
+      final tied = c.tag == null ? '' : ' tied to #${c.tag}';
+      b.writeln('\n## ${c.title} {${c.id}}$tied (${c.cards.length})');
       for (final card in c.cards) {
         final a = project.artifact(card);
         b.writeln(a == null ? '- missing artifact $card' : '  ${_line(a)}');
@@ -1011,8 +1057,21 @@ base class StormcenterMcpServer extends MCPServer with ToolsSupport {
     final id = _string(args, 'kanban');
     final k = project.setKanbanColumns(id, [
       for (final c in _optStrings(args, 'columns') ?? const <String>[])
-        (id: c, title: c),
+        if (RegExp(r'^(.*?)\s+#(\S+)\s*$').firstMatch(c) case final m?)
+          (id: m[1]!.trim(), title: m[1]!.trim(), tag: m[2])
+        else
+          (id: c, title: c, tag: null),
     ]);
+    return _text(_kanbanText(id, k));
+  }
+
+  CallToolResult _setKanbanScope(Map<String, Object?> args) {
+    final id = _string(args, 'kanban');
+    final k = project.setKanbanScope(
+      id,
+      folder: _optString(args, 'folder'),
+      tag: _optString(args, 'tag'),
+    );
     return _text(_kanbanText(id, k));
   }
 
