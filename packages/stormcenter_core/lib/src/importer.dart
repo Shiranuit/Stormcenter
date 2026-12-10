@@ -14,11 +14,12 @@ class ImportReport {
   final unmatched = <String>[];
 }
 
-/// Imports flat brainstorm markdown files as a tree.
+/// Imports flat brainstorm markdown files, each into a folder of documents.
 ///
-/// Each file becomes a top-level artifact (titled by its `#` heading). Every
-/// heading down to [splitDepth] becomes a child artifact, and the parent's
-/// body keeps an embed where the section was, so reading the parent with
+/// Each file becomes a folder titled by its `#` heading, holding a root
+/// document of the same title. Every heading down to [splitDepth] becomes a
+/// document of its own in that folder, in reading order, and the document it
+/// came from keeps an embed where the section was, so reading the root with
 /// embeds expanded gives back the original document.
 ///
 /// Sections whose heading contains "favourites" are lists of picks from the
@@ -59,15 +60,21 @@ void _importFile(
 
   // Lines after the H1 heading; sections are cut out of them recursively.
   final lines = doc.lines.sublist(h1 == null ? 0 : h1.end);
-  final root = project.createArtifact(title: title, parent: parent);
-  report.created.add(root);
-  _fill(project, root, lines, 2, splitDepth, report);
+  final folder = project.createArtifact(
+    title: title,
+    parent: parent,
+    kind: ArtifactKind.folder,
+  );
+  final root = project.createArtifact(title: title, parent: folder.id);
+  report.created.addAll([folder, root]);
+  _fill(project, folder.id, root, lines, 2, splitDepth, report);
 }
 
 /// Sets [owner]'s body to [lines] with every level-[level] section replaced
-/// by an embed of a new child artifact, then recurses into each child.
+/// by an embed of a new document in [folder], then recurses into each one.
 void _fill(
   Project project,
+  String folder,
   Artifact owner,
   List<String> lines,
   int level,
@@ -87,11 +94,12 @@ void _fill(
     body.addAll(doc.lines.sublist(cursor, heading.start));
     final (start, end) = _sectionEnd(doc, heading);
     final title = doc.headingTitle(heading).replaceFirst(_numbering, '');
-    final child = project.createArtifact(title: title, parent: owner.id);
+    final child = project.createArtifact(title: title, parent: folder);
     report.created.add(child);
     body.add(embedLine(child.id, child.title));
     _fill(
       project,
+      folder,
       child,
       doc.lines.sublist(start + 1, end),
       level + 1,

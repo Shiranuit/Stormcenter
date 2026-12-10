@@ -1,7 +1,9 @@
 enum ArtifactKind {
   /// A container for other artifacts. Its body is an optional description.
   folder,
-  note,
+
+  /// A markdown document.
+  document,
   board,
   kanban,
   image,
@@ -19,11 +21,11 @@ enum ArtifactKind {
 
   static ArtifactKind parse(Object? value) => ArtifactKind.values.firstWhere(
     (k) => k.name == value,
-    orElse: () => ArtifactKind.note,
+    orElse: () => ArtifactKind.document,
   );
 
   static ArtifactKind fromExtension(String ext) => switch (ext.toLowerCase()) {
-    '.md' || '.markdown' || '.txt' => note,
+    '.md' || '.markdown' || '.txt' => document,
     '.png' ||
     '.jpg' ||
     '.jpeg' ||
@@ -38,32 +40,25 @@ enum ArtifactKind {
   };
 }
 
-enum ArtifactStatus {
-  open,
-  question,
-  parked,
-  decided,
-  dropped;
+/// Tags the app gives a meaning to: their own sidebar views, icons and
+/// default colours. Questions are documents tagged [question].
+abstract final class BuiltInTag {
+  static const question = 'question';
+  static const answered = 'answered';
+  static const parked = 'parked';
+  static const decided = 'decided';
+  static const dropped = 'dropped';
 
-  static ArtifactStatus parse(Object? value) => ArtifactStatus.values
-      .firstWhere((s) => s.name == value, orElse: () => ArtifactStatus.open);
-
-  static ArtifactStatus? tryParse(Object? value) {
-    for (final s in ArtifactStatus.values) {
-      if (s.name == value) return s;
-    }
-    return null;
-  }
+  static const all = [question, answered, parked, decided, dropped];
 }
 
 class Artifact {
   Artifact({
     required this.id,
     required this.title,
-    this.kind = ArtifactKind.note,
+    this.kind = ArtifactKind.document,
     this.parent,
     this.order = 0,
-    this.status = ArtifactStatus.open,
     List<String>? tags,
     this.file,
     required this.created,
@@ -76,7 +71,6 @@ class Artifact {
   ArtifactKind kind;
   String? parent;
   double order;
-  ArtifactStatus status;
   List<String> tags;
 
   /// Payload path relative to the project root (media and boards).
@@ -85,13 +79,14 @@ class Artifact {
   String updated;
   String body;
 
+  bool hasTag(String tag) => tags.contains(tag);
+
   Artifact copy() => Artifact(
     id: id,
     title: title,
     kind: kind,
     parent: parent,
     order: order,
-    status: status,
     tags: [...tags],
     file: file,
     created: created,
@@ -103,7 +98,6 @@ class Artifact {
     'id': id,
     'title': title,
     'kind': kind.name,
-    'status': status.name,
     if (parent != null) 'parent': parent,
     if (tags.isNotEmpty) 'tags': tags,
   };

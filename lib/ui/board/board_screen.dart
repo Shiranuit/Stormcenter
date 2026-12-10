@@ -32,7 +32,7 @@ class _BoardScreenState extends State<BoardScreen> {
             child: Padding(
               padding: const EdgeInsets.all(14),
               child: ArtifactSearch(
-                hint: 'Add a note, image or board to this board…',
+                hint: 'Add a document, image or board to this board…',
                 exclude: {widget.boardId},
                 onPick: (hit) => Navigator.pop(dialogContext, hit.artifact.id),
               ),

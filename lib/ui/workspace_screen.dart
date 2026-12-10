@@ -263,7 +263,7 @@ class _Toolbar extends StatelessWidget {
             menuChildren: [
               for (final (kind, icon) in const [
                 (ArtifactKind.folder, Icons.create_new_folder_outlined),
-                (ArtifactKind.note, Icons.note_add_outlined),
+                (ArtifactKind.document, Icons.note_add_outlined),
                 (ArtifactKind.board, Icons.dashboard_customize_outlined),
                 (ArtifactKind.kanban, Icons.view_kanban_outlined),
               ])
@@ -274,10 +274,14 @@ class _Toolbar extends StatelessWidget {
                 ),
               const Divider(height: 8),
               MenuItemButton(
-                leadingIcon: Icon(statusIcon(ArtifactStatus.question), size: 18, color: statusColor(ArtifactStatus.question, Theme.of(context).colorScheme)),
+                leadingIcon: Icon(
+                  builtInTagIcon(BuiltInTag.question),
+                  size: 18,
+                  color: builtInTagColors[BuiltInTag.question],
+                ),
                 onPressed: () => createFlow(
                   context,
-                  status: ArtifactStatus.question,
+                  idea: BuiltInTag.question,
                   about: ws.current?.kind == ArtifactKind.folder ? null : ws.current?.id,
                 ),
                 child: Text(
@@ -287,10 +291,10 @@ class _Toolbar extends StatelessWidget {
                 ),
               ),
               MenuItemButton(
-                leadingIcon: Icon(statusIcon(ArtifactStatus.parked), size: 18),
+                leadingIcon: Icon(builtInTagIcon(BuiltInTag.parked), size: 18),
                 onPressed: () => createFlow(
                   context,
-                  status: ArtifactStatus.parked,
+                  idea: BuiltInTag.parked,
                   about: ws.current?.kind == ArtifactKind.folder ? null : ws.current?.id,
                 ),
                 child: const Text('Parked idea'),

@@ -3,7 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 IconData kindIcon(ArtifactKind kind) => switch (kind) {
   ArtifactKind.folder => Icons.folder_outlined,
-  ArtifactKind.note => Icons.notes_rounded,
+  ArtifactKind.document => Icons.notes_rounded,
   ArtifactKind.board => Icons.dashboard_outlined,
   ArtifactKind.kanban => Icons.view_kanban_outlined,
   ArtifactKind.image => Icons.image_outlined,
@@ -13,43 +13,56 @@ IconData kindIcon(ArtifactKind kind) => switch (kind) {
   ArtifactKind.file => Icons.insert_drive_file_outlined,
 };
 
-IconData statusIcon(ArtifactStatus status) => switch (status) {
-  ArtifactStatus.open => Icons.circle_outlined,
-  ArtifactStatus.question => Icons.help_outline_rounded,
-  ArtifactStatus.parked => Icons.pause_circle_outline_rounded,
-  ArtifactStatus.decided => Icons.check_circle_outline_rounded,
-  ArtifactStatus.dropped => Icons.remove_circle_outline_rounded,
+// ------------------------------------------------------------ built-in tags
+
+/// Icon of a built-in tag (see [BuiltInTag]), or null for other tags.
+IconData? builtInTagIcon(String tag) => switch (tag) {
+  BuiltInTag.question => Icons.help_outline_rounded,
+  BuiltInTag.answered => Icons.mark_chat_read_outlined,
+  BuiltInTag.parked => Icons.pause_circle_outline_rounded,
+  BuiltInTag.decided => Icons.check_circle_outline_rounded,
+  BuiltInTag.dropped => Icons.remove_circle_outline_rounded,
+  _ => null,
 };
 
-Color statusColor(ArtifactStatus status, ColorScheme scheme) => switch (status) {
-  ArtifactStatus.open => scheme.outline,
-  ArtifactStatus.question => const Color(0xFFD08700),
-  ArtifactStatus.parked => const Color(0xFF6B7FA8),
-  ArtifactStatus.decided => const Color(0xFF2E9A5C),
-  ArtifactStatus.dropped => const Color(0xFFC0504D),
+/// Default colours of the built-in tags; tags.json can still override them.
+const builtInTagColors = {
+  BuiltInTag.question: Color(0xFFD08700),
+  BuiltInTag.answered: Color(0xFF3A9AD9),
+  BuiltInTag.parked: Color(0xFF6B7FA8),
+  BuiltInTag.decided: Color(0xFF2E9A5C),
+  BuiltInTag.dropped: Color(0xFFC0504D),
 };
 
-String statusLabel(ArtifactStatus status) => switch (status) {
-  ArtifactStatus.open => 'Open',
-  ArtifactStatus.question => 'Question',
-  ArtifactStatus.parked => 'Parked',
-  ArtifactStatus.decided => 'Decided',
-  ArtifactStatus.dropped => 'Dropped',
-};
+/// The built-in tag that best says where [a] stands, if any. A document
+/// tagged both question and answered reads as answered.
+String? stateTag(Artifact a) {
+  for (final t in const [
+    BuiltInTag.dropped,
+    BuiltInTag.decided,
+    BuiltInTag.answered,
+    BuiltInTag.question,
+    BuiltInTag.parked,
+  ]) {
+    if (a.hasTag(t)) return t;
+  }
+  return null;
+}
 
-/// Icon for an artifact in lists: its status when it says something, its
-/// kind otherwise.
+/// Icon for an artifact in lists: its state tag when it has one, its kind
+/// otherwise.
 Widget artifactIcon(Artifact a, ColorScheme scheme, {double size = 16}) {
-  if (a.status == ArtifactStatus.open) {
+  final state = stateTag(a);
+  if (state == null) {
     return Icon(kindIcon(a.kind), size: size, color: scheme.onSurfaceVariant);
   }
-  return Icon(statusIcon(a.status), size: size, color: statusColor(a.status, scheme));
+  return Icon(builtInTagIcon(state), size: size, color: builtInTagColors[state]);
 }
 
 /// Name of each kind in menus and dialogs.
 String kindLabel(ArtifactKind kind) => switch (kind) {
   ArtifactKind.folder => 'Folder',
-  ArtifactKind.note => 'Note',
+  ArtifactKind.document => 'Document',
   ArtifactKind.board => 'Whiteboard',
   ArtifactKind.kanban => 'Kanban',
   ArtifactKind.image => 'Image',
@@ -72,6 +85,8 @@ const tagPalette = [
 Color tagColor(Project project, String tag) {
   final chosen = project.tagColors[tag];
   if (chosen != null) return Color(int.parse('FF${chosen.substring(1)}', radix: 16));
+  final builtIn = builtInTagColors[tag];
+  if (builtIn != null) return builtIn;
   // FNV-1a: short names that differ in one letter still spread out.
   var hash = 0x811c9dc5;
   for (final unit in tag.codeUnits) {
@@ -85,9 +100,20 @@ String colorHex(Color c) =>
 
 /// A tag as a coloured chip. [onTap] usually shows everything with the tag.
 class TagChip extends StatelessWidget {
-  const TagChip({super.key, required this.tag, required this.color, this.onTap, this.onDeleted, this.dense = false});
+  const TagChip({
+    super.key,
+    required this.tag,
+    required this.color,
+    this.onTap,
+    this.onDeleted,
+    this.dense = false,
+    this.count,
+  });
 
   final String tag;
+
+  /// Shown after the name, e.g. how many documents carry the tag.
+  final int? count;
   final Color color;
   final VoidCallback? onTap;
   final VoidCallback? onDeleted;
@@ -108,7 +134,14 @@ class TagChip extends StatelessWidget {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Text('#$tag', style: TextStyle(fontSize: dense ? 11 : 12, fontWeight: FontWeight.w500, color: fg)),
+              if (builtInTagIcon(tag) case final icon?) ...[
+                Icon(icon, size: dense ? 11 : 13, color: fg),
+                const SizedBox(width: 3),
+              ],
+              Text(
+                count == null ? '#$tag' : '#$tag $count',
+                style: TextStyle(fontSize: dense ? 11 : 12, fontWeight: FontWeight.w500, color: fg),
+              ),
               if (onDeleted != null)
                 InkWell(
                   customBorder: const CircleBorder(),
@@ -127,7 +160,7 @@ class TagChip extends StatelessWidget {
 }
 
 TextStyle? titleStyleFor(Artifact a, TextStyle? base, ColorScheme scheme) =>
-    a.status == ArtifactStatus.dropped
+    a.hasTag(BuiltInTag.dropped)
         ? base?.copyWith(
             decoration: TextDecoration.lineThrough,
             color: scheme.onSurfaceVariant,

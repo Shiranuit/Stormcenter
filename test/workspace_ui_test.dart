@@ -117,11 +117,12 @@ void main() {
     // second block is the "Beacons" heading.
     await tester.tap(find.byIcon(Icons.drag_indicator_rounded).at(1));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Promote section to artifact'));
+    await tester.tap(find.text('Promote section to document'));
     await tester.pumpAndSettle();
 
-    final child = project.children(a.id).single;
+    final child = project.artifacts.singleWhere((x) => x.id != a.id);
     expect(child.title, 'Beacons');
+    expect(child.parent, a.parent, reason: 'beside its source');
     expect(child.body, 'Visible from afar.\n');
     expect(project.require(a.id).body, contains('![[${child.id}|Beacons]]'));
     // The embed renders the child's content inline.
@@ -158,11 +159,11 @@ void main() {
   });
 
   testWidgets('the questions tab lists questions', variant: _linux, (tester) async {
-    final root = project.createArtifact(title: 'World');
+    final root = project.createArtifact(title: 'World', kind: ArtifactKind.folder);
     project.createArtifact(
       title: 'How big is a region?',
       parent: root.id,
-      status: ArtifactStatus.question,
+      tags: [BuiltInTag.question],
     );
     await pumpApp(tester);
     await tester.tap(find.text('Questions'));
@@ -244,7 +245,7 @@ void main() {
     await tester.pumpAndSettle();
 
     final q = project.artifacts.singleWhere((a) => a.title == 'Can you parry arrows?');
-    expect(q.status, ArtifactStatus.question);
+    expect(q.tags, [BuiltInTag.question]);
     expect(q.parent, folder.id, reason: 'in the folder of the document');
     expect(q.body.trim(), 'Only with a shield?');
     final r = project.relationsOf(q.id).single;
@@ -318,7 +319,7 @@ void main() {
   });
 
   testWidgets('tree drops move before, after and inside', variant: _linux, (tester) async {
-    final x = project.createArtifact(title: 'X');
+    final x = project.createArtifact(title: 'X', kind: ArtifactKind.folder);
     final y = project.createArtifact(title: 'Y');
     final z = project.createArtifact(title: 'Z');
     await pumpApp(tester);
@@ -330,14 +331,14 @@ void main() {
     ws.moveRelative(z.id, x.id, 'inside');
     expect(project.children(x.id).map((a) => a.title), ['Z']);
     ws.moveRelative(x.id, z.id, 'inside');
-    expect(errors.single, contains('inside itself'));
+    expect(errors.single, contains('not a folder'), reason: 'documents hold nothing');
 
     await tester.pumpAndSettle();
     expect(find.text('Z'), findsOneWidget, reason: 'parent auto-expanded on drop');
   });
 
   testWidgets('dragging tree rows reorders and nests them', variant: _linux, (tester) async {
-    project.createArtifact(title: 'Xray');
+    project.createArtifact(title: 'Xray', kind: ArtifactKind.folder);
     project.createArtifact(title: 'Yankee');
     final z = project.createArtifact(title: 'Zulu');
     await pumpApp(tester);
@@ -359,6 +360,9 @@ void main() {
     await drag('Zulu', 'Xray', 0.1);
     expect(project.children(null).map((a) => a.title), ['Zulu', 'Xray', 'Yankee']);
     await drag('Zulu', 'Yankee', 0.9);
+    expect(project.children(null).map((a) => a.title), ['Xray', 'Yankee', 'Zulu']);
+    // The middle of a document's row is not "inside": it lands below it.
+    await drag('Zulu', 'Yankee', 0.6);
     expect(project.children(null).map((a) => a.title), ['Xray', 'Yankee', 'Zulu']);
     await drag('Zulu', 'Xray', 0.5);
     expect(project.artifact(z.id)!.parent, project.children(null).first.id);
@@ -510,21 +514,21 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byIcon(Icons.drag_indicator_rounded).at(1));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Promote section to artifact'));
+    await tester.tap(find.text('Promote section to document'));
     await tester.pumpAndSettle();
-    expect(project.children(a.id), hasLength(1));
+    expect(project.artifacts, hasLength(2));
 
     await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
     await tester.sendKeyEvent(LogicalKeyboardKey.keyZ);
     await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
     await tester.pumpAndSettle();
-    expect(project.children(a.id), isEmpty);
+    expect(project.artifacts, hasLength(1));
     expect(project.require(a.id).body, 'Intro\n\n## Part\nDetails\n');
     expect(errors.last, 'Undid: Promote');
 
     await tester.tap(find.byTooltip('Redo Promote (Ctrl+Shift+Z)'));
     await tester.pumpAndSettle();
-    expect(project.children(a.id), hasLength(1));
+    expect(project.artifacts, hasLength(2));
     await drain(tester);
   });
 }

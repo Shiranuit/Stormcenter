@@ -462,8 +462,7 @@ String? defaultPlace(Project project, Artifact? current) {
   return project.folderOf(current.id)?.id;
 }
 
-/// A destination in the tree: the top level (null id), a folder, or an
-/// artifact that isn't a folder (notes can hold children too).
+/// A destination in the tree: the top level (null id) or a folder.
 class Place {
   const Place(this.id, this.label, {this.depth = 0, this.icon = Icons.folder_outlined});
   final String? id;
@@ -472,9 +471,8 @@ class Place {
   final IconData icon;
 }
 
-/// The top level, then every folder as an indented tree, then [extra]
-/// (e.g. the open note) if it isn't a folder.
-List<Place> placesIn(Project project, {Iterable<String?> extra = const []}) {
+/// The top level, then every folder as an indented tree.
+List<Place> placesIn(Project project) {
   final out = <Place>[const Place(null, 'Top level', icon: Icons.home_outlined)];
   void walk(String? parent, int depth) {
     for (final a in project.children(parent)) {
@@ -485,25 +483,21 @@ List<Place> placesIn(Project project, {Iterable<String?> extra = const []}) {
   }
 
   walk(null, 0);
-  for (final id in extra) {
-    if (id == null || out.any((p) => p.id == id)) continue;
-    final a = project.artifact(id);
-    if (a != null) out.add(Place(a.id, 'Inside “${a.title}”', icon: kindIcon(a.kind)));
-  }
   return out;
 }
 
-/// Creates a [kind] artifact (or a question or parked idea, by [status])
-/// through one dialog: title, details for questions, where it goes, and
-/// what it is about. [parent] preselects the place; by default it is
-/// [defaultPlace]. [about] preselects the artifact a question is linked to.
+/// Creates a [kind] artifact through one dialog: its title, which folder
+/// it goes in ([parent] preselects one; by default it is [defaultPlace]).
 ///
-/// Notes, folders and boards open once created; questions and parked ideas
-/// don't, so whatever you were reading stays in front of you.
+/// With [idea] set to [BuiltInTag.question] or [BuiltInTag.parked], it
+/// creates a document with that tag instead, with optional details and the
+/// document it is about ([about] preselects one), linked `questions` or
+/// `related`. Those don't open once created, so whatever you were reading
+/// stays in front of you; everything else opens.
 Future<Artifact?> createFlow(
   BuildContext context, {
-  ArtifactKind kind = ArtifactKind.note,
-  ArtifactStatus status = ArtifactStatus.open,
+  ArtifactKind kind = ArtifactKind.document,
+  String? idea,
   String? parent,
   String? about,
 }) async {
@@ -514,34 +508,37 @@ Future<Artifact?> createFlow(
       workspace: ws,
       child: _CreateDialog(
         kind: kind,
-        status: status,
+        idea: idea,
         place: parent ?? defaultPlace(ws.project, ws.current),
-        extraPlaces: [parent, ws.current?.id],
         about: about,
       ),
     ),
   );
   if (result == null) return null;
-  final noun = status == ArtifactStatus.open ? kindLabel(kind) : statusLabel(status);
+  final noun = switch (idea) {
+    BuiltInTag.question => 'Question',
+    BuiltInTag.parked => 'Parked idea',
+    _ => kindLabel(kind),
+  };
   final created = ws.mutate(label: 'New ${noun.toLowerCase()}', (p) {
     final a = p.createArtifact(
       title: result.title,
-      kind: kind,
+      kind: idea == null ? kind : ArtifactKind.document,
       parent: result.place,
-      status: status,
+      tags: [?idea],
       body: result.details.isEmpty ? '' : '${result.details}\n',
     );
     if (result.about != null) {
       p.link(
         Endpoint(a.id),
         Endpoint(result.about!),
-        type: status == ArtifactStatus.question ? 'questions' : 'related',
+        type: idea == BuiltInTag.question ? 'questions' : 'related',
       );
     }
     return a;
   });
   if (created == null) return null;
-  if (status == ArtifactStatus.open) {
+  if (idea == null) {
     ws.open(created.id);
   } else if (context.mounted) {
     ScaffoldMessenger.maybeOf(context)?.showSnackBar(
@@ -566,16 +563,14 @@ class _NewArtifact {
 class _CreateDialog extends StatefulWidget {
   const _CreateDialog({
     required this.kind,
-    required this.status,
+    required this.idea,
     required this.place,
-    required this.extraPlaces,
     required this.about,
   });
 
   final ArtifactKind kind;
-  final ArtifactStatus status;
+  final String? idea;
   final String? place;
-  final List<String?> extraPlaces;
   final String? about;
 
   @override
@@ -589,7 +584,7 @@ class _CreateDialogState extends State<_CreateDialog> {
   late String? _about = widget.about;
   bool _choosingAbout = false;
 
-  bool get _isIdea => widget.status != ArtifactStatus.open;
+  bool get _isIdea => widget.idea != null;
 
   @override
   void dispose() {
@@ -608,12 +603,12 @@ class _CreateDialogState extends State<_CreateDialog> {
   Widget build(BuildContext context) {
     final ws = WorkspaceScope.of(context);
     final scheme = Theme.of(context).colorScheme;
-    final places = placesIn(ws.project, extra: widget.extraPlaces);
+    final places = placesIn(ws.project);
     if (!places.any((p) => p.id == _place)) _place = null;
     final about = _about == null ? null : ws.project.artifact(_about!);
-    final heading = switch (widget.status) {
-      ArtifactStatus.question => 'New question',
-      ArtifactStatus.parked => 'Park an idea',
+    final heading = switch (widget.idea) {
+      BuiltInTag.question => 'New question',
+      BuiltInTag.parked => 'Park an idea',
       _ => 'New ${kindLabel(widget.kind).toLowerCase()}',
     };
     final label = TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: scheme.onSurfaceVariant);
@@ -630,9 +625,9 @@ class _CreateDialogState extends State<_CreateDialog> {
               controller: _title,
               autofocus: true,
               decoration: InputDecoration(
-                hintText: switch (widget.status) {
-                  ArtifactStatus.question => 'What do you want to find out?',
-                  ArtifactStatus.parked => 'The idea, in a line',
+                hintText: switch (widget.idea) {
+                  BuiltInTag.question => 'What do you want to find out?',
+                  BuiltInTag.parked => 'The idea, in a line',
                   _ => 'Title',
                 },
               ),
@@ -674,7 +669,7 @@ class _CreateDialogState extends State<_CreateDialog> {
             ),
             if (_isIdea) ...[
               const SizedBox(height: 16),
-              Text(widget.status == ArtifactStatus.question ? 'About' : 'Related to', style: label),
+              Text(widget.idea == BuiltInTag.question ? 'About' : 'Related to', style: label),
               const SizedBox(height: 4),
               if (about != null)
                 Row(
@@ -775,7 +770,8 @@ class _TagPicker extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final ws = WorkspaceScope.of(context);
-    final tags = ws.project.tagCounts().keys.where((t) => !exclude.contains(t)).toList();
+    // The built-in tags are always offered, after the ones in use.
+    final tags = {...ws.project.tagCounts().keys, ...BuiltInTag.all}.where((t) => !exclude.contains(t)).toList();
     void submit(String raw) {
       final tag = Project.normalizeTag(raw);
       if (tag.isNotEmpty) Navigator.pop(context, tag);
@@ -835,9 +831,8 @@ Future<void> importFlow(BuildContext context) async {
   );
   if (files.isEmpty || !context.mounted) return;
   final markdown = files.where((f) => const {'.md', '.markdown'}.contains(p.extension(f.path).toLowerCase())).toList();
-  final current = ws.current;
-
-  var underCurrent = current != null;
+  final places = placesIn(ws.project);
+  String? folder = defaultPlace(ws.project, ws.current);
   var split = true;
   final go = await showDialog<bool>(
     context: context,
@@ -854,32 +849,35 @@ Future<void> importFlow(BuildContext context) async {
                 Text('• ${p.basename(f.path)}', overflow: TextOverflow.ellipsis),
               if (files.length > 6) Text('… and ${files.length - 6} more'),
               const SizedBox(height: 12),
-              if (current != null)
-                RadioGroup<bool>(
-                  groupValue: underCurrent,
-                  onChanged: (v) => setState(() => underCurrent = v ?? false),
-                  child: Column(
-                    children: [
-                      RadioListTile<bool>(
-                        value: true,
-                        dense: true,
-                        title: Text('Inside "${current.title}"', overflow: TextOverflow.ellipsis),
+              DropdownButtonFormField<String?>(
+                initialValue: folder,
+                isExpanded: true,
+                decoration: const InputDecoration(labelText: 'In', isDense: true),
+                items: [
+                  for (final place in places)
+                    DropdownMenuItem(
+                      value: place.id,
+                      child: Padding(
+                        padding: EdgeInsets.only(left: place.depth * 16.0),
+                        child: Row(
+                          children: [
+                            Icon(place.icon, size: 16),
+                            const SizedBox(width: 8),
+                            Flexible(child: Text(place.label, overflow: TextOverflow.ellipsis)),
+                          ],
+                        ),
                       ),
-                      const RadioListTile<bool>(
-                        value: false,
-                        dense: true,
-                        title: Text('At the top level'),
-                      ),
-                    ],
-                  ),
-                ),
+                    ),
+                ],
+                onChanged: (v) => setState(() => folder = v),
+              ),
               if (markdown.isNotEmpty)
                 CheckboxListTile(
                   value: split,
                   dense: true,
                   onChanged: (v) => setState(() => split = v ?? true),
-                  title: const Text('Split markdown into a tree by headings'),
-                  subtitle: const Text('## and ### sections become their own artifacts'),
+                  title: const Text('Split markdown by headings'),
+                  subtitle: const Text('Each file becomes a folder; ## and ### sections become their own documents'),
                 ),
             ],
           ),
@@ -893,7 +891,7 @@ Future<void> importFlow(BuildContext context) async {
   );
   if (go != true) return;
 
-  final parent = underCurrent ? current?.id : null;
+  final parent = folder;
   final created = ws.mutate(label: 'Import', (project) {
     final out = <Artifact>[];
     final others = files.map((f) => f.path).toList();

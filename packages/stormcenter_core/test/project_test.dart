@@ -19,8 +19,7 @@ void main() {
     final a = project.createArtifact(
       title: 'Hello: "world"',
       body: 'Body\n',
-      tags: ['x'],
-      status: ArtifactStatus.question,
+      tags: ['x', BuiltInTag.question],
     );
     final first = project.pathOf(a.id)!;
     expect(p.basename(first), 'hello-world--${a.id}.md');
@@ -32,8 +31,8 @@ void main() {
     final b = reopened.require(a.id);
     expect(b.title, 'Renamed');
     expect(b.body, 'Body\n');
-    expect(b.tags, ['x']);
-    expect(b.status, ArtifactStatus.question);
+    expect(b.tags, ['x', 'question']);
+    expect(b.hasTag(BuiltInTag.question), isTrue);
   });
 
   test('refresh picks up external edits, additions and deletions', () {
@@ -70,18 +69,29 @@ void main() {
     expect(File(p.join(state.path, 'agent', 'chat.json')).existsSync(), isTrue);
   });
 
-  test('folders hold anything, nest, and are what folderOf finds', () {
+  test('only folders hold things; folders nest', () {
     final root = project.createArtifact(title: 'Root', kind: ArtifactKind.folder);
     final sub = project.createArtifact(title: 'Sub', kind: ArtifactKind.folder, parent: root.id);
     final board = project.createArtifact(title: 'Map', kind: ArtifactKind.board, parent: root.id);
-    final note = project.createArtifact(title: 'Note', parent: sub.id);
-    final inner = project.createArtifact(title: 'Inner', parent: note.id);
+    final doc = project.createArtifact(title: 'Doc', parent: sub.id);
 
     expect(Project.open(project.root).require(root.id).kind, ArtifactKind.folder);
     expect(project.children(root.id).map((a) => a.title), ['Sub', 'Map']);
     expect(project.folderOf(board.id)?.id, root.id);
-    expect(project.folderOf(inner.id)?.id, sub.id, reason: 'skips the note in between');
+    expect(project.folderOf(doc.id)?.id, sub.id);
     expect(project.folderOf(root.id), isNull);
+
+    // Documents, boards and media never contain anything.
+    for (final container in [doc.id, board.id]) {
+      expect(
+        () => project.createArtifact(title: 'Inner', parent: container),
+        throwsA(isA<ProjectException>()),
+      );
+      expect(
+        () => project.moveArtifact(sub.id, parent: container),
+        throwsA(isA<ProjectException>()),
+      );
+    }
   });
 
   group('tags', () {
@@ -132,7 +142,7 @@ void main() {
   });
 
   test('tree ordering and moves', () {
-    final root = project.createArtifact(title: 'Root');
+    final root = project.createArtifact(title: 'Root', kind: ArtifactKind.folder);
     final x = project.createArtifact(title: 'X', parent: root.id);
     final y = project.createArtifact(title: 'Y', parent: root.id);
     final z = project.createArtifact(title: 'Z', parent: root.id);
@@ -140,9 +150,11 @@ void main() {
     expect(project.children(root.id).map((a) => a.title), ['X', 'Z', 'Y']);
     project.moveArtifact(y.id, parent: root.id, first: true);
     expect(project.children(root.id).map((a) => a.title), ['Y', 'X', 'Z']);
+    final inner = project.createArtifact(title: 'Inner', kind: ArtifactKind.folder, parent: root.id);
     expect(
-      () => project.moveArtifact(root.id, parent: x.id),
+      () => project.moveArtifact(root.id, parent: inner.id),
       throwsA(isA<ProjectException>()),
+      reason: 'not inside itself',
     );
   });
 
@@ -180,9 +192,11 @@ void main() {
   });
 
   group('promote', () {
-    test('a heading section becomes a child, with embed and retargeting', () {
+    test('a heading section becomes a document beside it, with embed and retargeting', () {
+      final folder = project.createArtifact(title: 'F', kind: ArtifactKind.folder);
       final src = project.createArtifact(
         title: 'Doc',
+        parent: folder.id,
         body: '''
 Intro
 
@@ -215,7 +229,7 @@ Rest
       final child = project.promote(src.id, heading: 'Beacons');
 
       expect(child.title, 'Beacons');
-      expect(child.parent, src.id);
+      expect(child.parent, folder.id, reason: 'in the source\'s folder');
       expect(child.body, '''
 Text about beacons.
 
@@ -236,7 +250,7 @@ Text about beacons.
       );
     });
 
-    test('a list item becomes a child and leaves a link in the list', () {
+    test('a list item becomes a document and leaves a link in the list', () {
       final src = project.createArtifact(
         title: 'Doc',
         body: '- first\n- **Big idea**: details\n  more\n- last\n',
@@ -250,15 +264,16 @@ Text about beacons.
       );
     });
 
-    test('child order follows its position among embedded siblings', () {
-      final src = project.createArtifact(
-        title: 'Doc',
-        body: '## A\na\n\n## B\nb\n\n## C\nc\n',
-      );
-      project.promote(src.id, heading: 'A');
-      project.promote(src.id, heading: 'C');
-      project.promote(src.id, heading: 'B');
-      expect(project.children(src.id).map((a) => a.title), ['A', 'B', 'C']);
+    test('a promoted document goes right after its source; asLink leaves a link', () {
+      final src = project.createArtifact(title: 'Doc', body: 'Plain words\n\n## A\na\n');
+      project.createArtifact(title: 'Next');
+      final a = project.promote(src.id, heading: 'A', tags: ['question']);
+      expect(project.children(null).map((x) => x.title), ['Doc', 'A', 'Next']);
+      expect(a.tags, ['question']);
+
+      final b = project.promote(src.id, snippet: 'Plain', asLink: true);
+      expect(b.title, 'Plain words');
+      expect(project.require(src.id).body, '[[${b.id}|Plain words]]\n\n![[${a.id}|A]]\n');
     });
   });
 
@@ -285,7 +300,7 @@ Text about beacons.
   });
 
   test('delete moves the subtree and everything attached to trash', () {
-    final root = project.createArtifact(title: 'Root');
+    final root = project.createArtifact(title: 'Root', kind: ArtifactKind.folder);
     final child = project.createArtifact(title: 'Child', parent: root.id);
     final keep = project.createArtifact(
       title: 'Keep',
@@ -421,14 +436,14 @@ Text about beacons.
     project.createArtifact(
       title: 'Caves',
       body: 'a dragon sleeps here\n',
-      status: ArtifactStatus.question,
+      tags: [BuiltInTag.question],
     );
     final hits = project.search('dragon');
     expect(hits.map((h) => h.artifact.title), ['Dragons', 'Caves']);
     expect(hits[1].snippet, 'a dragon sleeps here');
     expect(
       project
-          .search('', status: ArtifactStatus.question)
+          .search('', tag: BuiltInTag.question)
           .map((h) => h.artifact.title),
       ['Caves'],
     );
@@ -442,7 +457,7 @@ Text about beacons.
     expect(File(p.join(project.root, a.file!)).existsSync(), isTrue);
   });
 
-  test('importer splits by heading and links favourites', () {
+  test('importer makes a folder of documents per file and links favourites', () {
     final src = File(p.join(dir.path, '1-Test.md'))
       ..writeAsStringSync('''
 # Stormcenter 1: test
@@ -466,24 +481,29 @@ Intro to places.
     final titles = report.created.map((a) => a.title).toList();
     expect(titles, [
       'Stormcenter 1: test',
+      'Stormcenter 1: test',
       'Places',
       'Lakes',
       'Hills',
       "The designer's 10 favourites",
     ]);
-    final root = report.created.first;
-    final places = report.created[1];
-    expect(project.children(root.id).map((a) => a.title), [
-      'Places',
-      "The designer's 10 favourites",
-    ]);
+    final folder = report.created[0];
+    final root = report.created[1];
+    final places = report.created[2];
+    expect(folder.kind, ArtifactKind.folder);
+    // Everything sits flat in the folder, in reading order.
+    expect(project.children(folder.id).map((a) => a.title), titles.skip(1));
+    expect(
+      project.require(root.id).body,
+      'Raw notes.\n\n![[${places.id}|Places]]\n\n![[${report.created[5].id}|The designer\'s 10 favourites]]\n',
+    );
     expect(
       project.require(places.id).body,
       'Intro to places.\n\n'
-      '![[${report.created[2].id}|Lakes]]\n\n'
-      '![[${report.created[3].id}|Hills]]\n',
+      '![[${report.created[3].id}|Lakes]]\n\n'
+      '![[${report.created[4].id}|Hills]]\n',
     );
-    expect(report.relations.single.to.artifact, report.created[2].id);
+    expect(report.relations.single.to.artifact, report.created[3].id);
     expect(report.unmatched, [
       "The designer's 10 favourites: Something unknown",
     ]);
@@ -543,7 +563,7 @@ Intro to places.
       // A new change drops the redo history.
       project.transaction(
         'again',
-        () => project.updateArtifact(a.id, status: ArtifactStatus.parked),
+        () => project.updateArtifact(a.id, tags: [BuiltInTag.parked]),
       );
       expect(project.redoLabel, isNull);
     });
@@ -589,7 +609,7 @@ Intro to places.
       final before = project.snapshot();
       final agent = Project.open(project.root);
       agent.updateArtifact(a.id, body: 'v2\n');
-      final q = agent.createArtifact(title: 'A question', parent: a.id);
+      final q = agent.createArtifact(title: 'A question', tags: [BuiltInTag.question]);
       project.refresh();
       expect(project.recordSince('Claude: tidy up', before), 2);
       expect(project.undoLabel, 'Claude: tidy up');
@@ -697,23 +717,6 @@ Intro to places.
       );
     },
   );
-
-  test('promote never reuses a sibling\'s order', () {
-    final a = project.createArtifact(
-      title: 'A',
-      body: 'para\n\n![[zzzzzzzz|x]]\n',
-    );
-    project.createArtifact(title: 'Loose', parent: a.id, order: 1);
-    final linked = project.createArtifact(
-      title: 'Linked',
-      parent: a.id,
-      order: 2,
-    );
-    project.updateArtifact(a.id, body: 'para\n\n![[${linked.id}|Linked]]\n');
-    final child = project.promote(a.id, snippet: 'para');
-    expect(child.order, isNot(1));
-    expect(child.order, lessThan(2));
-  });
 
   group('kanban', () {
     test('cards move between columns and keep priority order', () {

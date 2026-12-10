@@ -427,13 +427,6 @@ class _DocumentBodyState extends State<DocumentBody> {
       children.add(_AddBlockButton(onTap: () => _startInsert(doc.blocks.length - 1)));
     }
 
-    final linked = {for (final l in extractLinks(artifact.body)) l.target};
-    final loose = ws.project.children(artifact.id).where((c) => !linked.contains(c.id)).toList();
-    // A folder shows its contents as cards above its description.
-    if (loose.isNotEmpty && artifact.kind != ArtifactKind.folder) {
-      children.add(_ChildrenList(children: loose));
-    }
-
     return Scrollbar(
       controller: _scroll,
       child: SingleChildScrollView(
@@ -727,8 +720,8 @@ class _BlockTileState extends State<_BlockTile> {
             'promote',
             Icons.call_split_rounded,
             widget.block.type == BlockType.heading
-                ? 'Promote section to artifact'
-                : 'Promote block to artifact',
+                ? 'Promote section to document'
+                : 'Promote block to document',
           ),
         if (canPromote) _item('link', Icons.add_link_rounded, 'Link this block to…'),
         if (canPromote) _item('copy', Icons.content_copy_rounded, 'Copy link to block'),
@@ -939,57 +932,6 @@ class EmbeddedBody extends StatelessWidget {
       );
     }
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children);
-  }
-}
-
-/// Children that the body does not embed or link, so branches created from
-/// the tree or by an agent stay visible from their parent.
-class _ChildrenList extends StatelessWidget {
-  const _ChildrenList({required this.children});
-  final List<Artifact> children;
-
-  @override
-  Widget build(BuildContext context) {
-    final ws = WorkspaceScope.read(context);
-    final scheme = Theme.of(context).colorScheme;
-    return Padding(
-      padding: const EdgeInsets.only(left: _gutter, top: 24),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            'INSIDE',
-            style: TextStyle(fontSize: 11, letterSpacing: 0.6, fontWeight: FontWeight.w600, color: scheme.onSurfaceVariant),
-          ),
-          const SizedBox(height: 6),
-          for (final c in children)
-            InkWell(
-              onTap: () => ws.open(c.id),
-              borderRadius: BorderRadius.circular(5),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 5, horizontal: 4),
-                child: Row(
-                  children: [
-                    artifactIcon(c, scheme, size: 15),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        c.title,
-                        style: titleStyleFor(c, const TextStyle(fontSize: 13.5), scheme),
-                      ),
-                    ),
-                    if (ws.project.children(c.id).isNotEmpty)
-                      Text(
-                        '${ws.project.children(c.id).length} inside',
-                        style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
-                      ),
-                  ],
-                ),
-              ),
-            ),
-        ],
-      ),
-    );
   }
 }
 
