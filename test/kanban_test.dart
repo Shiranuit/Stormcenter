@@ -64,9 +64,9 @@ void main() {
     expect(ws.undoLabel, 'Move card');
   });
 
-  testWidgets('cards show status and open on tap', (tester) async {
+  testWidgets('cards show built-in tags and open on tap', (tester) async {
     final k = project.createArtifact(title: 'Priorities', kind: ArtifactKind.kanban);
-    final q = project.createArtifact(title: 'Open question', status: ArtifactStatus.question, body: 'Why though?\n');
+    final q = project.createArtifact(title: 'Open question', tags: [BuiltInTag.question], body: 'Why though?\n');
     project.placeOnKanban(k.id, q.id);
     await pumpApp(tester, k.id);
 

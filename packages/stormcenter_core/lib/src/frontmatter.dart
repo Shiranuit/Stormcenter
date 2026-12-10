@@ -29,7 +29,6 @@ Artifact parseArtifact(String text) {
     kind: ArtifactKind.parse(yaml['kind']),
     parent: yaml['parent']?.toString(),
     order: (yaml['order'] as num?)?.toDouble() ?? 0,
-    status: ArtifactStatus.parse(yaml['status']),
     tags: tags is List ? [for (final t in tags) t.toString()] : [],
     file: yaml['file']?.toString(),
     created: yaml['created']?.toString() ?? '',
@@ -47,7 +46,6 @@ String serializeArtifact(Artifact a) {
     ..writeln('kind: ${a.kind.name}')
     ..writeln('parent: ${a.parent == null ? 'null' : jsonEncode(a.parent)}')
     ..writeln('order: ${a.order}')
-    ..writeln('status: ${a.status.name}')
     ..writeln('tags: ${jsonEncode(a.tags)}');
   if (a.file != null) b.writeln('file: ${jsonEncode(a.file)}');
   b

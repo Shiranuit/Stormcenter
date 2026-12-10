@@ -191,7 +191,7 @@ class _DocumentViewState extends State<DocumentView> {
     switch (a.kind) {
       case ArtifactKind.folder:
         return _FolderContents(folder: a);
-      case ArtifactKind.note:
+      case ArtifactKind.document:
         return null;
       case ArtifactKind.board || ArtifactKind.kanban:
         return null;
@@ -352,7 +352,6 @@ class _HeaderState extends State<_Header> {
             runSpacing: 6,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              if (a.kind != ArtifactKind.folder) StatusButton(artifact: a),
               for (final tag in a.tags)
                 Tooltip(
                   message: 'Show everything tagged #$tag',
@@ -372,16 +371,16 @@ class _HeaderState extends State<_Header> {
                   ws.mutate(label: 'Edit', (p) => p.updateArtifact(a.id, tags: [...a.tags, tag]));
                 },
               ),
-              NewInsideButton(parent: a),
+              if (a.kind == ArtifactKind.folder) NewInsideButton(parent: a),
               _HeaderButton(
-                icon: statusIcon(ArtifactStatus.question),
+                icon: builtInTagIcon(BuiltInTag.question)!,
                 label: 'Ask',
                 tooltip: a.kind == ArtifactKind.folder
                     ? 'New question in this folder'
                     : 'New question about this, linked to it',
                 onPressed: () => createFlow(
                   context,
-                  status: ArtifactStatus.question,
+                  idea: BuiltInTag.question,
                   parent: defaultPlace(ws.project, a),
                   about: a.kind == ArtifactKind.folder ? null : a.id,
                 ),
@@ -462,7 +461,7 @@ class NewInsideButton extends StatelessWidget {
       menuChildren: [
         for (final (kind, icon) in const [
           (ArtifactKind.folder, Icons.create_new_folder_outlined),
-          (ArtifactKind.note, Icons.note_add_outlined),
+          (ArtifactKind.document, Icons.note_add_outlined),
           (ArtifactKind.board, Icons.dashboard_customize_outlined),
           (ArtifactKind.kanban, Icons.view_kanban_outlined),
         ])
@@ -549,59 +548,9 @@ class _FolderContents extends StatelessWidget {
 
   static String _describe(Project project, Artifact a) {
     final n = project.children(a.id).length;
-    final what = a.status == ArtifactStatus.open ? kindLabel(a.kind) : statusLabel(a.status);
+    final state = stateTag(a);
+    final what = state == null ? kindLabel(a.kind) : '${kindLabel(a.kind)} · #$state';
     return n == 0 ? what : '$what · $n inside';
-  }
-}
-
-/// Status chip that opens a menu to change it.
-class StatusButton extends StatelessWidget {
-  const StatusButton({super.key, required this.artifact});
-  final Artifact artifact;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final ws = WorkspaceScope.read(context);
-    final color = statusColor(artifact.status, scheme);
-    return PopupMenuButton<ArtifactStatus>(
-      tooltip: 'Status',
-      onSelected: (s) => ws.mutate(label: 'Edit', (p) => p.updateArtifact(artifact.id, status: s)),
-      itemBuilder: (_) => [
-        for (final s in ArtifactStatus.values)
-          PopupMenuItem(
-            value: s,
-            height: 34,
-            child: Row(
-              children: [
-                Icon(statusIcon(s), size: 17, color: statusColor(s, scheme)),
-                const SizedBox(width: 10),
-                Flexible(child: Text(statusLabel(s), overflow: TextOverflow.ellipsis)),
-              ],
-            ),
-          ),
-      ],
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-        decoration: BoxDecoration(
-          color: color.withValues(alpha: 0.12),
-          borderRadius: BorderRadius.circular(8),
-          border: Border.all(color: color.withValues(alpha: 0.35)),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(statusIcon(artifact.status), size: 14, color: color),
-            const SizedBox(width: 5),
-            Text(
-              statusLabel(artifact.status),
-              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: color),
-            ),
-            Icon(Icons.arrow_drop_down_rounded, size: 16, color: color),
-          ],
-        ),
-      ),
-    );
   }
 }
 

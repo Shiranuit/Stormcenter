@@ -12,14 +12,15 @@ import 'model.dart';
 import 'project.dart';
 
 const _instructions = '''
-Stormcenter project: a tree of artifacts (folders, notes, whiteboards, Kanbans, images and other media) linked by typed relations, with comment threads.
+Stormcenter project: folders of documents (markdown), whiteboards, Kanbans, images and other media, linked by typed relations, with comment threads.
 
-- Every artifact has an id, a title, a parent (tree), a status, tags and a markdown body. Status: open (default), question (an unanswered question), parked (deliberately deferred), decided, dropped.
-- Folders organise the tree and can nest; anything can go in a folder, and notes can also hold children. Tags group across the tree (list_tags, search tag:x).
+- Every artifact has an id, a title, a folder (`parent`, null at the top level), tags and a markdown body.
+- Only folders hold other items. Documents never contain documents: relate them with links and relations instead.
+- Tags say what a thing is and group across folders (list_tags, search tag:x). Built-in tags: question (an open question), answered, parked (deliberately deferred), decided, dropped.
 - Blocks inside a body can carry an anchor `^abc123` at the end of their last line. Use anchor_block to get or add one, then point relations or comments at it.
 - `[[id]]`, `[[id|label]]` and `[[id#^anchor|label]]` are links. A line holding only `![[id|Title]]` embeds a child artifact.
 - Prefer small, precise changes: edit_body (exact-match replace) over rewriting a whole body, and promote to split a section into its own artifact instead of copying text.
-- Record unanswered questions and deferred ideas as their own artifacts with status question or parked, in the folder of the topic they belong to, rather than burying them in prose. Link a question to what it is about with a questions relation (question → document).
+- Record unanswered questions and deferred ideas as their own documents tagged question or parked, in the folder of the topic they belong to, rather than burying them in prose. Link a question to what it is about with a questions relation (question → document).
 - Comments you write are attributed to claude.''';
 
 /// MCP server exposing a [Project] over stdio. Every call first reloads
@@ -45,8 +46,8 @@ base class StormcenterMcpServer extends MCPServer with ToolsSupport {
       Tool(
         name: 'project_overview',
         description:
-            'Project name, counts by kind and status, the top two levels of '
-            'the tree, and any unreadable files. Start here.',
+            'Project name, counts by kind and built-in tag, the top two levels '
+            'of the folder tree, and any unreadable files. Start here.',
         inputSchema: Schema.object(),
         annotations: ToolAnnotations(readOnlyHint: true),
       ),
@@ -55,11 +56,11 @@ base class StormcenterMcpServer extends MCPServer with ToolsSupport {
     (
       Tool(
         name: 'get_tree',
-        description: 'The artifact tree below a node (or the whole project).',
+        description: 'The folder tree below a folder (or the whole project).',
         inputSchema: Schema.object(
           properties: {
             'root': Schema.string(
-              description: 'Artifact id; omit for the whole project.',
+              description: 'Folder id; omit for the whole project.',
             ),
             'depth': Schema.int(description: 'Levels to show (default 3).'),
           },
@@ -73,13 +74,12 @@ base class StormcenterMcpServer extends MCPServer with ToolsSupport {
         name: 'search',
         description:
             'Full-text search over titles, bodies and tags (all words must '
-            'match). Filter with the status/kind/tag arguments or inline '
-            '`status:question`, `kind:board`, `tag:x`. With no words, lists '
-            'everything matching the filters, e.g. every open question.',
+            'match). Filter with the kind/tag arguments or inline '
+            '`kind:board`, `tag:x`. With no words, lists everything matching '
+            'the filters, e.g. every open question with tag:question.',
         inputSchema: Schema.object(
           properties: {
             'query': Schema.string(),
-            'status': Schema.string(description: _statusList),
             'kind': Schema.string(description: _kindList),
             'tag': Schema.string(),
             'limit': Schema.int(description: 'Default 20.'),
@@ -96,7 +96,7 @@ base class StormcenterMcpServer extends MCPServer with ToolsSupport {
             'An artifact with its metadata, place in the tree, relations, '
             'backlinks and open comment count, then its body. Images are '
             'returned as images. Set expand_embeds to inline embedded '
-            'children (reads a promoted or imported document in full).',
+            'documents (reads a promoted or imported document in full).',
         inputSchema: Schema.object(
           properties: {'id': Schema.string(), 'expand_embeds': Schema.bool()},
           required: ['id'],
@@ -109,26 +109,25 @@ base class StormcenterMcpServer extends MCPServer with ToolsSupport {
       Tool(
         name: 'create_artifact',
         description:
-            'Creates a note, a folder, a whiteboard or a Kanban board. '
-            'To record an open question, create a note titled with the '
-            'question, status question, and link it (type questions) to what '
+            'Creates a document, a folder, a whiteboard or a Kanban board. '
+            'To record an open question, create a document titled with the '
+            'question, tagged question, and link it (type questions) to what '
             'it is about.',
         inputSchema: Schema.object(
           properties: {
             'title': Schema.string(),
             'kind': Schema.string(
               description:
-                  'note (default), folder (a container for anything), board '
+                  'document (default), folder (the only container), board '
                   '(whiteboard) or kanban (prioritisation columns).',
             ),
             'parent': Schema.string(
-              description: 'Parent artifact id; omit for top level.',
+              description: 'Folder id; omit for top level.',
             ),
             'after': Schema.string(
               description: 'Sibling id to place it after; default last.',
             ),
             'body': Schema.string(description: 'Markdown.'),
-            'status': Schema.string(description: _statusList),
             'tags': Schema.list(items: Schema.string()),
           },
           required: ['title'],
@@ -140,13 +139,12 @@ base class StormcenterMcpServer extends MCPServer with ToolsSupport {
       Tool(
         name: 'update_artifact',
         description:
-            'Changes title, status, tags, or replaces the whole body. For '
-            'partial body changes use edit_body.',
+            'Changes title, tags (the full new list), or replaces the whole '
+            'body. For partial body changes use edit_body.',
         inputSchema: Schema.object(
           properties: {
             'id': Schema.string(),
             'title': Schema.string(),
-            'status': Schema.string(description: _statusList),
             'tags': Schema.list(items: Schema.string()),
             'body': Schema.string(),
           },
@@ -176,12 +174,12 @@ base class StormcenterMcpServer extends MCPServer with ToolsSupport {
       Tool(
         name: 'move_artifact',
         description:
-            'Moves an artifact in the tree: under a new parent (omit for top '
-            'level), after a given sibling, first, or last by default.',
+            'Moves an artifact into a folder (omit parent for the top level), '
+            'after a given sibling, first, or last by default.',
         inputSchema: Schema.object(
           properties: {
             'id': Schema.string(),
-            'parent': Schema.string(),
+            'parent': Schema.string(description: 'Folder id.'),
             'after': Schema.string(),
             'first': Schema.bool(),
           },
@@ -194,7 +192,7 @@ base class StormcenterMcpServer extends MCPServer with ToolsSupport {
       Tool(
         name: 'delete_artifact',
         description:
-            'Moves an artifact (with its subtree when recursive) to the '
+            'Moves an artifact (a folder with its contents when recursive) to the '
             "project's trash, with its relations, comments and board "
             'placements. Ask the user before deleting their content.',
         inputSchema: Schema.object(
@@ -216,7 +214,7 @@ base class StormcenterMcpServer extends MCPServer with ToolsSupport {
             'path': Schema.string(
               description: 'Absolute path on this machine.',
             ),
-            'parent': Schema.string(),
+            'parent': Schema.string(description: 'Folder id.'),
             'title': Schema.string(),
           },
           required: ['path'],
@@ -228,10 +226,10 @@ base class StormcenterMcpServer extends MCPServer with ToolsSupport {
       Tool(
         name: 'promote',
         description:
-            'Turns a heading section (or a single block) into its own child '
-            'artifact, leaving an embed in its place. Relations and comments '
-            'on moved blocks follow. Identify the block by anchor, heading '
-            'title, or a text snippet.',
+            'Turns a heading section (or a single block) into its own '
+            'document in the same folder, leaving an embed in its place. '
+            'Relations and comments on moved blocks follow. Identify the block '
+            'by anchor, heading title, or a text snippet.',
         inputSchema: Schema.object(
           properties: {
             'id': Schema.string(),
@@ -241,7 +239,7 @@ base class StormcenterMcpServer extends MCPServer with ToolsSupport {
             'title': Schema.string(
               description: 'Defaults to the heading or the bold subject.',
             ),
-            'status': Schema.string(description: _statusList),
+            'tags': Schema.list(items: Schema.string()),
           },
           required: ['id'],
         ),
@@ -588,7 +586,9 @@ base class StormcenterMcpServer extends MCPServer with ToolsSupport {
     final b = StringBuffer()
       ..writeln('# ${project.name}')
       ..writeln('${all.length} artifacts (${counts((a) => a.kind)})')
-      ..writeln('status: ${counts((a) => a.status)}')
+      ..writeln(
+        'tagged: ${[for (final t in BuiltInTag.all) '$t ${all.where((a) => a.hasTag(t)).length}'].join(', ')}',
+      )
       ..writeln(
         '${project.relations.length} relations, $openThreads open comment threads',
       )
@@ -614,13 +614,13 @@ base class StormcenterMcpServer extends MCPServer with ToolsSupport {
   }
 
   CallToolResult _search(Map<String, Object?> args) {
-    // Accept `status:question`, `kind:board` and `tag:x` inside the query too.
+    // Accept `kind:board` and `tag:x` inside the query too.
     final filters = <String, Object?>{...args};
     final words = <String>[];
     for (final word in (_optString(args, 'query') ?? '').split(
       RegExp(r'\s+'),
     )) {
-      final m = RegExp(r'^(status|kind|tag):(\S+)$').firstMatch(word);
+      final m = RegExp(r'^(kind|tag):(\S+)$').firstMatch(word);
       if (m != null) {
         filters[m[1]!] = m[2];
       } else if (word.isNotEmpty) {
@@ -629,7 +629,6 @@ base class StormcenterMcpServer extends MCPServer with ToolsSupport {
     }
     final hits = project.search(
       words.join(' '),
-      status: _optStatus(filters),
       kind: _optKind(filters),
       tag: _optString(filters, 'tag'),
       limit: _optInt(args, 'limit') ?? 20,
@@ -654,7 +653,7 @@ base class StormcenterMcpServer extends MCPServer with ToolsSupport {
       case ArtifactKind.folder:
         // Its contents are the children listed above.
         if (project.children(a.id).isEmpty) b.writeln('(empty folder)');
-      case ArtifactKind.note || ArtifactKind.board || ArtifactKind.kanban:
+      case ArtifactKind.document || ArtifactKind.board || ArtifactKind.kanban:
         if (a.kind == ArtifactKind.board) {
           b.writeln('(whiteboard: use read_board for its content)');
         }
@@ -699,10 +698,10 @@ base class StormcenterMcpServer extends MCPServer with ToolsSupport {
   // -------------------------------------------------------------- editing
 
   CallToolResult _create(Map<String, Object?> args) {
-    final kindName = _optString(args, 'kind') ?? 'note';
-    if (!const {'folder', 'note', 'board', 'kanban'}.contains(kindName)) {
+    final kindName = _optString(args, 'kind') ?? 'document';
+    if (!const {'folder', 'document', 'board', 'kanban'}.contains(kindName)) {
       throw _ArgumentError(
-        'kind must be folder, note, board or kanban (use import_file for media)',
+        'kind must be folder, document, board or kanban (use import_file for media)',
       );
     }
     final parent = _optString(args, 'parent');
@@ -711,8 +710,7 @@ base class StormcenterMcpServer extends MCPServer with ToolsSupport {
       kind: ArtifactKind.parse(kindName),
       parent: parent,
       body: _optString(args, 'body') ?? '',
-      status: _optStatus(args) ?? ArtifactStatus.open,
-      tags: _optStrings(args, 'tags'),
+      tags: _optStrings(args, 'tags')?.map(Project.normalizeTag).toList(),
     );
     final after = _optString(args, 'after');
     if (after != null) {
@@ -726,8 +724,7 @@ base class StormcenterMcpServer extends MCPServer with ToolsSupport {
       _string(args, 'id'),
       title: _optString(args, 'title'),
       body: _optString(args, 'body'),
-      status: _optStatus(args),
-      tags: _optStrings(args, 'tags'),
+      tags: _optStrings(args, 'tags')?.map(Project.normalizeTag).toList(),
     );
     return _text('Updated ${_line(a)}');
   }
@@ -750,7 +747,7 @@ base class StormcenterMcpServer extends MCPServer with ToolsSupport {
     );
     final path = project.ancestors(a.id).map((x) => x.title).join(' > ');
     return _text(
-      'Moved ${_line(a)}\nnow under: ${path.isEmpty ? '(top level)' : path}',
+      'Moved ${_line(a)}\nnow in: ${path.isEmpty ? '(top level)' : path}',
     );
   }
 
@@ -787,7 +784,7 @@ base class StormcenterMcpServer extends MCPServer with ToolsSupport {
       heading: _optString(args, 'heading'),
       snippet: _optString(args, 'snippet'),
       title: _optString(args, 'title'),
-      status: _optStatus(args) ?? ArtifactStatus.open,
+      tags: _optStrings(args, 'tags')?.map(Project.normalizeTag).toList(),
     );
     return _text('Promoted to ${_line(child)}');
   }
@@ -1047,8 +1044,7 @@ base class StormcenterMcpServer extends MCPServer with ToolsSupport {
 
   String _line(Artifact a) {
     final extra = [
-      if (a.kind != ArtifactKind.note) a.kind.name,
-      if (a.status != ArtifactStatus.open) a.status.name,
+      if (a.kind != ArtifactKind.document) a.kind.name,
       if (a.tags.isNotEmpty) a.tags.map((t) => '#$t').join(' '),
     ];
     return '- ${a.title} [${a.id}]${extra.isEmpty ? '' : ' (${extra.join(', ')})'}';
@@ -1061,7 +1057,7 @@ base class StormcenterMcpServer extends MCPServer with ToolsSupport {
         final count = project.children(c.id).length;
         b.write('  ' * level);
         b.write(_line(c));
-        if (level + 1 >= depth && count > 0) b.write(' +$count children');
+        if (level + 1 >= depth && count > 0) b.write(' +$count inside');
         b.writeln();
         if (level + 1 < depth) walk(c.id, level + 1);
       }
@@ -1075,7 +1071,7 @@ base class StormcenterMcpServer extends MCPServer with ToolsSupport {
     final b = StringBuffer()
       ..writeln('# ${a.title}')
       ..writeln(
-        'id: ${a.id} | kind: ${a.kind.name} | status: ${a.status.name}'
+        'id: ${a.id} | kind: ${a.kind.name}'
         '${a.tags.isEmpty ? '' : ' | tags: ${a.tags.join(', ')}'}',
       );
     final ancestors = project.ancestors(a.id);
@@ -1086,7 +1082,7 @@ base class StormcenterMcpServer extends MCPServer with ToolsSupport {
     }
     final children = project.children(a.id);
     if (children.isNotEmpty) {
-      b.writeln('children:');
+      b.writeln('contains:');
       for (final c in children) {
         b.writeln('  ${_line(c)}');
       }
@@ -1173,8 +1169,7 @@ class _ArgumentError implements Exception {
   final String message;
 }
 
-const _statusList = 'open, question, parked, decided or dropped.';
-const _kindList = 'folder, note, board, kanban, image, pdf, video, audio or file.';
+const _kindList = 'folder, document, board, kanban, image, pdf, video, audio or file.';
 
 String _string(Map<String, Object?> args, String key) {
   final value = args[key];
@@ -1195,13 +1190,6 @@ int? _optInt(Map<String, Object?> args, String key) =>
 
 List<String>? _optStrings(Map<String, Object?> args, String key) =>
     (args[key] as List?)?.map((e) => e.toString()).toList();
-
-ArtifactStatus? _optStatus(Map<String, Object?> args) {
-  final value = _optString(args, 'status');
-  if (value == null) return null;
-  return ArtifactStatus.tryParse(value) ??
-      (throw _ArgumentError('Unknown status "$value": $_statusList'));
-}
 
 ArtifactKind? _optKind(Map<String, Object?> args) {
   final value = _optString(args, 'kind');

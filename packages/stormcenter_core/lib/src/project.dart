@@ -470,6 +470,27 @@ class Project {
   List<Artifact> children(String? parent) =>
       artifacts.where((a) => a.parent == parent).toList()..sort(_treeOrder);
 
+  /// Throws unless [parent] is null (the top level) or a folder: only
+  /// folders hold other artifacts.
+  void _requireFolder(String? parent) {
+    if (parent == null) return;
+    final a = require(parent);
+    if (a.kind != ArtifactKind.folder) {
+      throw ProjectException(
+        '"${a.title}" is a ${a.kind.name}, not a folder: only folders hold other items',
+      );
+    }
+  }
+
+  /// An order that places a new sibling right after [a].
+  double _orderAfter(Artifact a) {
+    final siblings = children(a.parent);
+    final i = siblings.indexWhere((s) => s.id == a.id);
+    return i + 1 < siblings.length
+        ? (a.order + siblings[i + 1].order) / 2
+        : a.order + 1;
+  }
+
   /// The nearest folder containing [id] (not [id] itself), or null at the
   /// top level.
   Artifact? folderOf(String id) =>
@@ -526,7 +547,6 @@ class Project {
 
   List<SearchHit> search(
     String query, {
-    ArtifactStatus? status,
     ArtifactKind? kind,
     String? tag,
     int limit = 20,
@@ -538,7 +558,6 @@ class Project {
         .toList();
     final hits = <SearchHit>[];
     for (final a in artifacts) {
-      if (status != null && a.status != status) continue;
       if (kind != null && a.kind != kind) continue;
       if (tag != null && !a.tags.contains(tag)) continue;
       if (terms.isEmpty) {
@@ -581,14 +600,13 @@ class Project {
 
   Artifact createArtifact({
     required String title,
-    ArtifactKind kind = ArtifactKind.note,
+    ArtifactKind kind = ArtifactKind.document,
     String? parent,
     String body = '',
-    ArtifactStatus status = ArtifactStatus.open,
     List<String>? tags,
     double? order,
   }) {
-    if (parent != null) require(parent);
+    _requireFolder(parent);
     if (kind.hasFilePayload) {
       throw ProjectException('Use importFile to create ${kind.name} artifacts');
     }
@@ -599,7 +617,6 @@ class Project {
       kind: kind,
       parent: parent,
       order: order ?? _nextOrder(parent),
-      status: status,
       tags: tags,
       created: now,
       updated: now,
@@ -628,17 +645,17 @@ class Project {
   }
 
   /// Copies an external file into the project as a new artifact. Markdown and
-  /// text become notes; everything else is stored under `files/`.
+  /// text become documents; everything else is stored under `files/`.
   Artifact importFile(String sourcePath, {String? parent, String? title}) {
     final source = File(sourcePath);
     if (!source.existsSync()) {
       throw ProjectException('No such file: $sourcePath');
     }
-    if (parent != null) require(parent);
+    _requireFolder(parent);
     final ext = p.extension(sourcePath);
     final kind = ArtifactKind.fromExtension(ext);
     final name = title ?? p.basenameWithoutExtension(sourcePath);
-    if (kind == ArtifactKind.note) {
+    if (kind == ArtifactKind.document) {
       var body = source.readAsStringSync();
       body = body.replaceFirst(
         RegExp(r'^---\r?\n[\s\S]*?\r?\n---[ \t]*\r?\n'),
@@ -670,13 +687,11 @@ class Project {
     String id, {
     String? title,
     String? body,
-    ArtifactStatus? status,
     List<String>? tags,
   }) {
     final a = require(id);
     if (title != null && title.trim().isNotEmpty) a.title = title.trim();
     if (body != null) a.body = body;
-    if (status != null) a.status = status;
     if (tags != null) a.tags = tags;
     _saveArtifact(a);
     return a;
@@ -709,7 +724,7 @@ class Project {
   }) {
     final a = require(id);
     if (parent != null) {
-      require(parent);
+      _requireFolder(parent);
       if (parent == id || ancestors(parent).any((x) => x.id == id)) {
         throw ProjectException('Cannot move an artifact inside itself');
       }
@@ -852,10 +867,10 @@ class Project {
     return result;
   }
 
-  /// Turns a heading section or a single block into its own child artifact
-  /// and leaves an embed (or, for a list item, a link) in its place.
-  /// Relations, comment threads and links that pointed inside the moved text
-  /// follow it.
+  /// Turns a heading section or a single block into its own document, in
+  /// the source's folder just after it, and leaves an embed (or, for a list
+  /// item or with [asLink], a link) in its place. Relations, comment threads
+  /// and links that pointed inside the moved text follow it.
   Artifact promote(
     String id, {
     String? anchor,
@@ -863,7 +878,8 @@ class Project {
     String? snippet,
     int? blockIndex,
     String? title,
-    ArtifactStatus status = ArtifactStatus.open,
+    List<String>? tags,
+    bool asLink = false,
   }) {
     final src = require(id);
     final doc = MarkdownDoc(src.body);
@@ -899,9 +915,10 @@ class Project {
 
     final child = createArtifact(
       title: newTitle,
-      parent: src.id,
+      parent: src.parent,
       body: childLines.isEmpty ? '' : '${childLines.join('\n')}\n',
-      status: status,
+      tags: tags,
+      order: _orderAfter(src),
     );
 
     final indent = moved.first.substring(
@@ -911,6 +928,8 @@ class Project {
     final List<String> replacement;
     if (block.type == BlockType.listItem) {
       replacement = ['$indent- [[${child.id}|${child.title}]]'];
+    } else if (asLink) {
+      replacement = ['$indent[[${child.id}|${child.title}]]'];
     } else {
       // Blank lines around the embed keep it a block of its own.
       replacement = [
@@ -922,9 +941,6 @@ class Project {
     doc.replaceLines(start, end, replacement);
     src.body = doc.text;
     _saveArtifact(src);
-
-    child.order = _orderFromBody(src, child.id);
-    _saveArtifact(child, touch: false);
 
     _retarget(src.id, child.id, movedAnchors, droppedAnchor);
     return child;
@@ -1375,42 +1391,6 @@ class Project {
       );
       _saveArtifact(a);
     }
-  }
-
-  /// Order for [childId] that matches where the source body links to it,
-  /// relative to the other children it links to.
-  double _orderFromBody(Artifact src, String childId) {
-    final siblings = {
-      for (final c in children(src.id))
-        if (c.id != childId) c.id: c,
-    };
-    final sequence = [
-      for (final l in extractLinks(src.body))
-        if (l.target == childId || siblings.containsKey(l.target)) l.target,
-    ];
-    final index = sequence.indexOf(childId);
-    final prev = index > 0 ? siblings[sequence[index - 1]] : null;
-    final next = index >= 0 && index + 1 < sequence.length
-        ? siblings[sequence[index + 1]]
-        : null;
-    if (prev != null && next != null && prev.order < next.order) {
-      return (prev.order + next.order) / 2;
-    }
-    if (prev != null) {
-      final after = children(src.id)
-          .where((c) => c.order > prev.order && c.id != childId);
-      return after.isEmpty
-          ? prev.order + 1
-          : (prev.order + after.first.order) / 2;
-    }
-    if (next != null) {
-      final before = children(src.id)
-          .where((c) => c.order < next.order && c.id != childId);
-      return before.isEmpty
-          ? next.order - 1
-          : (before.last.order + next.order) / 2;
-    }
-    return _nextOrder(src.id);
   }
 
   double _nextOrder(String? parent) {

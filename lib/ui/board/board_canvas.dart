@@ -311,7 +311,10 @@ class BoardCanvasState extends State<BoardCanvas> {
     if (tool == BoardTool.note) {
       final title = await promptText(context, title: 'New note on this board', hint: 'Title', action: 'Create');
       if (title == null || title.trim().isEmpty || !mounted) return;
-      final a = _ws.mutate(label: 'Create', (p) => p.createArtifact(title: title.trim(), parent: widget.boardId),
+      // The new document goes in the board's folder.
+      final a = _ws.mutate(
+        label: 'Create',
+        (p) => p.createArtifact(title: title.trim(), parent: p.require(widget.boardId).parent),
       );
       if (a != null) placeArtifact(a.id, world: world);
       return;

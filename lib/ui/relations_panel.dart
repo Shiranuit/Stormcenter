@@ -53,13 +53,13 @@ class RelationsPanel extends StatelessWidget {
           for (final r in relations) _RelationTile(relation: r, here: a.id),
           const SizedBox(height: 18),
           _SectionTitle('Linked from', count: backlinks.length),
-          if (backlinks.isEmpty) _Muted('No other note links here.'),
+          if (backlinks.isEmpty) _Muted('No other document links here.'),
           for (final source in backlinks)
             _ArtifactLink(artifact: source, onTap: () => ws.open(source.id)),
           const SizedBox(height: 18),
           const _SectionTitle('Details'),
           _Detail('Kind', a.kind.name),
-          _Detail('Children', '${ws.project.children(a.id).length}'),
+          if (a.kind == ArtifactKind.folder) _Detail('Contains', '${ws.project.children(a.id).length}'),
           _Detail('Updated', _date(a.updated)),
           _Detail('Created', _date(a.created)),
           _Detail(

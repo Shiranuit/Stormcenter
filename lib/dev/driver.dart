@@ -79,8 +79,9 @@ Future<void> _run(Map<String, Object?> step, AppState app) async {
     case {'mutate': final String what}:
       final ws = _ws(app);
       final id = ws.current!.id;
-      if (what.startsWith('status:')) {
-        ws.mutate(label: 'Edit', (p) => p.updateArtifact(id, status: ArtifactStatus.tryParse(what.substring(7))));
+      if (what.startsWith('tag:')) {
+        final a = ws.current!;
+        ws.mutate(label: 'Tag', (p) => p.updateArtifact(id, tags: [...a.tags, what.substring(4)]));
       }
     case {'panel': final String tab}:
       _ws(app).panelTab = PanelTab.values.byName(tab);

@@ -13,7 +13,7 @@ class Sidebar extends StatelessWidget {
   Widget build(BuildContext context) {
     final ws = WorkspaceScope.of(context);
     final scheme = Theme.of(context).colorScheme;
-    int count(ArtifactStatus s) => ws.project.artifacts.where((a) => a.status == s).length;
+    int count(String tag) => ws.project.artifacts.where((a) => a.hasTag(tag)).length;
 
     return ColoredBox(
       color: scheme.surfaceContainerLow,
@@ -27,15 +27,15 @@ class Sidebar extends StatelessWidget {
                 _TabButton(tab: SidebarTab.tree, icon: Icons.account_tree_outlined, label: 'Tree'),
                 _TabButton(
                   tab: SidebarTab.questions,
-                  icon: statusIcon(ArtifactStatus.question),
+                  icon: builtInTagIcon(BuiltInTag.question)!,
                   label: 'Questions',
-                  count: count(ArtifactStatus.question),
+                  count: count(BuiltInTag.question),
                 ),
                 _TabButton(
                   tab: SidebarTab.parked,
-                  icon: statusIcon(ArtifactStatus.parked),
+                  icon: builtInTagIcon(BuiltInTag.parked)!,
                   label: 'Parked',
-                  count: count(ArtifactStatus.parked),
+                  count: count(BuiltInTag.parked),
                 ),
                 const _TabButton(tab: SidebarTab.tags, icon: Icons.sell_outlined, label: 'Tags', iconOnly: true),
               ],
@@ -45,8 +45,8 @@ class Sidebar extends StatelessWidget {
           Expanded(
             child: switch (ws.tab) {
               SidebarTab.tree => const ArtifactTree(),
-              SidebarTab.questions => const StatusList(status: ArtifactStatus.question),
-              SidebarTab.parked => const StatusList(status: ArtifactStatus.parked),
+              SidebarTab.questions => const TaggedList(tag: BuiltInTag.question),
+              SidebarTab.parked => const TaggedList(tag: BuiltInTag.parked),
               SidebarTab.tags => const TagList(),
             },
           ),
@@ -122,7 +122,7 @@ class _TabButton extends StatelessWidget {
                       padding: const EdgeInsets.symmetric(horizontal: 5),
                       decoration: BoxDecoration(
                         color: tab == SidebarTab.questions
-                            ? statusColor(ArtifactStatus.question, scheme).withValues(alpha: 0.18)
+                            ? builtInTagColors[BuiltInTag.question]!.withValues(alpha: 0.18)
                             : scheme.surfaceContainerHigh,
                         borderRadius: BorderRadius.circular(8),
                       ),
@@ -243,7 +243,7 @@ class _ArtifactTreeState extends State<ArtifactTree> {
                     TextButton.icon(
                       onPressed: () => createFlow(context),
                       icon: const Icon(Icons.add_rounded),
-                      label: const Text('Create a note'),
+                      label: const Text('Create a document'),
                     ),
                   ],
                 ),
@@ -346,7 +346,7 @@ class _ArtifactTreeState extends State<ArtifactTree> {
       onMove: (d) {
         final box = rowContext.findRenderObject() as RenderBox?;
         if (box == null || !box.hasSize) return;
-        final zone = _zoneFor(box.globalToLocal(d.offset).dy, box.size.height);
+        final zone = _zoneFor(box.globalToLocal(d.offset).dy, box.size.height, folder: a.kind == ArtifactKind.folder);
         if (_dropTarget != a.id || _dropZone != zone) {
           setState(() {
             _dropTarget = a.id;
@@ -404,7 +404,10 @@ class _ArtifactTreeState extends State<ArtifactTree> {
     ));
   }
 
-  _Drop _zoneFor(double y, double height) {
+  /// Only folders take things inside: on other rows a drop goes above or
+  /// below.
+  _Drop _zoneFor(double y, double height, {required bool folder}) {
+    if (!folder) return y < height / 2 ? _Drop.before : _Drop.after;
     if (y < height * 0.28) return _Drop.before;
     if (y > height * 0.72) return _Drop.after;
     return _Drop.inside;
@@ -430,23 +433,29 @@ class _ArtifactTreeState extends State<ArtifactTree> {
       context: context,
       position: RelativeRect.fromLTRB(at.dx, at.dy, at.dx, at.dy),
       items: [
-        item('new:folder', Icons.create_new_folder_outlined, 'New folder inside'),
-        item('new:note', Icons.note_add_outlined, 'New note inside'),
-        item('new:board', Icons.dashboard_customize_outlined, 'New whiteboard inside'),
-        item('new:kanban', Icons.view_kanban_outlined, 'New Kanban inside'),
-        if (folder)
-          item('question', statusIcon(ArtifactStatus.question), 'New question in this folder',
-              color: statusColor(ArtifactStatus.question, scheme))
-        else
-          item('question', statusIcon(ArtifactStatus.question), 'New question about this',
-              color: statusColor(ArtifactStatus.question, scheme)),
+        if (folder) ...[
+          item('new:folder', Icons.create_new_folder_outlined, 'New folder inside'),
+          item('new:document', Icons.note_add_outlined, 'New document inside'),
+          item('new:board', Icons.dashboard_customize_outlined, 'New whiteboard inside'),
+          item('new:kanban', Icons.view_kanban_outlined, 'New Kanban inside'),
+        ],
+        item(
+          'question',
+          builtInTagIcon(BuiltInTag.question)!,
+          folder ? 'New question in this folder' : 'New question about this',
+          color: builtInTagColors[BuiltInTag.question],
+        ),
         const PopupMenuDivider(),
         item('rename', Icons.edit_outlined, 'Rename…'),
         item('tag', Icons.sell_outlined, 'Add tag…'),
         if (!folder)
-          for (final s in ArtifactStatus.values)
-            if (s != a.status)
-              item('status:${s.name}', statusIcon(s), 'Mark ${statusLabel(s).toLowerCase()}', color: statusColor(s, scheme)),
+          for (final t in const [BuiltInTag.question, BuiltInTag.parked, BuiltInTag.decided, BuiltInTag.dropped])
+            item(
+              'toggle:$t',
+              builtInTagIcon(t)!,
+              a.hasTag(t) ? 'Remove #$t' : 'Tag #$t',
+              color: builtInTagColors[t],
+            ),
         item('move', Icons.drive_file_move_outlined, 'Move to…'),
         const PopupMenuDivider(),
         item('delete', Icons.delete_outline_rounded, 'Delete…', color: scheme.error),
@@ -457,7 +466,7 @@ class _ArtifactTreeState extends State<ArtifactTree> {
       case 'question':
         await createFlow(
           context,
-          status: ArtifactStatus.question,
+          idea: BuiltInTag.question,
           parent: folder ? a.id : defaultPlace(ws.project, a),
           about: folder ? null : a.id,
         );
@@ -492,27 +501,31 @@ class _ArtifactTreeState extends State<ArtifactTree> {
       default:
         if (choice.startsWith('new:')) {
           await createFlow(context, kind: ArtifactKind.parse(choice.substring(4)), parent: a.id);
-        } else if (choice.startsWith('status:')) {
-          final status = ArtifactStatus.tryParse(choice.substring(7));
-          ws.mutate(label: 'Edit', (p) => p.updateArtifact(a.id, status: status));
+        } else if (choice.startsWith('toggle:')) {
+          final tag = choice.substring(7);
+          ws.mutate(
+            label: 'Tag',
+            (p) => p.updateArtifact(a.id, tags: a.hasTag(tag) ? ([...a.tags]..remove(tag)) : [...a.tags, tag]),
+          );
         }
     }
   }
 }
 
-// ----------------------------------------------------------- status lists
+// ------------------------------------------------------ questions, parked
 
-/// Every artifact with [status], grouped under its top-level ancestor.
-class StatusList extends StatelessWidget {
-  const StatusList({super.key, required this.status});
-  final ArtifactStatus status;
+/// Every document tagged [tag] (questions, parked ideas), grouped by its
+/// top-level folder, with what each is about.
+class TaggedList extends StatelessWidget {
+  const TaggedList({super.key, required this.tag});
+  final String tag;
 
   @override
   Widget build(BuildContext context) {
     final ws = WorkspaceScope.of(context);
     final scheme = Theme.of(context).colorScheme;
-    final items = ws.project.artifacts.where((a) => a.status == status).toList();
-    final question = status == ArtifactStatus.question;
+    final items = ws.project.artifacts.where((a) => a.hasTag(tag)).toList();
+    final question = tag == BuiltInTag.question;
     // Questions and parked ideas created from a document point at it.
     List<Artifact> about(Artifact a) => [
       for (final r in ws.project.relationsOf(a.id))
@@ -526,7 +539,7 @@ class StatusList extends StatelessWidget {
         child: TextButton.icon(
           onPressed: () => createFlow(
             context,
-            status: status,
+            idea: tag,
             about: ws.current?.kind == ArtifactKind.folder ? null : ws.current?.id,
           ),
           icon: const Icon(Icons.add_rounded, size: 18),
@@ -664,7 +677,8 @@ class TagList extends StatelessWidget {
                 child: Opacity(
                   opacity: selected == null || selected == e.key ? 1 : 0.55,
                   child: TagChip(
-                    tag: '${e.key} ${e.value}',
+                    tag: e.key,
+                    count: e.value,
                     color: tagColor(ws.project, e.key),
                     onTap: () => ws.showTag(e.key),
                   ),

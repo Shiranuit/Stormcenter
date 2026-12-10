@@ -257,7 +257,7 @@ class _ArtifactCard extends StatelessWidget {
 
     // Zoomed far out, a title reads better than unreadable content.
     // Only text gets unreadable; images, PDFs and boards still show.
-    final compact = (a.kind == ArtifactKind.note || a.kind == ArtifactKind.kanban) && (node.w * zoom < 150 || node.h * zoom < 70);
+    final compact = (a.kind == ArtifactKind.document || a.kind == ArtifactKind.kanban) && (node.w * zoom < 150 || node.h * zoom < 70);
     final header = Padding(
       padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
       child: Row(
@@ -313,7 +313,7 @@ class _ArtifactCard extends StatelessWidget {
         body = file != null && file.existsSync()
             ? Image.file(file, fit: BoxFit.cover, width: double.infinity)
             : Center(child: Icon(Icons.broken_image_outlined, color: scheme.outline));
-      case ArtifactKind.note:
+      case ArtifactKind.document:
         body = Padding(
           padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
           child: ShaderMask(
@@ -386,7 +386,7 @@ class _ArtifactCard extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           header,
-          if (a.kind != ArtifactKind.note) const Divider(height: 1),
+          if (a.kind != ArtifactKind.document) const Divider(height: 1),
           Expanded(child: ClipRect(child: body)),
         ],
       ),

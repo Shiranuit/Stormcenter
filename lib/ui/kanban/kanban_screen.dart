@@ -156,7 +156,9 @@ class _ColumnState extends State<_Column> {
     final title = await promptText(context, title: 'New card in "${column.title}"', hint: 'Idea', action: 'Create');
     if (title == null || title.trim().isEmpty) return;
     ws.mutate(label: 'New card', (p) {
-      final a = p.createArtifact(title: title.trim(), parent: widget.kanbanId);
+      // The new document goes in the Kanban's folder.
+      final k = p.require(widget.kanbanId);
+      final a = p.createArtifact(title: title.trim(), parent: k.parent);
       p.placeOnKanban(widget.kanbanId, a.id, column: column.id);
     });
   }
@@ -325,25 +327,23 @@ class _Card extends StatelessWidget {
 
   Future<void> _menu(BuildContext context, Offset at) async {
     final ws = WorkspaceScope.read(context);
-    final scheme = Theme.of(context).colorScheme;
     final choice = await showMenu<String>(
       context: context,
       position: RelativeRect.fromLTRB(at.dx, at.dy, at.dx, at.dy),
       items: [
         const PopupMenuItem(value: 'open', height: 34, child: Text('Open')),
-        for (final s in ArtifactStatus.values)
-          if (s != artifact.status)
-            PopupMenuItem(
-              value: 'status:${s.name}',
-              height: 34,
-              child: Row(
-                children: [
-                  Icon(statusIcon(s), size: 16, color: statusColor(s, scheme)),
-                  const SizedBox(width: 10),
-                  Text('Mark ${statusLabel(s).toLowerCase()}'),
-                ],
-              ),
+        for (final t in const [BuiltInTag.question, BuiltInTag.parked, BuiltInTag.decided, BuiltInTag.dropped])
+          PopupMenuItem(
+            value: 'toggle:$t',
+            height: 34,
+            child: Row(
+              children: [
+                Icon(builtInTagIcon(t), size: 16, color: builtInTagColors[t]),
+                const SizedBox(width: 10),
+                Text(artifact.hasTag(t) ? 'Remove #$t' : 'Tag #$t'),
+              ],
             ),
+          ),
         const PopupMenuItem(value: 'remove', height: 34, child: Text('Remove from this Kanban')),
       ],
     );
@@ -352,10 +352,14 @@ class _Card extends StatelessWidget {
         ws.open(artifact.id);
       case 'remove':
         ws.mutate(label: 'Remove card', (p) => p.removeFromKanban(kanbanId, artifact.id));
-      case final String c when c.startsWith('status:'):
+      case final String c when c.startsWith('toggle:'):
+        final tag = c.substring(7);
         ws.mutate(
-          label: 'Edit',
-          (p) => p.updateArtifact(artifact.id, status: ArtifactStatus.tryParse(c.substring(7))),
+          label: 'Tag',
+          (p) => p.updateArtifact(
+            artifact.id,
+            tags: artifact.hasTag(tag) ? ([...artifact.tags]..remove(tag)) : [...artifact.tags, tag],
+          ),
         );
     }
   }
