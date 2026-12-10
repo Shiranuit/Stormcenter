@@ -237,10 +237,24 @@ class Project {
   ///
   /// Each data folder is watched on its own: recursive watching is not
   /// reliable on Linux, where it only reports the top level.
+  ///
+  /// An OS watcher can give up, e.g. when a burst of changes overflows its
+  /// buffer (on Windows the stream errors with "Directory watcher closed
+  /// unexpectedly"). Events were lost then, so the folder's watcher is
+  /// restarted and one change is reported for callers to re-scan.
   Stream<void> watch({Duration debounce = const Duration(milliseconds: 150)}) {
     late StreamController<void> controller;
-    final subs = <StreamSubscription<FileSystemEvent>>[];
+    final subs = <String, StreamSubscription<FileSystemEvent>>{};
+    final retries = <Timer>{};
+    var closed = false;
     Timer? timer;
+
+    void changed() {
+      timer?.cancel();
+      timer = Timer(debounce, () {
+        if (!closed) controller.add(null);
+      });
+    }
 
     void onEvent(FileSystemEvent event) {
       // Atomic writes show up as a move from a temp file, so a move counts
@@ -250,21 +264,46 @@ class Project {
         if (event is FileSystemMoveEvent) ?event.destination,
       ];
       if (!paths.any((path) => !p.basename(path).contains('.tmp-'))) return;
-      timer?.cancel();
-      timer = Timer(debounce, () => controller.add(null));
+      changed();
+    }
+
+    void watchFolder(String folder) {
+      if (closed) return;
+      void restart([Object? _]) {
+        subs.remove(folder);
+        if (closed) return;
+        changed();
+        late Timer retry;
+        retry = Timer(const Duration(milliseconds: 250), () {
+          retries.remove(retry);
+          watchFolder(folder);
+        });
+        retries.add(retry);
+      }
+
+      try {
+        final dir = Directory(p.join(root, folder))
+          ..createSync(recursive: true);
+        subs[folder] = dir.watch().listen(
+          onEvent,
+          onError: restart,
+          onDone: restart,
+          cancelOnError: true,
+        );
+      } on FileSystemException {
+        restart(); // e.g. the drive is briefly unavailable: try again later
+      }
     }
 
     controller = StreamController<void>(
-      onListen: () {
-        for (final folder in _dataFolders) {
-          final dir = Directory(p.join(root, folder))
-            ..createSync(recursive: true);
-          subs.add(dir.watch().listen(onEvent));
-        }
-      },
+      onListen: () => _dataFolders.forEach(watchFolder),
       onCancel: () async {
+        closed = true;
         timer?.cancel();
-        await Future.wait(subs.map((s) => s.cancel()));
+        for (final retry in retries) {
+          retry.cancel();
+        }
+        await Future.wait(subs.values.map((s) => s.cancel()));
       },
     );
     return controller.stream;
