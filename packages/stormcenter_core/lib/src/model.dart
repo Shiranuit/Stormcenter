@@ -1,4 +1,6 @@
 enum ArtifactKind {
+  /// A container for other artifacts. Its body is an optional description.
+  folder,
   note,
   board,
   kanban,

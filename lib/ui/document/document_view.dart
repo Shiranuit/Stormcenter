@@ -189,6 +189,8 @@ class _DocumentViewState extends State<DocumentView> {
     );
 
     switch (a.kind) {
+      case ArtifactKind.folder:
+        return _FolderContents(folder: a);
       case ArtifactKind.note:
         return null;
       case ArtifactKind.board || ArtifactKind.kanban:
@@ -350,34 +352,39 @@ class _HeaderState extends State<_Header> {
             runSpacing: 6,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              StatusButton(artifact: a),
+              if (a.kind != ArtifactKind.folder) StatusButton(artifact: a),
               for (final tag in a.tags)
-                InputChip(
-                  label: Text('#$tag'),
-                  labelStyle: const TextStyle(fontSize: 12),
-                  visualDensity: VisualDensity.compact,
-                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  onDeleted: () => ws.mutate(label: 'Edit', (p) => p.updateArtifact(a.id, tags: [...a.tags]..remove(tag)),
+                Tooltip(
+                  message: 'Show everything tagged #$tag',
+                  child: TagChip(
+                    tag: tag,
+                    color: tagColor(ws.project, tag),
+                    onTap: () => ws.showTag(tag),
+                    onDeleted: () => ws.mutate(label: 'Edit', (p) => p.updateArtifact(a.id, tags: [...a.tags]..remove(tag))),
                   ),
                 ),
-              ActionChip(
-                avatar: const Icon(Icons.sell_outlined, size: 14),
-                label: const Text('Tag'),
-                labelStyle: const TextStyle(fontSize: 12),
-                visualDensity: VisualDensity.compact,
-                materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              _HeaderButton(
+                icon: Icons.sell_outlined,
+                label: 'Tag',
                 onPressed: () async {
-                  final tag = await promptText(context, title: 'Add tag', hint: 'e.g. combat');
-                  final clean = tag?.trim().replaceAll(RegExp(r'^#|\s+'), '');
-                  if (clean == null || clean.isEmpty || a.tags.contains(clean)) return;
-                  ws.mutate(label: 'Edit', (p) => p.updateArtifact(a.id, tags: [...a.tags, clean]));
+                  final tag = await pickTag(context, exclude: a.tags.toSet());
+                  if (tag == null || a.tags.contains(tag)) return;
+                  ws.mutate(label: 'Edit', (p) => p.updateArtifact(a.id, tags: [...a.tags, tag]));
                 },
               ),
-              const SizedBox(width: 8),
+              NewInsideButton(parent: a),
               _HeaderButton(
-                icon: Icons.add_rounded,
-                label: 'Child',
-                onPressed: () => createArtifactFlow(context, parent: a.id),
+                icon: statusIcon(ArtifactStatus.question),
+                label: 'Ask',
+                tooltip: a.kind == ArtifactKind.folder
+                    ? 'New question in this folder'
+                    : 'New question about this, linked to it',
+                onPressed: () => createFlow(
+                  context,
+                  status: ArtifactStatus.question,
+                  parent: defaultPlace(ws.project, a),
+                  about: a.kind == ArtifactKind.folder ? null : a.id,
+                ),
               ),
               _HeaderButton(
                 icon: Icons.add_link_rounded,
@@ -413,23 +420,138 @@ class _HeaderState extends State<_Header> {
 }
 
 class _HeaderButton extends StatelessWidget {
-  const _HeaderButton({required this.icon, required this.label, required this.onPressed});
+  const _HeaderButton({required this.icon, required this.label, required this.onPressed, this.tooltip});
 
   final IconData icon;
   final String label;
   final VoidCallback onPressed;
+  final String? tooltip;
 
   @override
-  Widget build(BuildContext context) => TextButton.icon(
-    onPressed: onPressed,
-    icon: Icon(icon, size: 16),
-    label: Text(label),
-    style: TextButton.styleFrom(
-      foregroundColor: Theme.of(context).colorScheme.onSurfaceVariant,
-      visualDensity: VisualDensity.compact,
-      textStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
-    ),
-  );
+  Widget build(BuildContext context) {
+    final button = TextButton.icon(
+      onPressed: onPressed,
+      icon: Icon(icon, size: 16),
+      label: Text(label),
+      style: TextButton.styleFrom(
+        foregroundColor: Theme.of(context).colorScheme.onSurfaceVariant,
+        visualDensity: VisualDensity.compact,
+        textStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
+      ),
+    );
+    return tooltip == null ? button : Tooltip(message: tooltip!, child: button);
+  }
+}
+
+/// "Add ▾": a folder, note, whiteboard or Kanban inside [parent].
+class NewInsideButton extends StatelessWidget {
+  const NewInsideButton({super.key, required this.parent, this.label = 'Add'});
+
+  final Artifact parent;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    return MenuAnchor(
+      builder: (context, controller, _) => _HeaderButton(
+        icon: Icons.add_rounded,
+        label: label,
+        tooltip: 'Create something inside “${parent.title}”',
+        onPressed: () => controller.isOpen ? controller.close() : controller.open(),
+      ),
+      menuChildren: [
+        for (final (kind, icon) in const [
+          (ArtifactKind.folder, Icons.create_new_folder_outlined),
+          (ArtifactKind.note, Icons.note_add_outlined),
+          (ArtifactKind.board, Icons.dashboard_customize_outlined),
+          (ArtifactKind.kanban, Icons.view_kanban_outlined),
+        ])
+          MenuItemButton(
+            leadingIcon: Icon(icon, size: 18),
+            onPressed: () => createFlow(context, kind: kind, parent: parent.id),
+            child: Text(kindLabel(kind)),
+          ),
+      ],
+    );
+  }
+}
+
+/// What a folder holds, as cards to open.
+class _FolderContents extends StatelessWidget {
+  const _FolderContents({required this.folder});
+  final Artifact folder;
+
+  @override
+  Widget build(BuildContext context) {
+    final ws = WorkspaceScope.of(context);
+    final scheme = Theme.of(context).colorScheme;
+    final inside = ws.project.children(folder.id);
+    if (inside.isEmpty) {
+      return Padding(
+        padding: const EdgeInsets.only(left: 28, top: 12, bottom: 8),
+        child: Text(
+          'This folder is empty. Use Add above, or drag things onto it in the tree.',
+          style: TextStyle(color: scheme.onSurfaceVariant),
+        ),
+      );
+    }
+    return Padding(
+      padding: const EdgeInsets.only(left: 28, top: 12, bottom: 12),
+      child: Wrap(
+        spacing: 10,
+        runSpacing: 10,
+        children: [
+          for (final c in inside)
+            SizedBox(
+              width: 240,
+              child: Material(
+                color: scheme.surfaceContainerLow,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(8),
+                  side: BorderSide(color: scheme.outlineVariant),
+                ),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(8),
+                  onTap: () => ws.open(c.id),
+                  child: Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: Row(
+                      children: [
+                        artifactIcon(c, scheme, size: 20),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                c.title,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: titleStyleFor(c, const TextStyle(fontWeight: FontWeight.w500), scheme),
+                              ),
+                              Text(
+                                _describe(ws.project, c),
+                                style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  static String _describe(Project project, Artifact a) {
+    final n = project.children(a.id).length;
+    final what = a.status == ArtifactStatus.open ? kindLabel(a.kind) : statusLabel(a.status);
+    return n == 0 ? what : '$what · $n inside';
+  }
 }
 
 /// Status chip that opens a menu to change it.

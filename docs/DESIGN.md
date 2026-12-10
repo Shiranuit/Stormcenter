@@ -34,6 +34,7 @@ docs/DESIGN.md                  this file
 ```
 my-project/
   project.yaml                          name, format version
+  tags.json                             colours chosen for tags (optional)
   items/<slug>--<id>.md                 one file per artifact (every kind)
   files/<id>.<ext>                      payload of image / pdf / video / audio / file artifacts
   boards/<id>.board.json                payload of whiteboard artifacts
@@ -57,7 +58,7 @@ Every artifact, whatever its kind, is a markdown file with YAML frontmatter. For
 ---
 id: "k3m9x2ab"
 title: "Culture regions"
-kind: note            # note | board | kanban | image | pdf | video | audio | file
+kind: note            # folder | note | board | kanban | image | pdf | video | audio | file
 parent: "a1b2c3d4"    # null for top level: the tree is built from this field
 order: 3.0            # sort key among siblings (fractional, so inserting never renumbers)
 status: open          # open | question | parked | decided | dropped
@@ -72,6 +73,18 @@ Markdown body…
 The file name `<slug>--<id>.md` is just for readability. The frontmatter `id` is what counts, and the slug is refreshed when the title changes.
 
 **Status** is what makes deferred thinking visible. `question` marks an unanswered question and `parked` marks something explicitly delayed. The app and the agent can list either across the whole project.
+
+**Folders** (`kind: folder`) organise the tree. Anything can go in a folder, folders nest, and a folder's body is an optional description. Notes can still hold children too, so a topic can grow into a branch without first becoming a folder. New things go, unless you pick otherwise, into the folder you are looking at, else the folder holding what you are looking at (`Project.folderOf`), else the top level.
+
+**Questions** are notes with status `question`. Asked from a document, a question is created in that document's folder and linked to it with a `questions` relation (question → document), so the document's Links panel shows its open questions and the Questions list shows what each one is about. Parked ideas work the same way with a `related` relation.
+
+**Tags** are free text without `#`, spaces turned into `-`. Each tag has a colour: the one chosen in `tags.json`, else one picked from a fixed palette by hashing its name, so it never changes on its own:
+
+```json
+{"version": 1, "colors": {"combat": "#d9534f"}}
+```
+
+Colour changes and tag renames are journalled like any other write (undoable), `tags.json` is watched like the data folders, and the agent's undo snapshot includes it.
 
 ### Blocks and anchors
 
@@ -173,10 +186,11 @@ A stdio server. Before every call it reloads only the files whose mtime changed,
 
 | Area | Tools |
 |---|---|
-| Navigate | `project_overview`, `get_tree`, `search` (an empty query with a status filter lists every open question or parked idea), `read_artifact` (images are returned as image content; embeds can be expanded) |
-| Edit | `create_artifact`, `update_artifact`, `edit_body` (exact-match replace), `move_artifact`, `delete_artifact` (to trash), `import_file` |
+| Navigate | `project_overview`, `get_tree`, `search` (an empty query with a status filter lists every open question or parked idea; `tag:x` filters by tag), `read_artifact` (images are returned as image content; embeds can be expanded) |
+| Edit | `create_artifact` (folder, note, board or kanban), `update_artifact`, `edit_body` (exact-match replace), `move_artifact`, `delete_artifact` (to trash), `import_file` |
 | Structure | `promote`, `anchor_block`, `link`, `unlink`, `list_relations` |
 | Comments | `list_threads`, `comment`, `resolve_thread` |
+| Tags | `list_tags` (counts and colours), `set_tag_color` |
 | Boards | `read_board`, `place_on_board`, `connect_on_board`, `update_board_nodes`, `remove_from_board` |
 | Kanban | `read_kanban`, `place_on_kanban` (add or move a card: column and position), `remove_from_kanban`, `set_kanban_columns` |
 
@@ -203,11 +217,13 @@ claude -p "<prompt>" --output-format stream-json --verbose \
 
 The app is a Linux desktop build that runs under WSLg. Its layout:
 
-- **Toolbar:** project menu (open, new, recent, close), back/forward, undo/redo, search, New, Import, and a toggle for the side panel.
+- **Toolbar:** project menu (open, new, recent, close), back/forward, undo/redo, search, New (folder, note, whiteboard, Kanban, question, parked idea), Import, and a toggle for the side panel.
+- **Creating:** one dialog for everything, with an **In** picker (top level, any folder, or inside what is open) that defaults as described under Folders. Questions and parked ideas also take optional details and an **About** document, prefilled with what is open; they don't open once created, so you keep reading.
 - **Sidebar:**
-  - **Tree:** built from `parent`/`order`. Drag a row above or below another to reorder, or onto it to nest. Right-click for new note or board inside, rename, status, move to top level, and delete. Rows also drag onto whiteboards.
-  - **Questions** and **Parked:** every artifact with that status, grouped by top-level topic.
-- **Document:** breadcrumb, editable title, status chip, tags, and buttons for *Child*, *Link* and *Source*. The body is a list of rendered blocks:
+  - **Tree:** built from `parent`/`order`. Drag a row above or below another to reorder, or onto it to nest. Right-click for new folder, note, whiteboard or Kanban inside, a question about it, rename, add tag, status, *Move to…* (any folder or the top level), and delete. Rows also drag onto whiteboards.
+  - **Questions** and **Parked:** every artifact with that status, grouped by top-level topic, with what each is about (↳). *New question* / *Park an idea* at the top.
+  - **Tags** (tag icon): every tag with its count and colour. Pick one to list what carries it; right-click to recolour, reset, or rename (renaming onto an existing tag merges them). Clicking a tag chip anywhere opens this tab on it.
+- **Document:** breadcrumb, editable title, status chip, coloured tag chips, and buttons for *Tag* (autocompletes existing tags), *Add* (folder, note, whiteboard or Kanban inside), *Ask* (a question linked to this document), *Link* and *Source*. A folder shows its contents as cards above its description. The body is a list of rendered blocks:
   - Click a block to edit its markdown in place. Ctrl+Enter or clicking away saves, Esc cancels. The block's anchor is hidden while editing and put back on save.
   - Drag to select rendered text, within a block or across several (Ctrl+C copies). While a selection exists, a comment button takes the place of the ⋮⋮ handle in the margin of the block where the selection starts. It, *Comment* in the right-click menu, and Ctrl+Alt+M open a thread on that block quoting the selected words. Quoted words are highlighted in the document. Comments and chat replies are selectable too.
   - The hover menu (⋮⋮) has *Promote to artifact*, *Link this block to…*, *Copy link to block*, *Comment on this block*, *Insert text below* and *Delete block*.
@@ -233,14 +249,14 @@ The app is a Linux desktop build that runs under WSLg. Its layout:
 - **Editing markdown:** block editing and *Source* use re_editor, a code editor. It has markdown highlighting, line numbers (in Source), find/replace (Ctrl+F) and line moves (Alt+↑/↓), and it stays fast on long documents. Ctrl+Enter, Ctrl+S and Esc are reserved from its own bindings. When the `code` CLI is on PATH, a *VS Code* button opens the artifact's file in VS Code (through WSL remote), and saving there live-reloads in the app.
 - **Media:** PDFs open in a full viewer (pdfrx, PDFium bundled). Video and audio play inline (video_player through fvp/libmdk, software decoding, because hardware-decoder probing crashes under WSL).
 - **Side panel:** **Links** (typed relations in both directions with the block snippet at each end, backlinks, details), **Comments** (threads on the page, a block, or quoted words in a block; reply, resolve or reopen; `@claude`), and **Claude** (chat).
-- **Search:** Ctrl+K (or Ctrl+P), with keyboard navigation. Alt+←/→ moves through history.
+- **Search:** Ctrl+K (or Ctrl+P), with keyboard navigation. `#tag` words filter by tag (all must match) and the other words search as usual; results show their tags. Alt+←/→ moves through history.
 - **Import:** files go into the current artifact or the top level, and markdown can be split into a tree by headings.
 
-**Undo:** every app action is one transaction in `stormcenter_core`'s journal, which records the previous bytes of each file it touches (writes, renames, moves to trash, copied imports). Ctrl+Z, Ctrl+Shift+Z and Ctrl+Y act on the project unless a text field has focus. Claude works in another process, so the app snapshots the small data files (items, relations, comments, boards) before each run and records whatever the run changed as one step, "Claude: <request>". Media files deleted by an agent aren't restored by undo; their artifacts still go to `.stormcenter/trash`. If a file in the step being undone has changed since, the undo is refused and history is cleared, so no one's later work is silently overwritten.
+**Undo:** every app action is one transaction in `stormcenter_core`'s journal, which records the previous bytes of each file it touches (writes, renames, moves to trash, copied imports). Ctrl+Z, Ctrl+Shift+Z and Ctrl+Y act on the project unless a text field has focus. Claude works in another process, so the app snapshots the small data files (items, relations, comments, boards, tags.json) before each run and records whatever the run changed as one step, "Claude: <request>". Media files deleted by an agent aren't restored by undo; their artifacts still go to `.stormcenter/trash`. If a file in the step being undone has changed since, the undo is refused and history is cleared, so no one's later work is silently overwritten.
 
-**Live reload:** the app watches `items/`, `files/`, `boards/`, `relations/` and `comments/` one folder at a time, because Dart's recursive watch only reports the top level on Linux. Atomic writes arrive as moves from a temp file, so a move counts when its destination matters. An agent's edits appear within about 150 ms.
+**Live reload:** the app watches `items/`, `files/`, `boards/`, `relations/` and `comments/` one folder at a time, plus `tags.json` in the root, because Dart's recursive watch only reports the top level on Linux. Atomic writes arrive as moves from a temp file, so a move counts when its destination matters. An agent's edits appear within about 150 ms.
 
-**Dev driver:** set `STORMCENTER_DRIVE=steps.json` to script the running app (open, tab, panel, palette, link, tap on visible text, comment, chat, waitAgent, undo, wait, shot, exit; see `lib/dev/driver.dart`). Combined with `xvfb-run`, this gives headless screenshots for checking UI changes.
+**Dev driver:** set `STORMCENTER_DRIVE=steps.json` to script the running app (open, tab, panel, palette (optionally with a query), showTag, link, tap on visible text, comment, chat, waitAgent, undo, wait, shot, exit; see `lib/dev/driver.dart`). Combined with `xvfb-run`, this gives headless screenshots for checking UI changes.
 
 ## Phases
 
@@ -251,6 +267,7 @@ The app is a Linux desktop build that runs under WSLg. Its layout:
 5. **Rich media (PDF, video, audio).** Done.
 6. **Undo/redo and a per-user install.** Done.
 7. **Kanban boards for prioritising, and a code editor for markdown (plus Open in VS Code).** Done.
+8. **Folders, one creation dialog with a place picker, quick questions linked to documents, coloured and searchable tags.** Done.
 
 ## Open questions
 

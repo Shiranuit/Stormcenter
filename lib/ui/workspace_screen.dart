@@ -8,6 +8,7 @@ import 'dialogs.dart';
 import 'document/document_view.dart';
 import 'side_panel.dart';
 import 'sidebar.dart';
+import 'style.dart';
 
 class WorkspaceScreen extends StatefulWidget {
   const WorkspaceScreen({super.key});
@@ -258,38 +259,41 @@ class _Toolbar extends StatelessWidget {
               icon: const Icon(Icons.add_rounded, size: 18),
               label: const Text('New'),
             ),
+            // Each asks where to put it, defaulting to the folder you're in.
             menuChildren: [
-              MenuItemButton(
-                leadingIcon: const Icon(Icons.note_add_outlined, size: 18),
-                onPressed: () => createArtifactFlow(context),
-                child: const Text('Note at top level'),
-              ),
-              if (ws.current != null)
+              for (final (kind, icon) in const [
+                (ArtifactKind.folder, Icons.create_new_folder_outlined),
+                (ArtifactKind.note, Icons.note_add_outlined),
+                (ArtifactKind.board, Icons.dashboard_customize_outlined),
+                (ArtifactKind.kanban, Icons.view_kanban_outlined),
+              ])
                 MenuItemButton(
-                  leadingIcon: const Icon(
-                    Icons.subdirectory_arrow_right_rounded,
-                    size: 18,
-                  ),
-                  onPressed: () =>
-                      createArtifactFlow(context, parent: ws.current!.id),
-                  child: Text('Note inside "${_short(ws.current!.title)}"'),
+                  leadingIcon: Icon(icon, size: 18),
+                  onPressed: () => createFlow(context, kind: kind),
+                  child: Text(kindLabel(kind)),
                 ),
+              const Divider(height: 8),
               MenuItemButton(
-                leadingIcon: const Icon(
-                  Icons.dashboard_customize_outlined,
-                  size: 18,
-                ),
-                onPressed: () => createArtifactFlow(
+                leadingIcon: Icon(statusIcon(ArtifactStatus.question), size: 18, color: statusColor(ArtifactStatus.question, Theme.of(context).colorScheme)),
+                onPressed: () => createFlow(
                   context,
-                  parent: ws.current?.id,
-                  kind: ArtifactKind.board,
+                  status: ArtifactStatus.question,
+                  about: ws.current?.kind == ArtifactKind.folder ? null : ws.current?.id,
                 ),
-                child: const Text('Whiteboard'),
+                child: Text(
+                  ws.current == null || ws.current!.kind == ArtifactKind.folder
+                      ? 'Question'
+                      : 'Question about "${_short(ws.current!.title)}"',
+                ),
               ),
               MenuItemButton(
-                leadingIcon: const Icon(Icons.view_kanban_outlined, size: 18),
-                onPressed: () => createArtifactFlow(context, parent: ws.current?.id, kind: ArtifactKind.kanban),
-                child: const Text('Kanban'),
+                leadingIcon: Icon(statusIcon(ArtifactStatus.parked), size: 18),
+                onPressed: () => createFlow(
+                  context,
+                  status: ArtifactStatus.parked,
+                  about: ws.current?.kind == ArtifactKind.folder ? null : ws.current?.id,
+                ),
+                child: const Text('Parked idea'),
               ),
             ],
           ),

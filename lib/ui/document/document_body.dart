@@ -419,14 +419,20 @@ class _DocumentBodyState extends State<DocumentBody> {
       }
     }
     if (doc.blocks.isEmpty && edit == null) {
-      children.add(_EmptyHint(onTap: () => _startInsert(-1)));
+      children.add(_EmptyHint(
+        onTap: () => _startInsert(-1),
+        text: artifact.kind == ArtifactKind.folder ? 'Add a description…' : 'Empty. Click to write.',
+      ));
     } else if (edit == null || edit.blockIndex != null) {
       children.add(_AddBlockButton(onTap: () => _startInsert(doc.blocks.length - 1)));
     }
 
     final linked = {for (final l in extractLinks(artifact.body)) l.target};
     final loose = ws.project.children(artifact.id).where((c) => !linked.contains(c.id)).toList();
-    if (loose.isNotEmpty) children.add(_ChildrenList(children: loose));
+    // A folder shows its contents as cards above its description.
+    if (loose.isNotEmpty && artifact.kind != ArtifactKind.folder) {
+      children.add(_ChildrenList(children: loose));
+    }
 
     return Scrollbar(
       controller: _scroll,
@@ -1010,8 +1016,9 @@ class _AddBlockButton extends StatelessWidget {
 }
 
 class _EmptyHint extends StatelessWidget {
-  const _EmptyHint({required this.onTap});
+  const _EmptyHint({required this.onTap, required this.text});
   final VoidCallback onTap;
+  final String text;
 
   @override
   Widget build(BuildContext context) {
@@ -1024,7 +1031,7 @@ class _EmptyHint extends StatelessWidget {
         child: Padding(
           padding: const EdgeInsets.all(10),
           child: Text(
-            'Empty. Click to write.',
+            text,
             style: TextStyle(color: scheme.onSurfaceVariant),
           ),
         ),

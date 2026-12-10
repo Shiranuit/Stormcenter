@@ -12,13 +12,14 @@ import 'model.dart';
 import 'project.dart';
 
 const _instructions = '''
-Stormcenter project: a tree of artifacts (notes, whiteboards, images and other media) linked by typed relations, with comment threads.
+Stormcenter project: a tree of artifacts (folders, notes, whiteboards, Kanbans, images and other media) linked by typed relations, with comment threads.
 
-- Every artifact has an id, a title, a parent (tree), a status and a markdown body. Status: open (default), question (an unanswered question), parked (deliberately deferred), decided, dropped.
+- Every artifact has an id, a title, a parent (tree), a status, tags and a markdown body. Status: open (default), question (an unanswered question), parked (deliberately deferred), decided, dropped.
+- Folders organise the tree and can nest; anything can go in a folder, and notes can also hold children. Tags group across the tree (list_tags, search tag:x).
 - Blocks inside a body can carry an anchor `^abc123` at the end of their last line. Use anchor_block to get or add one, then point relations or comments at it.
 - `[[id]]`, `[[id|label]]` and `[[id#^anchor|label]]` are links. A line holding only `![[id|Title]]` embeds a child artifact.
 - Prefer small, precise changes: edit_body (exact-match replace) over rewriting a whole body, and promote to split a section into its own artifact instead of copying text.
-- Record unanswered questions and deferred ideas as their own artifacts with status question or parked, under the topic they belong to, rather than burying them in prose.
+- Record unanswered questions and deferred ideas as their own artifacts with status question or parked, in the folder of the topic they belong to, rather than burying them in prose. Link a question to what it is about with a questions relation (question → document).
 - Comments you write are attributed to claude.''';
 
 /// MCP server exposing a [Project] over stdio. Every call first reloads
@@ -107,12 +108,18 @@ base class StormcenterMcpServer extends MCPServer with ToolsSupport {
     (
       Tool(
         name: 'create_artifact',
-        description: 'Creates a note, a whiteboard or a Kanban board.',
+        description:
+            'Creates a note, a folder, a whiteboard or a Kanban board. '
+            'To record an open question, create a note titled with the '
+            'question, status question, and link it (type questions) to what '
+            'it is about.',
         inputSchema: Schema.object(
           properties: {
             'title': Schema.string(),
             'kind': Schema.string(
-              description: 'note (default), board (whiteboard) or kanban (prioritisation columns).',
+              description:
+                  'note (default), folder (a container for anything), board '
+                  '(whiteboard) or kanban (prioritisation columns).',
             ),
             'parent': Schema.string(
               description: 'Parent artifact id; omit for top level.',
@@ -315,6 +322,33 @@ base class StormcenterMcpServer extends MCPServer with ToolsSupport {
         annotations: ToolAnnotations(readOnlyHint: true),
       ),
       _listThreads,
+    ),
+    (
+      Tool(
+        name: 'list_tags',
+        description:
+            'Every tag in use, with how many artifacts carry it and its '
+            'colour if one was chosen. Find tagged artifacts with search tag:x.',
+        inputSchema: Schema.object(properties: {}),
+        annotations: ToolAnnotations(readOnlyHint: true),
+      ),
+      _listTags,
+    ),
+    (
+      Tool(
+        name: 'set_tag_color',
+        description: 'Sets the colour the app shows a tag in, or resets it.',
+        inputSchema: Schema.object(
+          properties: {
+            'tag': Schema.string(),
+            'color': Schema.string(
+              description: 'Like #3a7bd5. Omit to go back to the default colour.',
+            ),
+          },
+          required: ['tag'],
+        ),
+      ),
+      _setTagColor,
     ),
     (
       Tool(
@@ -617,6 +651,9 @@ base class StormcenterMcpServer extends MCPServer with ToolsSupport {
     final b = StringBuffer()..write(_header(a));
     final content = <Content>[];
     switch (a.kind) {
+      case ArtifactKind.folder:
+        // Its contents are the children listed above.
+        if (project.children(a.id).isEmpty) b.writeln('(empty folder)');
       case ArtifactKind.note || ArtifactKind.board || ArtifactKind.kanban:
         if (a.kind == ArtifactKind.board) {
           b.writeln('(whiteboard: use read_board for its content)');
@@ -663,9 +700,9 @@ base class StormcenterMcpServer extends MCPServer with ToolsSupport {
 
   CallToolResult _create(Map<String, Object?> args) {
     final kindName = _optString(args, 'kind') ?? 'note';
-    if (!const {'note', 'board', 'kanban'}.contains(kindName)) {
+    if (!const {'folder', 'note', 'board', 'kanban'}.contains(kindName)) {
       throw _ArgumentError(
-        'kind must be note, board or kanban (use import_file for media)',
+        'kind must be folder, note, board or kanban (use import_file for media)',
       );
     }
     final parent = _optString(args, 'parent');
@@ -821,6 +858,22 @@ base class StormcenterMcpServer extends MCPServer with ToolsSupport {
       b.writeln();
     }
     return _text(b.toString());
+  }
+
+  CallToolResult _listTags(Map<String, Object?> args) {
+    final counts = project.tagCounts();
+    if (counts.isEmpty) return _text('No tags yet.');
+    final colors = project.tagColors;
+    return _text([
+      for (final e in counts.entries)
+        '#${e.key}: ${e.value}${colors[e.key] == null ? '' : ' (${colors[e.key]})'}',
+    ].join('\n'));
+  }
+
+  CallToolResult _setTagColor(Map<String, Object?> args) {
+    final tag = Project.normalizeTag(_string(args, 'tag'));
+    project.setTagColor(tag, _optString(args, 'color'));
+    return _text('#$tag is now ${project.tagColors[tag] ?? 'the default colour'}.');
   }
 
   CallToolResult _comment(Map<String, Object?> args) {
@@ -1121,7 +1174,7 @@ class _ArgumentError implements Exception {
 }
 
 const _statusList = 'open, question, parked, decided or dropped.';
-const _kindList = 'note, board, kanban, image, pdf, video, audio or file.';
+const _kindList = 'folder, note, board, kanban, image, pdf, video, audio or file.';
 
 String _string(Map<String, Object?> args, String key) {
   final value = args[key];
