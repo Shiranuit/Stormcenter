@@ -294,12 +294,13 @@ class _ArtifactTreeState extends State<ArtifactTree> {
     );
 
     final line = Container(height: 2, color: scheme.primary);
-    return DragTarget<String>(
+    // The caller's `context` is the list's, whose render object is a sliver:
+    // this Builder's context finds the row's own box instead.
+    return Builder(builder: (rowContext) => DragTarget<String>(
       onWillAcceptWithDetails: (d) =>
           d.data != a.id && !ws.project.ancestors(a.id).any((x) => x.id == d.data),
       onMove: (d) {
-        // `context` is this row's element, so its box is the row.
-        final box = context.findRenderObject() as RenderBox?;
+        final box = rowContext.findRenderObject() as RenderBox?;
         if (box == null || !box.hasSize) return;
         final zone = _zoneFor(box.globalToLocal(d.offset).dy, box.size.height);
         if (_dropTarget != a.id || _dropZone != zone) {
@@ -356,7 +357,7 @@ class _ArtifactTreeState extends State<ArtifactTree> {
           ),
         ),
       ),
-    );
+    ));
   }
 
   _Drop _zoneFor(double y, double height) {

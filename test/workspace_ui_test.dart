@@ -187,6 +187,36 @@ void main() {
     expect(find.text('Z'), findsOneWidget, reason: 'parent auto-expanded on drop');
   });
 
+  testWidgets('dragging tree rows reorders and nests them', variant: _linux, (tester) async {
+    project.createArtifact(title: 'Xray');
+    project.createArtifact(title: 'Yankee');
+    final z = project.createArtifact(title: 'Zulu');
+    await pumpApp(tester);
+
+    // Drags [title]'s row to a point inside [onto]'s row, [frac] of the way down.
+    Future<void> drag(String title, String onto, double frac) async {
+      final target = tester.getRect(find.text(onto).first);
+      final gesture = await tester.startGesture(tester.getCenter(find.text(title).first));
+      await tester.pump();
+      final to = Offset(target.center.dx, target.top + (target.height + 12) * frac - 6);
+      await gesture.moveTo(to - const Offset(0, 20));
+      await tester.pump();
+      await gesture.moveTo(to);
+      await tester.pump();
+      await gesture.up();
+      await tester.pumpAndSettle();
+    }
+
+    await drag('Zulu', 'Xray', 0.1);
+    expect(project.children(null).map((a) => a.title), ['Zulu', 'Xray', 'Yankee']);
+    await drag('Zulu', 'Yankee', 0.9);
+    expect(project.children(null).map((a) => a.title), ['Xray', 'Yankee', 'Zulu']);
+    await drag('Zulu', 'Xray', 0.5);
+    expect(project.artifact(z.id)!.parent, project.children(null).first.id);
+    expect(errors, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('external changes on disk show up', variant: _linux, (tester) async {
     final a = project.createArtifact(title: 'Doc', body: 'Before\n');
     await pumpApp(tester);
