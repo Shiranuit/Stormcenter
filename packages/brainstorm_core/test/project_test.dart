@@ -1,0 +1,394 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:brainstorm_core/brainstorm_core.dart';
+import 'package:path/path.dart' as p;
+import 'package:test/test.dart';
+
+void main() {
+  late Directory dir;
+  late Project project;
+
+  setUp(() {
+    dir = Directory.systemTemp.createTempSync('brainstorm_test');
+    project = Project.create(p.join(dir.path, 'proj'), name: 'Test');
+  });
+  tearDown(() => dir.deleteSync(recursive: true));
+
+  test('artifacts round-trip through files, renamed with their title', () {
+    final a = project.createArtifact(
+      title: 'Hello: "world"',
+      body: 'Body\n',
+      tags: ['x'],
+      status: ArtifactStatus.question,
+    );
+    final first = project.pathOf(a.id)!;
+    expect(p.basename(first), 'hello-world--${a.id}.md');
+
+    project.updateArtifact(a.id, title: 'Renamed');
+    expect(File(first).existsSync(), isFalse);
+
+    final reopened = Project.open(project.root);
+    final b = reopened.require(a.id);
+    expect(b.title, 'Renamed');
+    expect(b.body, 'Body\n');
+    expect(b.tags, ['x']);
+    expect(b.status, ArtifactStatus.question);
+  });
+
+  test('refresh picks up external edits, additions and deletions', () {
+    final a = project.createArtifact(title: 'A');
+    final other = Project.open(project.root);
+    other.updateArtifact(a.id, body: 'changed by someone else\n');
+    final b = other.createArtifact(title: 'B');
+
+    final changes = project.refresh();
+    expect(changes.artifacts, containsAll([a.id, b.id]));
+    expect(project.require(a.id).body, 'changed by someone else\n');
+
+    File(other.pathOf(b.id)!).deleteSync();
+    expect(project.refresh().artifacts, contains(b.id));
+    expect(project.artifact(b.id), isNull);
+  });
+
+  test('broken files are reported, not fatal', () {
+    File(p.join(project.root, 'items', 'bad.md')).writeAsStringSync('nope');
+    project.refresh();
+    expect(project.problems.single.path, endsWith('bad.md'));
+  });
+
+  test('tree ordering and moves', () {
+    final root = project.createArtifact(title: 'Root');
+    final x = project.createArtifact(title: 'X', parent: root.id);
+    final y = project.createArtifact(title: 'Y', parent: root.id);
+    final z = project.createArtifact(title: 'Z', parent: root.id);
+    project.moveArtifact(z.id, parent: root.id, after: x.id);
+    expect(project.children(root.id).map((a) => a.title), ['X', 'Z', 'Y']);
+    project.moveArtifact(y.id, parent: root.id, first: true);
+    expect(project.children(root.id).map((a) => a.title), ['Y', 'X', 'Z']);
+    expect(
+      () => project.moveArtifact(root.id, parent: x.id),
+      throwsA(isA<ProjectException>()),
+    );
+  });
+
+  test('editBody requires a unique match', () {
+    final a = project.createArtifact(title: 'A', body: 'one two two\n');
+    expect(
+      () => project.editBody(a.id, 'two', '2'),
+      throwsA(isA<ProjectException>()),
+    );
+    project.editBody(a.id, 'one', '1');
+    expect(project.require(a.id).body, '1 two two\n');
+  });
+
+  group('promote', () {
+    test('a heading section becomes a child, with embed and retargeting', () {
+      final src = project.createArtifact(
+        title: 'Doc',
+        body: '''
+Intro
+
+## Beacons ^head01
+Text about beacons.
+
+### Fire chains
+- **Beacon fires** in sequence ^item01
+
+## Other
+Rest
+''',
+      );
+      final elsewhere = project.createArtifact(
+        title: 'Elsewhere',
+        body: 'See [[${src.id}#^item01|fires]] and [[${src.id}#^head01]].\n',
+      );
+      final rel = project.link(
+        Endpoint(elsewhere.id),
+        Endpoint(src.id, 'item01'),
+        type: 'depends-on',
+      );
+      final thread = project.comment(
+        artifactId: src.id,
+        anchor: 'head01',
+        author: 'user',
+        body: 'expand?',
+      );
+
+      final child = project.promote(src.id, heading: 'Beacons');
+
+      expect(child.title, 'Beacons');
+      expect(child.parent, src.id);
+      expect(child.body, '''
+Text about beacons.
+
+## Fire chains
+- **Beacon fires** in sequence ^item01
+''');
+      expect(
+        project.require(src.id).body,
+        'Intro\n\n![[${child.id}|Beacons]]\n\n## Other\nRest\n',
+      );
+      expect(project.relation(rel.id)!.to.artifact, child.id);
+      expect(project.relation(rel.id)!.to.anchor, 'item01');
+      expect(project.thread(thread.id)!.artifact, child.id);
+      expect(project.thread(thread.id)!.anchor, isNull);
+      expect(
+        project.require(elsewhere.id).body,
+        'See [[${child.id}#^item01|fires]] and [[${child.id}]].\n',
+      );
+    });
+
+    test('a list item becomes a child and leaves a link in the list', () {
+      final src = project.createArtifact(
+        title: 'Doc',
+        body: '- first\n- **Big idea**: details\n  more\n- last\n',
+      );
+      final child = project.promote(src.id, snippet: 'Big idea');
+      expect(child.title, 'Big idea');
+      expect(child.body, '**Big idea**: details\nmore\n');
+      expect(
+        project.require(src.id).body,
+        '- first\n- [[${child.id}|Big idea]]\n- last\n',
+      );
+    });
+
+    test('child order follows its position among embedded siblings', () {
+      final src = project.createArtifact(
+        title: 'Doc',
+        body: '## A\na\n\n## B\nb\n\n## C\nc\n',
+      );
+      project.promote(src.id, heading: 'A');
+      project.promote(src.id, heading: 'C');
+      project.promote(src.id, heading: 'B');
+      expect(project.children(src.id).map((a) => a.title), ['A', 'B', 'C']);
+    });
+  });
+
+  test('anchorBlock is idempotent', () {
+    final a = project.createArtifact(
+      title: 'A',
+      body: 'para one\n\npara two\n',
+    );
+    final anchor = project.anchorBlock(a.id, snippet: 'two');
+    expect(project.anchorBlock(a.id, snippet: 'two'), anchor);
+    expect(project.require(a.id).body, 'para one\n\npara two ^$anchor\n');
+  });
+
+  test('links validate their endpoints', () {
+    final a = project.createArtifact(title: 'A');
+    expect(
+      () => project.link(Endpoint(a.id), Endpoint('missing0')),
+      throwsA(isA<ProjectException>()),
+    );
+    expect(
+      () => project.link(Endpoint(a.id, 'nope'), Endpoint(a.id)),
+      throwsA(isA<ProjectException>()),
+    );
+  });
+
+  test('delete moves the subtree and everything attached to trash', () {
+    final root = project.createArtifact(title: 'Root');
+    final child = project.createArtifact(title: 'Child', parent: root.id);
+    final keep = project.createArtifact(
+      title: 'Keep',
+      body: 'mentions [[${child.id}]]\n',
+    );
+    project.link(Endpoint(keep.id), Endpoint(child.id));
+    project.comment(artifactId: child.id, author: 'user', body: 'hi');
+    final board = project.createArtifact(
+      title: 'Board',
+      kind: ArtifactKind.board,
+    );
+    final nodes = project.placeOnBoard(board.id, [
+      BoardNode(id: '', type: BoardNodeType.artifact, artifact: child.id),
+      BoardNode(id: '', type: BoardNodeType.artifact, artifact: keep.id),
+    ]);
+    project.connectOnBoard(board.id, nodes[0].id, nodes[1].id);
+
+    expect(
+      () => project.deleteArtifact(root.id),
+      throwsA(isA<ProjectException>()),
+    );
+    final result = project.deleteArtifact(root.id, recursive: true);
+
+    expect(result.removed, unorderedEquals([root.id, child.id]));
+    expect(result.danglingIn, [keep.id]);
+    expect(project.relations, isEmpty);
+    expect(project.threads, isEmpty);
+    expect(project.readBoard(board.id).nodes.single.artifact, keep.id);
+    expect(project.readBoard(board.id).edges, isEmpty);
+    final trash = Directory(p.join(project.root, '.brainstorm', 'trash'));
+    expect(
+      trash.listSync(recursive: true).whereType<File>().length,
+      greaterThanOrEqualTo(4),
+    );
+    expect(Project.open(project.root).artifacts.length, 2);
+  });
+
+  group('boards', () {
+    test('connectors between artifacts own a relation', () {
+      final board = project.createArtifact(
+        title: 'Board',
+        kind: ArtifactKind.board,
+      );
+      final a = project.createArtifact(title: 'A');
+      final b = project.createArtifact(title: 'B');
+      final nodes = project.placeOnBoard(board.id, [
+        BoardNode(
+          id: '',
+          type: BoardNodeType.artifact,
+          artifact: a.id,
+          x: double.nan,
+          y: double.nan,
+        ),
+        BoardNode(
+          id: '',
+          type: BoardNodeType.artifact,
+          artifact: b.id,
+          x: double.nan,
+          y: double.nan,
+        ),
+        BoardNode(
+          id: '',
+          type: BoardNodeType.sticky,
+          text: 'note',
+          x: 10,
+          y: 500,
+        ),
+      ]);
+      expect(nodes[1].x, greaterThan(nodes[0].x));
+      expect(nodes[2].y, 500);
+
+      final edge = project.connectOnBoard(
+        board.id,
+        nodes[0].id,
+        nodes[1].id,
+        relationType: 'expands',
+      );
+      final drawing = project.connectOnBoard(
+        board.id,
+        nodes[0].id,
+        nodes[2].id,
+      );
+      expect(project.relation(edge.relation!)!.type, 'expands');
+      expect(drawing.relation, isNull);
+
+      project.removeFromBoard(board.id, [nodes[1].id]);
+      expect(project.relations, isEmpty);
+      final data = project.readBoard(board.id);
+      expect(data.nodes.length, 2);
+      expect(data.edges.single.id, drawing.id);
+
+      final json = jsonDecode(
+        File(p.join(project.root, project.require(board.id).file!))
+            .readAsStringSync(),
+      ) as Map;
+      expect(json['version'], 1);
+    });
+
+    test('a board cannot contain itself', () {
+      final board = project.createArtifact(
+        title: 'Board',
+        kind: ArtifactKind.board,
+      );
+      expect(
+        () => project.placeOnBoard(board.id, [
+          BoardNode(id: '', type: BoardNodeType.artifact, artifact: board.id),
+        ]),
+        throwsA(isA<ProjectException>()),
+      );
+    });
+  });
+
+  test('comments open threads, reply, resolve and reopen', () {
+    final a = project.createArtifact(title: 'A', body: 'para\n');
+    final anchor = project.anchorBlock(a.id, snippet: 'para');
+    final t = project.comment(
+      artifactId: a.id,
+      anchor: anchor,
+      author: 'user',
+      body: '@claude thoughts?',
+    );
+    project.comment(threadId: t.id, author: 'claude', body: 'Some.');
+    project.resolveThread(t.id);
+    expect(project.threadsFor(a.id), isEmpty);
+    project.comment(threadId: t.id, author: 'user', body: 'more');
+    final reopened = Project.open(project.root).thread(t.id)!;
+    expect(reopened.resolved, isFalse);
+    expect(reopened.comments.map((c) => c.author), ['user', 'claude', 'user']);
+  });
+
+  test('search ranks title hits and filters by status', () {
+    project.createArtifact(title: 'Dragons', body: 'big\n');
+    project.createArtifact(
+      title: 'Caves',
+      body: 'a dragon sleeps here\n',
+      status: ArtifactStatus.question,
+    );
+    final hits = project.search('dragon');
+    expect(hits.map((h) => h.artifact.title), ['Dragons', 'Caves']);
+    expect(hits[1].snippet, 'a dragon sleeps here');
+    expect(
+      project
+          .search('', status: ArtifactStatus.question)
+          .map((h) => h.artifact.title),
+      ['Caves'],
+    );
+  });
+
+  test('importFile copies media into files/', () {
+    final png = File(p.join(dir.path, 'pic.png'))
+      ..writeAsBytesSync([137, 80, 78, 71]);
+    final a = project.importFile(png.path);
+    expect(a.kind, ArtifactKind.image);
+    expect(File(p.join(project.root, a.file!)).existsSync(), isTrue);
+  });
+
+  test('importer splits by heading and links favourites', () {
+    final src = File(p.join(dir.path, '1-Test.md'))
+      ..writeAsStringSync('''
+# Brainstorm 1: test
+
+Raw notes.
+
+## 1. Places
+Intro to places.
+
+### Lakes
+- **Lake That Drains**: a glacial lake fails in a warm year.
+
+### Hills
+- **Rolling hills**: green.
+
+## The designer's 10 favourites
+1. **Lake that drains**: rare spectacle.
+2. **Something unknown**: nowhere.
+''');
+    final report = importMarkdownFiles(project, [src.path]);
+    final titles = report.created.map((a) => a.title).toList();
+    expect(titles, [
+      'Brainstorm 1: test',
+      'Places',
+      'Lakes',
+      'Hills',
+      "The designer's 10 favourites",
+    ]);
+    final root = report.created.first;
+    final places = report.created[1];
+    expect(project.children(root.id).map((a) => a.title), [
+      'Places',
+      "The designer's 10 favourites",
+    ]);
+    expect(
+      project.require(places.id).body,
+      'Intro to places.\n\n'
+      '![[${report.created[2].id}|Lakes]]\n\n'
+      '![[${report.created[3].id}|Hills]]\n',
+    );
+    expect(report.relations.single.to.artifact, report.created[2].id);
+    expect(report.unmatched, [
+      "The designer's 10 favourites: Something unknown",
+    ]);
+  });
+}

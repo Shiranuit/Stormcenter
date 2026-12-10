@@ -1,0 +1,1114 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:path/path.dart' as p;
+import 'package:yaml/yaml.dart';
+
+import 'board.dart';
+import 'frontmatter.dart';
+import 'ids.dart';
+import 'markdown.dart';
+import 'model.dart';
+
+class ProjectException implements Exception {
+  ProjectException(this.message);
+  final String message;
+  @override
+  String toString() => message;
+}
+
+class Problem {
+  Problem(this.path, this.message);
+  final String path;
+  final String message;
+  @override
+  String toString() => '$path: $message';
+}
+
+/// Ids that changed on disk since the previous [Project.refresh].
+class ChangeSet {
+  final artifacts = <String>{};
+  final relations = <String>{};
+  final threads = <String>{};
+
+  bool get isEmpty => artifacts.isEmpty && relations.isEmpty && threads.isEmpty;
+}
+
+class SearchHit {
+  SearchHit(this.artifact, this.score, this.snippet, this.anchor);
+  final Artifact artifact;
+  final int score;
+  final String? snippet;
+  final String? anchor;
+}
+
+class Backlink {
+  Backlink(this.source, this.link);
+  final Artifact source;
+  final Link link;
+}
+
+/// A brainstorm project folder. See docs/DESIGN.md for the format.
+///
+/// All IO is synchronous: files are small, and it keeps every operation
+/// atomic with respect to the in-memory index. Call [refresh] before
+/// operating when another process (the app or an agent) may have written.
+class Project {
+  Project._(this.root, this.name)
+    : _items = _Store(p.join(root, 'items'), '.md', parseArtifact, (a) => a.id),
+      _relations = _Store(
+        p.join(root, 'relations'),
+        '.json',
+        (t) => Relation.fromJson((jsonDecode(t) as Map).cast()),
+        (r) => r.id,
+      ),
+      _threads = _Store(
+        p.join(root, 'comments'),
+        '.json',
+        (t) => CommentThread.fromJson((jsonDecode(t) as Map).cast()),
+        (t) => t.id,
+      );
+
+  static const formatVersion = 1;
+  static const manifest = 'project.yaml';
+
+  final String root;
+  String name;
+  final _Store<Artifact> _items;
+  final _Store<Relation> _relations;
+  final _Store<CommentThread> _threads;
+  final problems = <Problem>[];
+
+  static bool isProject(String root) =>
+      File(p.join(root, manifest)).existsSync();
+
+  static Project create(String root, {required String name}) {
+    if (isProject(root)) throw ProjectException('$root is already a project');
+    final dir = Directory(root)..createSync(recursive: true);
+    for (final sub in ['items', 'files', 'boards', 'relations', 'comments']) {
+      Directory(p.join(dir.path, sub)).createSync();
+    }
+    _atomicWrite(
+      p.join(root, manifest),
+      'name: ${jsonEncode(name)}\nformat: $formatVersion\n',
+    );
+    _atomicWrite(p.join(root, '.brainstorm', '.gitignore'), '*\n');
+    return open(root);
+  }
+
+  static Project open(String root) {
+    final file = File(p.join(root, manifest));
+    if (!file.existsSync()) {
+      throw ProjectException(
+        '$root is not a brainstorm project (no $manifest)',
+      );
+    }
+    final yaml = loadYaml(file.readAsStringSync());
+    final name = yaml is Map ? yaml['name']?.toString() : null;
+    return Project._(p.normalize(p.absolute(root)), name ?? p.basename(root))
+      ..refresh();
+  }
+
+  // ---------------------------------------------------------------- reading
+
+  ChangeSet refresh() {
+    problems.clear();
+    return ChangeSet()
+      ..artifacts.addAll(_items.refresh(problems))
+      ..relations.addAll(_relations.refresh(problems))
+      ..threads.addAll(_threads.refresh(problems));
+  }
+
+  /// Fires (debounced) whenever something in the project folder changes.
+  /// Callers then [refresh] to learn what.
+  Stream<void> watch({Duration debounce = const Duration(milliseconds: 150)}) {
+    late StreamController<void> controller;
+    StreamSubscription<FileSystemEvent>? sub;
+    Timer? timer;
+    controller = StreamController<void>(
+      onListen: () {
+        sub = Directory(root).watch(recursive: true).listen((event) {
+          final rel = p.relative(event.path, from: root);
+          if (rel.startsWith('.brainstorm') || rel.contains('.tmp-')) return;
+          timer?.cancel();
+          timer = Timer(debounce, () => controller.add(null));
+        });
+      },
+      onCancel: () async {
+        timer?.cancel();
+        await sub?.cancel();
+      },
+    );
+    return controller.stream;
+  }
+
+  Iterable<Artifact> get artifacts => _items.values.values;
+  Iterable<Relation> get relations => _relations.values.values;
+  Iterable<CommentThread> get threads => _threads.values.values;
+
+  Artifact? artifact(String id) => _items.values[id];
+  Relation? relation(String id) => _relations.values[id];
+  CommentThread? thread(String id) => _threads.values[id];
+
+  String? pathOf(String id) => _items.pathOf[id];
+
+  Artifact require(String id) =>
+      artifact(id) ?? (throw ProjectException('No artifact with id "$id"'));
+
+  /// Children of [parent] (top level when null), in tree order.
+  List<Artifact> children(String? parent) =>
+      artifacts.where((a) => a.parent == parent).toList()..sort(_treeOrder);
+
+  /// Root first, excluding [id] itself.
+  List<Artifact> ancestors(String id) {
+    final out = <Artifact>[];
+    final seen = <String>{id};
+    var current = artifact(id)?.parent;
+    while (current != null && seen.add(current)) {
+      final a = artifact(current);
+      if (a == null) break;
+      out.insert(0, a);
+      current = a.parent;
+    }
+    return out;
+  }
+
+  List<Artifact> descendants(String id) {
+    final out = <Artifact>[];
+    void walk(String parent) {
+      for (final c in children(parent)) {
+        out.add(c);
+        walk(c.id);
+      }
+    }
+
+    walk(id);
+    return out;
+  }
+
+  List<Relation> relationsOf(String id) => [
+    for (final r in relations)
+      if (r.from.artifact == id || r.to.artifact == id) r,
+  ];
+
+  List<Backlink> backlinks(String id) => [
+    for (final a in artifacts)
+      if (a.id != id)
+        for (final link in extractLinks(a.body))
+          if (link.target == id) Backlink(a, link),
+  ];
+
+  List<CommentThread> threadsFor(String? artifactId, {bool resolved = false}) =>
+      threads
+          .where(
+            (t) =>
+                (artifactId == null || t.artifact == artifactId) &&
+                (resolved || !t.resolved),
+          )
+          .toList()
+        ..sort((a, b) => a.created.compareTo(b.created));
+
+  List<SearchHit> search(
+    String query, {
+    ArtifactStatus? status,
+    ArtifactKind? kind,
+    String? tag,
+    int limit = 20,
+  }) {
+    final terms = query
+        .toLowerCase()
+        .split(RegExp(r'\s+'))
+        .where((t) => t.isNotEmpty)
+        .toList();
+    final hits = <SearchHit>[];
+    for (final a in artifacts) {
+      if (status != null && a.status != status) continue;
+      if (kind != null && a.kind != kind) continue;
+      if (tag != null && !a.tags.contains(tag)) continue;
+      if (terms.isEmpty) {
+        hits.add(SearchHit(a, 0, null, null));
+        continue;
+      }
+      final title = a.title.toLowerCase();
+      final body = a.body.toLowerCase();
+      if (!terms.every(
+        (t) => title.contains(t) || body.contains(t) || a.tags.contains(t),
+      )) {
+        continue;
+      }
+      var score = 0;
+      for (final t in terms) {
+        if (title.contains(t)) score += 10;
+        score += t.allMatches(body).length.clamp(0, 5);
+      }
+      String? snippet;
+      String? anchor;
+      final doc = MarkdownDoc(a.body);
+      var best = 0;
+      for (final b in doc.blocks) {
+        if (b.type == BlockType.embed) continue;
+        final text = doc.blockText(b).toLowerCase();
+        final count = terms.where(text.contains).length;
+        if (count > best) {
+          best = count;
+          snippet = _clip(stripAnchor(doc.blockText(b)).trim(), 240);
+          anchor = b.anchor;
+        }
+      }
+      hits.add(SearchHit(a, score, snippet, anchor));
+    }
+    hits.sort((x, y) => y.score.compareTo(x.score));
+    return hits.take(limit).toList();
+  }
+
+  // ------------------------------------------------------------- artifacts
+
+  Artifact createArtifact({
+    required String title,
+    ArtifactKind kind = ArtifactKind.note,
+    String? parent,
+    String body = '',
+    ArtifactStatus status = ArtifactStatus.open,
+    List<String>? tags,
+    double? order,
+  }) {
+    if (parent != null) require(parent);
+    if (kind.hasFilePayload) {
+      throw ProjectException('Use importFile to create ${kind.name} artifacts');
+    }
+    final now = nowIso();
+    final a = Artifact(
+      id: _freshArtifactId(),
+      title: title.trim().isEmpty ? 'Untitled' : title.trim(),
+      kind: kind,
+      parent: parent,
+      order: order ?? _nextOrder(parent),
+      status: status,
+      tags: tags,
+      created: now,
+      updated: now,
+      body: body,
+    );
+    if (kind == ArtifactKind.board) {
+      a.file = 'boards/${a.id}.board.json';
+      _writeBoardFile(a.file!, Board());
+    }
+    _saveArtifact(a, touch: false);
+    return a;
+  }
+
+  /// Copies an external file into the project as a new artifact. Markdown and
+  /// text become notes; everything else is stored under `files/`.
+  Artifact importFile(String sourcePath, {String? parent, String? title}) {
+    final source = File(sourcePath);
+    if (!source.existsSync()) {
+      throw ProjectException('No such file: $sourcePath');
+    }
+    if (parent != null) require(parent);
+    final ext = p.extension(sourcePath);
+    final kind = ArtifactKind.fromExtension(ext);
+    final name = title ?? p.basenameWithoutExtension(sourcePath);
+    if (kind == ArtifactKind.note) {
+      var body = source.readAsStringSync();
+      body = body.replaceFirst(
+        RegExp(r'^---\r?\n[\s\S]*?\r?\n---[ \t]*\r?\n'),
+        '',
+      );
+      return createArtifact(title: name, parent: parent, body: body);
+    }
+    final now = nowIso();
+    final id = _freshArtifactId();
+    final file = 'files/$id${ext.toLowerCase()}';
+    Directory(p.join(root, 'files')).createSync(recursive: true);
+    source.copySync(p.join(root, file));
+    final a = Artifact(
+      id: id,
+      title: name,
+      kind: kind,
+      parent: parent,
+      order: _nextOrder(parent),
+      file: file,
+      created: now,
+      updated: now,
+    );
+    _saveArtifact(a, touch: false);
+    return a;
+  }
+
+  Artifact updateArtifact(
+    String id, {
+    String? title,
+    String? body,
+    ArtifactStatus? status,
+    List<String>? tags,
+  }) {
+    final a = require(id);
+    if (title != null && title.trim().isNotEmpty) a.title = title.trim();
+    if (body != null) a.body = body;
+    if (status != null) a.status = status;
+    if (tags != null) a.tags = tags;
+    _saveArtifact(a);
+    return a;
+  }
+
+  /// Replaces [oldText] with [newText] in the body; [oldText] must occur
+  /// exactly once.
+  Artifact editBody(String id, String oldText, String newText) {
+    final a = require(id);
+    final count = oldText.isEmpty ? 0 : oldText.allMatches(a.body).length;
+    if (count != 1) {
+      throw ProjectException(
+        count == 0
+            ? 'Text to replace not found in "${a.title}"'
+            : 'Text to replace occurs $count times in "${a.title}"; include more context',
+      );
+    }
+    a.body = a.body.replaceFirst(oldText, newText);
+    _saveArtifact(a);
+    return a;
+  }
+
+  /// Moves [id] under [parent] (top level when null). It is placed after the
+  /// sibling [after], first when [first] is set, and last otherwise.
+  Artifact moveArtifact(
+    String id, {
+    String? parent,
+    String? after,
+    bool first = false,
+  }) {
+    final a = require(id);
+    if (parent != null) {
+      require(parent);
+      if (parent == id || ancestors(parent).any((x) => x.id == id)) {
+        throw ProjectException('Cannot move an artifact inside itself');
+      }
+    }
+    final siblings = children(parent).where((s) => s.id != id).toList();
+    double order;
+    if (after != null) {
+      final index = siblings.indexWhere((s) => s.id == after);
+      if (index < 0) {
+        throw ProjectException('"$after" is not a child of the target parent');
+      }
+      final prev = siblings[index].order;
+      order = index + 1 < siblings.length
+          ? (prev + siblings[index + 1].order) / 2
+          : prev + 1;
+    } else if (first) {
+      order = siblings.isEmpty ? 1 : siblings.first.order - 1;
+    } else {
+      order = siblings.isEmpty ? 1 : siblings.last.order + 1;
+    }
+    a
+      ..parent = parent
+      ..order = order;
+    _saveArtifact(a);
+    return a;
+  }
+
+  /// Moves the artifact (and its subtree when [recursive]) into
+  /// `.brainstorm/trash`, together with its payload, relations and comment
+  /// threads, and removes it from boards. Returns the ids of artifacts whose
+  /// bodies still link to a removed artifact.
+  ({List<String> removed, List<String> danglingIn}) deleteArtifact(
+    String id, {
+    bool recursive = false,
+  }) {
+    final a = require(id);
+    final subtree = descendants(id);
+    if (subtree.isNotEmpty && !recursive) {
+      throw ProjectException(
+        '"${a.title}" has ${subtree.length} descendant(s); delete recursively or move them first',
+      );
+    }
+    final doomed = [a, ...subtree];
+    final ids = {for (final x in doomed) x.id};
+    final trash = p.join(
+      root,
+      '.brainstorm',
+      'trash',
+      '${nowIso().replaceAll(':', '-')}-$id',
+    );
+
+    void toTrash(String absolute) {
+      final file = File(absolute);
+      if (!file.existsSync()) return;
+      final target = p.join(trash, p.relative(absolute, from: root));
+      Directory(p.dirname(target)).createSync(recursive: true);
+      file.renameSync(target);
+    }
+
+    for (final x in doomed) {
+      if (x.file != null) toTrash(p.join(root, x.file!));
+      toTrash(_items.pathOf[x.id]!);
+      _items.forget(x.id);
+    }
+    for (final r in relations.toList()) {
+      if (ids.contains(r.from.artifact) || ids.contains(r.to.artifact)) {
+        toTrash(_relations.pathOf[r.id]!);
+        _relations.forget(r.id);
+      }
+    }
+    for (final t in threads.toList()) {
+      if (ids.contains(t.artifact)) {
+        toTrash(_threads.pathOf[t.id]!);
+        _threads.forget(t.id);
+      }
+    }
+    for (final board in artifacts.where((x) => x.kind == ArtifactKind.board)) {
+      final data = readBoard(board.id);
+      final gone = {
+        for (final n in data.nodes)
+          if (n.artifact != null && ids.contains(n.artifact)) n.id,
+      };
+      if (gone.isEmpty) continue;
+      data.nodes.removeWhere((n) => gone.contains(n.id));
+      data.edges.removeWhere(
+        (e) => gone.contains(e.from) || gone.contains(e.to),
+      );
+      writeBoard(board.id, data);
+    }
+    final dangling = [
+      for (final x in artifacts)
+        if (extractLinks(x.body).any((l) => ids.contains(l.target))) x.id,
+    ];
+    return (removed: ids.toList(), danglingIn: dangling);
+  }
+
+  // ------------------------------------------------------- blocks & promote
+
+  /// Finds a block by [anchor], [heading] title or a [snippet] of its text,
+  /// and returns its anchor, adding one if needed.
+  String anchorBlock(
+    String id, {
+    String? anchor,
+    String? heading,
+    String? snippet,
+  }) {
+    final a = require(id);
+    final doc = MarkdownDoc(a.body);
+    final block = _findBlock(
+      doc,
+      a,
+      anchor: anchor,
+      heading: heading,
+      snippet: snippet,
+    );
+    final result = doc.ensureAnchor(block);
+    if (doc.text != a.body) {
+      a.body = doc.text;
+      _saveArtifact(a);
+    }
+    return result;
+  }
+
+  /// Turns a heading section or a single block into its own child artifact
+  /// and leaves an embed (or, for a list item, a link) in its place.
+  /// Relations, comment threads and links that pointed inside the moved text
+  /// follow it.
+  Artifact promote(
+    String id, {
+    String? anchor,
+    String? heading,
+    String? snippet,
+    String? title,
+    ArtifactStatus status = ArtifactStatus.open,
+  }) {
+    final src = require(id);
+    final doc = MarkdownDoc(src.body);
+    final block = _findBlock(
+      doc,
+      src,
+      anchor: anchor,
+      heading: heading,
+      snippet: snippet,
+    );
+    if (block.type == BlockType.embed) {
+      throw ProjectException('That block is already an embedded artifact');
+    }
+    final (start, end) = doc.sectionRange(block);
+    final moved = doc.lines.sublist(start, end);
+    final movedAnchors = doc.anchorsIn(start, end).toSet();
+
+    String newTitle;
+    List<String> childLines;
+    // An anchor on a line that does not survive the move points at the new
+    // artifact as a whole.
+    String? droppedAnchor;
+    if (block.type == BlockType.heading) {
+      newTitle = title ?? doc.headingTitle(block);
+      childLines = shiftHeadings(moved.sublist(1), block.level + 1, 2);
+      droppedAnchor = block.anchor;
+    } else {
+      newTitle = title ?? _deriveTitle(doc.blockText(block));
+      childLines = block.type == BlockType.listItem ? _unlist(moved) : moved;
+    }
+    childLines = _trimBlankLines(childLines);
+
+    final child = createArtifact(
+      title: newTitle,
+      parent: src.id,
+      body: childLines.isEmpty ? '' : '${childLines.join('\n')}\n',
+      status: status,
+    );
+
+    final indent = moved.first.substring(
+      0,
+      moved.first.length - moved.first.trimLeft().length,
+    );
+    final replacement = block.type == BlockType.listItem
+        ? '$indent- [[${child.id}|${child.title}]]'
+        : embedLine(child.id, child.title);
+    doc.replaceLines(start, end, [replacement]);
+    src.body = doc.text;
+    _saveArtifact(src);
+
+    child.order = _orderFromBody(src, child.id);
+    _saveArtifact(child, touch: false);
+
+    _retarget(src.id, child.id, movedAnchors, droppedAnchor);
+    return child;
+  }
+
+  // ------------------------------------------------------------- relations
+
+  Relation link(
+    Endpoint from,
+    Endpoint to, {
+    String type = 'related',
+    String? note,
+  }) {
+    _checkEndpoint(from);
+    _checkEndpoint(to);
+    final r = Relation(
+      id: _freshId(_relations.values),
+      type: type.trim().isEmpty ? 'related' : type.trim(),
+      from: from,
+      to: to,
+      note: note,
+      created: nowIso(),
+    );
+    _saveRelation(r);
+    return r;
+  }
+
+  void unlink(String relationId) {
+    if (relation(relationId) == null) {
+      throw ProjectException('No relation with id "$relationId"');
+    }
+    File(_relations.pathOf[relationId]!).deleteSync();
+    _relations.forget(relationId);
+  }
+
+  // -------------------------------------------------------------- comments
+
+  /// Adds a comment to [threadId], or opens a new thread on [artifactId]
+  /// (optionally on block [anchor]). Replying reopens a resolved thread.
+  CommentThread comment({
+    String? threadId,
+    String? artifactId,
+    String? anchor,
+    required String author,
+    required String body,
+  }) {
+    final CommentThread t;
+    if (threadId != null) {
+      t = thread(threadId) ?? (throw ProjectException('No thread "$threadId"'));
+      t.resolved = false;
+    } else {
+      if (artifactId == null) {
+        throw ProjectException('Give either a thread id or an artifact id');
+      }
+      _checkEndpoint(Endpoint(artifactId, anchor));
+      t = CommentThread(
+        id: _freshId(_threads.values),
+        artifact: artifactId,
+        anchor: anchor,
+        created: nowIso(),
+      );
+    }
+    t.comments.add(
+      Comment(id: newId(), author: author, body: body, created: nowIso()),
+    );
+    _saveThread(t);
+    return t;
+  }
+
+  CommentThread resolveThread(String threadId, {bool resolved = true}) {
+    final t =
+        thread(threadId) ?? (throw ProjectException('No thread "$threadId"'));
+    t.resolved = resolved;
+    _saveThread(t);
+    return t;
+  }
+
+  // ---------------------------------------------------------------- boards
+
+  Board readBoard(String id) {
+    final a = require(id);
+    if (a.kind != ArtifactKind.board || a.file == null) {
+      throw ProjectException('"${a.title}" is not a whiteboard');
+    }
+    final file = File(p.join(root, a.file!));
+    if (!file.existsSync()) return Board();
+    return Board.fromJson((jsonDecode(file.readAsStringSync()) as Map).cast());
+  }
+
+  void writeBoard(String id, Board board) {
+    final a = require(id);
+    if (a.kind != ArtifactKind.board) {
+      throw ProjectException('"${a.title}" is not a whiteboard');
+    }
+    a.file ??= 'boards/${a.id}.board.json';
+    _writeBoardFile(a.file!, board);
+    _saveArtifact(a);
+  }
+
+  /// Adds nodes to a board. Nodes without a position go to the right of the
+  /// existing content, four per row.
+  List<BoardNode> placeOnBoard(String boardId, List<BoardNode> nodes) {
+    final board = readBoard(boardId);
+    for (final n in nodes) {
+      if (n.type == BoardNodeType.artifact) {
+        if (n.artifact == null) {
+          throw ProjectException('Artifact node without an artifact id');
+        }
+        if (n.artifact == boardId) {
+          throw ProjectException('A board cannot contain itself');
+        }
+        require(n.artifact!);
+      }
+    }
+    var right = 0.0;
+    var top = 0.0;
+    if (board.nodes.isNotEmpty) {
+      right =
+          board.nodes.map((n) => n.x + n.w).reduce((a, b) => a > b ? a : b) +
+          80;
+      top = board.nodes.map((n) => n.y).reduce((a, b) => a < b ? a : b);
+    }
+    var auto = 0;
+    final taken = {for (final n in board.nodes) n.id};
+    final placed = <BoardNode>[];
+    for (final n in nodes) {
+      final node = BoardNode(
+        id: _freshKey(taken, 'n'),
+        type: n.type,
+        x: n.x,
+        y: n.y,
+        w: n.w,
+        h: n.h,
+        artifact: n.artifact,
+        text: n.text,
+        shape: n.shape,
+        color: n.color,
+        view: n.view,
+      );
+      if (n.x.isNaN || n.y.isNaN) {
+        node
+          ..x = right + (auto % 4) * 360
+          ..y = top + (auto ~/ 4) * 280;
+        auto++;
+      }
+      taken.add(node.id);
+      board.nodes.add(node);
+      placed.add(node);
+    }
+    writeBoard(boardId, board);
+    return placed;
+  }
+
+  /// Draws a connector. Between two artifact nodes it also creates a relation
+  /// unless [relationType] is null and [asRelation] is false.
+  BoardEdge connectOnBoard(
+    String boardId,
+    String fromNode,
+    String toNode, {
+    String? label,
+    String? relationType,
+    bool asRelation = true,
+  }) {
+    final board = readBoard(boardId);
+    final from =
+        board.node(fromNode) ??
+        (throw ProjectException('No node "$fromNode" on this board'));
+    final to =
+        board.node(toNode) ??
+        (throw ProjectException('No node "$toNode" on this board'));
+    String? relationId;
+    if (from.artifact != null &&
+        to.artifact != null &&
+        (asRelation || relationType != null)) {
+      relationId = link(
+        Endpoint(from.artifact!),
+        Endpoint(to.artifact!),
+        type: relationType ?? 'related',
+        note: label,
+      ).id;
+    }
+    final edge = BoardEdge(
+      id: _freshKey({for (final e in board.edges) e.id}, 'e'),
+      from: fromNode,
+      to: toNode,
+      label: label,
+      relation: relationId,
+    );
+    board.edges.add(edge);
+    writeBoard(boardId, board);
+    return edge;
+  }
+
+  /// Applies partial updates (`x`, `y`, `w`, `h`, `text`, `color`, `shape`)
+  /// to existing nodes.
+  void updateBoardNodes(String boardId, List<Map<String, Object?>> updates) {
+    final board = readBoard(boardId);
+    for (final u in updates) {
+      final id = u['id'] as String?;
+      final node = id == null ? null : board.node(id);
+      if (node == null) throw ProjectException('No node "$id" on this board');
+      if (u['x'] is num) node.x = (u['x'] as num).toDouble();
+      if (u['y'] is num) node.y = (u['y'] as num).toDouble();
+      if (u['w'] is num) node.w = (u['w'] as num).toDouble();
+      if (u['h'] is num) node.h = (u['h'] as num).toDouble();
+      if (u.containsKey('text')) node.text = u['text'] as String?;
+      if (u.containsKey('color')) node.color = u['color'] as String?;
+      if (u.containsKey('shape')) node.shape = u['shape'] as String?;
+    }
+    writeBoard(boardId, board);
+  }
+
+  /// Removes nodes and/or edges. Removing a node removes its edges. A
+  /// relation created by a removed edge is deleted too, unless another
+  /// connector on this board still uses it.
+  void removeFromBoard(String boardId, List<String> ids) {
+    final board = readBoard(boardId);
+    final targets = ids.toSet();
+    final removedEdges = board.edges
+        .where(
+          (e) =>
+              targets.contains(e.id) ||
+              targets.contains(e.from) ||
+              targets.contains(e.to),
+        )
+        .toList();
+    board.nodes.removeWhere((n) => targets.contains(n.id));
+    board.edges.removeWhere(removedEdges.contains);
+    final stillUsed = {for (final e in board.edges) ?e.relation};
+    for (final e in removedEdges) {
+      final r = e.relation;
+      if (r != null && !stillUsed.contains(r) && relation(r) != null) {
+        unlink(r);
+      }
+    }
+    writeBoard(boardId, board);
+  }
+
+  // ------------------------------------------------------------- internals
+
+  Block _findBlock(
+    MarkdownDoc doc,
+    Artifact a, {
+    String? anchor,
+    String? heading,
+    String? snippet,
+  }) {
+    final Block? block;
+    final String what;
+    if (anchor != null) {
+      block = doc.blockByAnchor(anchor.replaceFirst('^', ''));
+      what = 'anchor ^$anchor';
+    } else if (heading != null) {
+      block = doc.headingNamed(heading);
+      what = 'heading "$heading"';
+    } else if (snippet != null) {
+      block = doc.blockContaining(snippet);
+      what = 'text "$snippet"';
+    } else {
+      throw ProjectException('Give an anchor, a heading or a text snippet');
+    }
+    return block ??
+        (throw ProjectException('No block with $what in "${a.title}"'));
+  }
+
+  void _checkEndpoint(Endpoint e) {
+    final a = require(e.artifact);
+    if (e.anchor != null &&
+        MarkdownDoc(a.body).blockByAnchor(e.anchor!) == null) {
+      throw ProjectException('No block ^${e.anchor} in "${a.title}"');
+    }
+  }
+
+  void _retarget(
+    String from,
+    String to,
+    Set<String> anchors,
+    String? droppedAnchor,
+  ) {
+    if (anchors.isEmpty) return;
+    Endpoint move(Endpoint e) =>
+        e.artifact == from && e.anchor != null && anchors.contains(e.anchor)
+        ? Endpoint(to, e.anchor == droppedAnchor ? null : e.anchor)
+        : e;
+
+    for (final r in relations.toList()) {
+      final f = move(r.from);
+      final t = move(r.to);
+      if (!identical(f, r.from) || !identical(t, r.to)) {
+        r
+          ..from = f
+          ..to = t;
+        _saveRelation(r);
+      }
+    }
+    for (final t in threads.toList()) {
+      if (t.artifact == from &&
+          t.anchor != null &&
+          anchors.contains(t.anchor)) {
+        t
+          ..artifact = to
+          ..anchor = t.anchor == droppedAnchor ? null : t.anchor;
+        _saveThread(t);
+      }
+    }
+    final pattern = RegExp(
+      '\\[\\[${RegExp.escape(from)}#\\^?(${anchors.map(RegExp.escape).join('|')})(?=[|\\]])',
+    );
+    for (final a in artifacts.toList()) {
+      if (!pattern.hasMatch(a.body)) continue;
+      a.body = a.body.replaceAllMapped(
+        pattern,
+        (m) => m.group(1) == droppedAnchor ? '[[$to' : '[[$to#^${m.group(1)}',
+      );
+      _saveArtifact(a);
+    }
+  }
+
+  /// Order for [childId] that matches where the source body links to it,
+  /// relative to the other children it links to.
+  double _orderFromBody(Artifact src, String childId) {
+    final siblings = {
+      for (final c in children(src.id))
+        if (c.id != childId) c.id: c,
+    };
+    final sequence = [
+      for (final l in extractLinks(src.body))
+        if (l.target == childId || siblings.containsKey(l.target)) l.target,
+    ];
+    final index = sequence.indexOf(childId);
+    final prev = index > 0 ? siblings[sequence[index - 1]] : null;
+    final next = index >= 0 && index + 1 < sequence.length
+        ? siblings[sequence[index + 1]]
+        : null;
+    if (prev != null && next != null && prev.order < next.order) {
+      return (prev.order + next.order) / 2;
+    }
+    if (prev != null) {
+      final after = children(src.id)
+          .where((c) => c.order > prev.order && c.id != childId);
+      return after.isEmpty
+          ? prev.order + 1
+          : (prev.order + after.first.order) / 2;
+    }
+    if (next != null) return next.order - 1;
+    return _nextOrder(src.id);
+  }
+
+  double _nextOrder(String? parent) {
+    final siblings = children(parent);
+    return siblings.isEmpty ? 1 : siblings.last.order + 1;
+  }
+
+  String _freshArtifactId() => _freshId(_items.values);
+
+  String _freshId(Map<String, Object?> existing) {
+    var id = newId();
+    while (existing.containsKey(id)) {
+      id = newId();
+    }
+    return id;
+  }
+
+  void _saveArtifact(Artifact a, {bool touch = true}) {
+    if (touch) a.updated = nowIso();
+    _items.put(
+      a,
+      p.join(_items.dir, '${slugify(a.title)}--${a.id}.md'),
+      serializeArtifact(a),
+    );
+  }
+
+  void _saveRelation(Relation r) => _relations.put(
+    r,
+    p.join(_relations.dir, '${r.id}.json'),
+    _prettyJson.convert(r.toJson()),
+  );
+
+  void _saveThread(CommentThread t) => _threads.put(
+    t,
+    p.join(_threads.dir, '${t.id}.json'),
+    _prettyJson.convert(t.toJson()),
+  );
+
+  void _writeBoardFile(String relative, Board board) =>
+      _atomicWrite(p.join(root, relative), _prettyJson.convert(board.toJson()));
+}
+
+const _prettyJson = JsonEncoder.withIndent('  ');
+
+int _treeOrder(Artifact a, Artifact b) {
+  final c = a.order.compareTo(b.order);
+  return c != 0 ? c : a.title.compareTo(b.title);
+}
+
+String _freshKey(Set<String> taken, String prefix) {
+  var key = '$prefix${newId(5)}';
+  while (taken.contains(key)) {
+    key = '$prefix${newId(5)}';
+  }
+  return key;
+}
+
+String _clip(String s, int max) =>
+    s.length <= max ? s : '${s.substring(0, max - 1)}…';
+
+String _deriveTitle(String blockText) {
+  final text = stripAnchor(blockText.split('\n').first)
+      .replaceFirst(RegExp(r'^\s*(?:[-*+]|\d{1,9}[.)]|>)\s*'), '');
+  final bold = RegExp(r'\*\*(.+?)\*\*').firstMatch(text);
+  if (bold != null) return bold.group(1)!.trim();
+  final words = text
+      .replaceAll(RegExp(r'[*_`#\[\]]'), '')
+      .split(RegExp(r'\s+'))
+      .where((w) => w.isNotEmpty)
+      .take(8)
+      .join(' ');
+  return words.isEmpty ? 'Untitled' : words;
+}
+
+/// Turns a list item into plain lines: drops the marker and dedents the
+/// continuation lines by the marker's width.
+List<String> _unlist(List<String> lines) {
+  final m = RegExp(r'^(\s*(?:[-*+]|\d{1,9}[.)])\s+)').firstMatch(lines.first);
+  if (m == null) return lines;
+  final width = m.group(1)!.length;
+  return [
+    lines.first.substring(width),
+    for (final l in lines.skip(1))
+      l.length - l.trimLeft().length >= width
+          ? l.substring(width)
+          : l.trimLeft(),
+  ];
+}
+
+List<String> _trimBlankLines(List<String> lines) {
+  var start = 0;
+  var end = lines.length;
+  while (start < end && lines[start].trim().isEmpty) {
+    start++;
+  }
+  while (end > start && lines[end - 1].trim().isEmpty) {
+    end--;
+  }
+  return lines.sublist(start, end);
+}
+
+void _atomicWrite(String path, String content) {
+  Directory(p.dirname(path)).createSync(recursive: true);
+  final tmp = File('$path.tmp-${newId(6)}');
+  tmp.writeAsStringSync(content, flush: true);
+  tmp.renameSync(path);
+}
+
+/// An id-keyed collection backed by one file per entry, reloaded
+/// incrementally by mtime and size.
+class _Store<T> {
+  _Store(this.dir, this.extension, this.parse, this.idOf);
+
+  final String dir;
+  final String extension;
+  final T Function(String text) parse;
+  final String Function(T value) idOf;
+
+  final values = <String, T>{};
+  final pathOf = <String, String>{};
+  final _idAt = <String, String>{};
+  final _stamp = <String, String>{};
+
+  Set<String> refresh(List<Problem> problems) {
+    final changed = <String>{};
+    final seen = <String>{};
+    final directory = Directory(dir);
+    final files = directory.existsSync()
+        ? directory.listSync().whereType<File>().where(
+            (f) => f.path.endsWith(extension),
+          )
+        : const <File>[];
+    for (final file in files) {
+      final path = file.path;
+      seen.add(path);
+      final stat = file.statSync();
+      final stamp = '${stat.modified.microsecondsSinceEpoch}:${stat.size}';
+      if (_stamp[path] == stamp) continue;
+      _stamp[path] = stamp;
+      final previous = _idAt.remove(path);
+      if (previous != null && pathOf[previous] == path) {
+        values.remove(previous);
+        pathOf.remove(previous);
+        changed.add(previous);
+      }
+      try {
+        final value = parse(file.readAsStringSync());
+        final id = idOf(value);
+        final other = pathOf[id];
+        if (other != null && other != path) {
+          problems.add(Problem(path, 'duplicate id "$id" (also in $other)'));
+          continue;
+        }
+        values[id] = value;
+        pathOf[id] = path;
+        _idAt[path] = id;
+        changed.add(id);
+      } catch (e) {
+        problems.add(Problem(path, '$e'));
+      }
+    }
+    for (final path in _stamp.keys.toList()) {
+      if (seen.contains(path)) continue;
+      _stamp.remove(path);
+      final id = _idAt.remove(path);
+      if (id != null && pathOf[id] == path) {
+        values.remove(id);
+        pathOf.remove(id);
+        changed.add(id);
+      }
+    }
+    return changed;
+  }
+
+  void put(T value, String path, String content) {
+    final id = idOf(value);
+    _atomicWrite(path, content);
+    final old = pathOf[id];
+    if (old != null && old != path) {
+      final oldFile = File(old);
+      if (oldFile.existsSync()) oldFile.deleteSync();
+      _stamp.remove(old);
+      _idAt.remove(old);
+    }
+    values[id] = value;
+    pathOf[id] = path;
+    _idAt[path] = id;
+    final stat = File(path).statSync();
+    _stamp[path] = '${stat.modified.microsecondsSinceEpoch}:${stat.size}';
+  }
+
+  void forget(String id) {
+    final path = pathOf.remove(id);
+    values.remove(id);
+    if (path != null) {
+      _stamp.remove(path);
+      _idAt.remove(path);
+    }
+  }
+}

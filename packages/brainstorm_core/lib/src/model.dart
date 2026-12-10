@@ -1,0 +1,232 @@
+enum ArtifactKind {
+  note,
+  board,
+  image,
+  pdf,
+  video,
+  audio,
+  file;
+
+  bool get hasFilePayload =>
+      this == image ||
+      this == pdf ||
+      this == video ||
+      this == audio ||
+      this == file;
+
+  static ArtifactKind parse(Object? value) => ArtifactKind.values.firstWhere(
+    (k) => k.name == value,
+    orElse: () => ArtifactKind.note,
+  );
+
+  static ArtifactKind fromExtension(String ext) => switch (ext.toLowerCase()) {
+    '.md' || '.markdown' || '.txt' => note,
+    '.png' ||
+    '.jpg' ||
+    '.jpeg' ||
+    '.gif' ||
+    '.webp' ||
+    '.bmp' ||
+    '.svg' => image,
+    '.pdf' => pdf,
+    '.mp4' || '.webm' || '.mov' || '.mkv' || '.avi' => video,
+    '.mp3' || '.wav' || '.ogg' || '.flac' || '.m4a' || '.opus' => audio,
+    _ => file,
+  };
+}
+
+enum ArtifactStatus {
+  open,
+  question,
+  parked,
+  decided,
+  dropped;
+
+  static ArtifactStatus parse(Object? value) => ArtifactStatus.values
+      .firstWhere((s) => s.name == value, orElse: () => ArtifactStatus.open);
+
+  static ArtifactStatus? tryParse(Object? value) {
+    for (final s in ArtifactStatus.values) {
+      if (s.name == value) return s;
+    }
+    return null;
+  }
+}
+
+class Artifact {
+  Artifact({
+    required this.id,
+    required this.title,
+    this.kind = ArtifactKind.note,
+    this.parent,
+    this.order = 0,
+    this.status = ArtifactStatus.open,
+    List<String>? tags,
+    this.file,
+    required this.created,
+    required this.updated,
+    this.body = '',
+  }) : tags = tags ?? [];
+
+  final String id;
+  String title;
+  ArtifactKind kind;
+  String? parent;
+  double order;
+  ArtifactStatus status;
+  List<String> tags;
+
+  /// Payload path relative to the project root (media and boards).
+  String? file;
+  String created;
+  String updated;
+  String body;
+
+  Artifact copy() => Artifact(
+    id: id,
+    title: title,
+    kind: kind,
+    parent: parent,
+    order: order,
+    status: status,
+    tags: [...tags],
+    file: file,
+    created: created,
+    updated: updated,
+    body: body,
+  );
+
+  Map<String, Object?> summaryJson() => {
+    'id': id,
+    'title': title,
+    'kind': kind.name,
+    'status': status.name,
+    if (parent != null) 'parent': parent,
+    if (tags.isNotEmpty) 'tags': tags,
+  };
+}
+
+/// One end of a relation or a comment's target: an artifact, optionally a
+/// block inside it.
+class Endpoint {
+  const Endpoint(this.artifact, [this.anchor]);
+
+  final String artifact;
+  final String? anchor;
+
+  factory Endpoint.fromJson(Map<String, Object?> json) =>
+      Endpoint(json['artifact'] as String, json['anchor'] as String?);
+
+  Map<String, Object?> toJson() => {
+    'artifact': artifact,
+    if (anchor != null) 'anchor': anchor,
+  };
+
+  @override
+  String toString() => anchor == null ? artifact : '$artifact#^$anchor';
+}
+
+class Relation {
+  Relation({
+    required this.id,
+    required this.type,
+    required this.from,
+    required this.to,
+    this.note,
+    required this.created,
+  });
+
+  final String id;
+  String type;
+  Endpoint from;
+  Endpoint to;
+  String? note;
+  final String created;
+
+  factory Relation.fromJson(Map<String, Object?> json) => Relation(
+    id: json['id'] as String,
+    type: json['type'] as String? ?? 'related',
+    from: Endpoint.fromJson((json['from'] as Map).cast()),
+    to: Endpoint.fromJson((json['to'] as Map).cast()),
+    note: json['note'] as String?,
+    created: json['created'] as String? ?? '',
+  );
+
+  Map<String, Object?> toJson() => {
+    'id': id,
+    'type': type,
+    'from': from.toJson(),
+    'to': to.toJson(),
+    if (note != null) 'note': note,
+    'created': created,
+  };
+}
+
+class Comment {
+  Comment({
+    required this.id,
+    required this.author,
+    required this.body,
+    required this.created,
+  });
+
+  final String id;
+
+  /// `user` or `claude`.
+  final String author;
+  String body;
+  final String created;
+
+  factory Comment.fromJson(Map<String, Object?> json) => Comment(
+    id: json['id'] as String,
+    author: json['author'] as String? ?? 'user',
+    body: json['body'] as String? ?? '',
+    created: json['created'] as String? ?? '',
+  );
+
+  Map<String, Object?> toJson() => {
+    'id': id,
+    'author': author,
+    'body': body,
+    'created': created,
+  };
+}
+
+class CommentThread {
+  CommentThread({
+    required this.id,
+    required this.artifact,
+    this.anchor,
+    this.resolved = false,
+    required this.created,
+    List<Comment>? comments,
+  }) : comments = comments ?? [];
+
+  final String id;
+  String artifact;
+  String? anchor;
+  bool resolved;
+  final String created;
+  final List<Comment> comments;
+
+  factory CommentThread.fromJson(Map<String, Object?> json) => CommentThread(
+    id: json['id'] as String,
+    artifact: json['artifact'] as String,
+    anchor: json['anchor'] as String?,
+    resolved: json['resolved'] as bool? ?? false,
+    created: json['created'] as String? ?? '',
+    comments: [
+      for (final c in (json['comments'] as List? ?? const []))
+        Comment.fromJson((c as Map).cast()),
+    ],
+  );
+
+  Map<String, Object?> toJson() => {
+    'id': id,
+    'artifact': artifact,
+    if (anchor != null) 'anchor': anchor,
+    'resolved': resolved,
+    'created': created,
+    'comments': [for (final c in comments) c.toJson()],
+  };
+}

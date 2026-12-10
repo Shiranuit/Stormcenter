@@ -1,0 +1,11 @@
+/// File-backed data model for Brainstorm projects. See docs/DESIGN.md.
+library;
+
+export 'src/board.dart';
+export 'src/frontmatter.dart'
+    show parseArtifact, serializeArtifact, ArtifactFormatException;
+export 'src/ids.dart' show newId, slugify;
+export 'src/importer.dart';
+export 'src/markdown.dart';
+export 'src/model.dart';
+export 'src/project.dart';
