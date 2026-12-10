@@ -234,32 +234,68 @@ class _ArtifactTreeState extends State<ArtifactTree> {
             ? Center(
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    TextButton.icon(
-                      onPressed: () => createFlow(context, kind: ArtifactKind.folder),
-                      icon: const Icon(Icons.create_new_folder_outlined),
-                      label: const Text('Create a folder'),
-                    ),
-                    TextButton.icon(
-                      onPressed: () => createFlow(context),
-                      icon: const Icon(Icons.add_rounded),
-                      label: const Text('Create a document'),
-                    ),
+                    for (final (kind, label) in const [
+                      (ArtifactKind.folder, 'Create a folder'),
+                      (ArtifactKind.document, 'Create a document'),
+                      (ArtifactKind.board, 'Create a whiteboard'),
+                      (ArtifactKind.kanban, 'Create a Kanban'),
+                    ])
+                      TextButton.icon(
+                        onPressed: () => createFlow(context, kind: kind, topLevel: true),
+                        icon: Icon(kindIcon(kind)),
+                        label: Text(label),
+                      ),
                   ],
                 ),
               )
-            : Scrollbar(
-                controller: _scroll,
-                child: ListView.builder(
+            // Right-clicking the empty space below the rows creates at the
+            // top level (rows handle their own right-clicks first).
+            : GestureDetector(
+                behavior: HitTestBehavior.translucent,
+                onSecondaryTapUp: (d) => _topLevelMenu(context, d.globalPosition),
+                child: Scrollbar(
                   controller: _scroll,
-                  padding: const EdgeInsets.only(top: 4, bottom: 48),
-                  itemExtent: _rowHeight,
-                  itemCount: rows.length,
-                  itemBuilder: (context, i) => _rowWidget(context, ws, rows[i]),
+                  child: ListView.builder(
+                    controller: _scroll,
+                    padding: const EdgeInsets.only(top: 4, bottom: 48),
+                    itemExtent: _rowHeight,
+                    itemCount: rows.length,
+                    itemBuilder: (context, i) => _rowWidget(context, ws, rows[i]),
+                  ),
                 ),
               ),
       ),
     );
+  }
+
+  /// New things at the top level of the tree, outside any folder.
+  Future<void> _topLevelMenu(BuildContext context, Offset at) async {
+    final choice = await showMenu<ArtifactKind>(
+      context: context,
+      position: RelativeRect.fromLTRB(at.dx, at.dy, at.dx, at.dy),
+      items: [
+        for (final (kind, label) in const [
+          (ArtifactKind.folder, 'New folder'),
+          (ArtifactKind.document, 'New document'),
+          (ArtifactKind.board, 'New whiteboard'),
+          (ArtifactKind.kanban, 'New Kanban'),
+        ])
+          PopupMenuItem(
+            value: kind,
+            height: 34,
+            child: Row(
+              children: [
+                Icon(kindIcon(kind), size: 17),
+                const SizedBox(width: 10),
+                Text(label),
+              ],
+            ),
+          ),
+      ],
+    );
+    if (choice != null && context.mounted) await createFlow(context, kind: choice, topLevel: true);
   }
 
   Widget _rowWidget(BuildContext context, Workspace ws, _Row row) {

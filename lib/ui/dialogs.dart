@@ -487,7 +487,8 @@ List<Place> placesIn(Project project) {
 }
 
 /// Creates a [kind] artifact through one dialog: its title, which folder
-/// it goes in ([parent] preselects one; by default it is [defaultPlace]).
+/// it goes in ([parent] preselects one, [topLevel] the top level; by
+/// default it is [defaultPlace]).
 ///
 /// With [idea] set to [BuiltInTag.question] or [BuiltInTag.parked], it
 /// creates a document with that tag instead, with optional details and the
@@ -500,6 +501,7 @@ Future<Artifact?> createFlow(
   ArtifactKind kind = ArtifactKind.document,
   String? idea,
   String? parent,
+  bool topLevel = false,
   String? about,
   String? aboutAnchor,
   String details = '',
@@ -512,7 +514,7 @@ Future<Artifact?> createFlow(
       child: _CreateDialog(
         kind: kind,
         idea: idea,
-        place: parent ?? defaultPlace(ws.project, ws.current),
+        place: topLevel ? null : parent ?? defaultPlace(ws.project, ws.current),
         about: about,
         details: details,
       ),

@@ -174,6 +174,35 @@ void main() {
 
   Finder inDialog(Finder f) => find.descendant(of: find.byType(AlertDialog), matching: f);
 
+  testWidgets('right-clicking empty space in the tree creates at the top level', variant: _linux, (tester) async {
+    final folder = project.createArtifact(title: 'Places', kind: ArtifactKind.folder);
+    final note = project.createArtifact(title: 'Harbour', parent: folder.id);
+    await pumpApp(tester);
+    ws.open(note.id);
+    await tester.pumpAndSettle();
+
+    // Below the last row of the tree.
+    final below = tester.getBottomLeft(find.text('Places').first) + const Offset(20, 200);
+    final gesture = await tester.startGesture(below, kind: PointerDeviceKind.mouse, buttons: kSecondaryButton);
+    await gesture.up();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('New Kanban'));
+    await tester.pumpAndSettle();
+    expect(inDialog(find.text('Top level')), findsOneWidget, reason: 'not the folder of what is open');
+    await tester.enterText(inDialog(find.byType(TextField)).first, 'Priorities');
+    await tester.tap(find.widgetWithText(FilledButton, 'Create'));
+    await tester.pumpAndSettle();
+    final k = project.artifacts.singleWhere((a) => a.title == 'Priorities');
+    expect((k.kind, k.parent), (ArtifactKind.kanban, null));
+
+    // Rows keep their own menu.
+    final onRow = await tester.startGesture(tester.getCenter(find.text('Places').first), kind: PointerDeviceKind.mouse, buttons: kSecondaryButton);
+    await onRow.up();
+    await tester.pumpAndSettle();
+    expect(find.text('New Kanban inside'), findsOneWidget);
+    expect(find.text('New Kanban'), findsNothing);
+  });
+
   testWidgets('New puts things in the open folder, or anywhere you pick', variant: _linux, (tester) async {
     final folder = project.createArtifact(title: 'Places', kind: ArtifactKind.folder);
     final note = project.createArtifact(title: 'Harbour', parent: folder.id);
