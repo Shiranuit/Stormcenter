@@ -174,10 +174,19 @@ class _ArtifactTreeState extends State<ArtifactTree> {
   }
 
   List<_Row> _rows(Workspace ws) {
+    final project = ws.project;
+    // Questions about something show on it and in the Questions tab, not
+    // here: the tree is for folders and what was written on its own.
+    final aboutSomething = {
+      for (final r in project.relations)
+        if (r.type == Project.questionsRelation && project.artifact(r.to.artifact) != null) r.from.artifact,
+    };
+    bool shown(Artifact a) =>
+        !(aboutSomething.contains(a.id) && (a.hasTag(BuiltInTag.question) || a.hasTag(BuiltInTag.answered)));
     final rows = <_Row>[];
     void walk(String? parent, int depth) {
-      for (final a in ws.project.children(parent)) {
-        final hasChildren = ws.project.children(a.id).isNotEmpty;
+      for (final a in project.children(parent).where(shown)) {
+        final hasChildren = project.children(a.id).any(shown);
         rows.add(_Row(a, depth, hasChildren));
         if (hasChildren && ws.expanded.contains(a.id)) walk(a.id, depth + 1);
       }
