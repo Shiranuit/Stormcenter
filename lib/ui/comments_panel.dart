@@ -39,16 +39,27 @@ class _CommentsPanelState extends State<CommentsPanel> {
             artifact: a,
             anchor: ws.commentAnchor,
             quote: ws.commentQuote,
+            pin: ws.commentPin,
           ),
           const SizedBox(height: 14),
           if (open.isEmpty)
             Text(
-              'No open threads. Comment on the whole page here, on one block from its ⋮⋮ menu, '
-              'or on selected text with the comment button beside it (Ctrl+Alt+M). '
-              'Write @claude to ask Claude to act on the thread.',
+              a.kind == ArtifactKind.board
+                  ? 'No open threads. Comment on the whole board here, or right-click a sticky, a shape '
+                        'or an empty spot to pin a comment there. Comments on a card go to its document. '
+                        'Write @claude to ask Claude to act on the thread.'
+                  : 'No open threads. Comment on the whole page here, on one block from its ⋮⋮ menu, '
+                        'or on selected text with the comment button beside it (Ctrl+Alt+M). '
+                        'Write @claude to ask Claude to act on the thread.',
               style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant),
             ),
-          for (final t in open) _ThreadCard(thread: t, artifact: a),
+          for (final t in open)
+            _ThreadCard(
+              key: ValueKey('thread-${t.id}'),
+              thread: t,
+              artifact: a,
+              focused: ws.focusedThread == t.id,
+            ),
           if (resolved.isNotEmpty)
             TextButton.icon(
               onPressed: () => setState(() => _showResolved = !_showResolved),
@@ -61,6 +72,30 @@ class _CommentsPanelState extends State<CommentsPanel> {
       ),
     );
   }
+}
+
+/// "On the sticky “Hook”", "On a spot on the board", or null.
+String? _pinLabel(Project project, Artifact board, BoardPin? pin) {
+  if (pin == null) return null;
+  if (pin.node == null) return 'On a spot on the board';
+  final BoardNode? n;
+  try {
+    n = project.readBoard(board.id).node(pin.node!);
+  } on ProjectException {
+    return null;
+  }
+  if (n == null) return 'On a spot on the board';
+  String short(String s) {
+    final one = s.replaceAll(RegExp(r'\s+'), ' ').trim();
+    return one.length > 60 ? '${one.substring(0, 59)}…' : one;
+  }
+
+  return switch (n.type) {
+    BoardNodeType.sticky => 'On the sticky “${short(n.text ?? '')}”',
+    BoardNodeType.shape => 'On the ${n.shape ?? 'shape'} “${short(n.text ?? '')}”',
+    BoardNodeType.text => 'On the text “${short(n.text ?? '')}”',
+    BoardNodeType.artifact => 'On the card “${project.artifact(n.artifact ?? '')?.title ?? '?'}”',
+  };
 }
 
 String? _blockSnippet(Artifact a, String? anchor) {
@@ -82,12 +117,15 @@ String? _subject(Artifact a, String? anchor, String? quote) {
   return quote == null ? block : '“${quote.replaceAll(RegExp(r'\s+'), ' ')}”';
 }
 
-void _post(
+/// Posts a comment as the user (a reply to [threadId], or a new thread on
+/// [artifact]) and, if it mentions `@claude`, asks Claude to act on it.
+CommentThread? postComment(
   Workspace ws, {
   String? threadId,
   required Artifact artifact,
   String? anchor,
   String? quote,
+  BoardPin? pin,
   required String body,
 }) {
   final thread = ws.mutate(label: 'Comment', (p) => p.comment(
@@ -95,6 +133,7 @@ void _post(
       artifactId: artifact.id,
       anchor: anchor,
       quote: quote,
+      pin: threadId == null ? pin : null,
       author: 'user',
       body: body,
     ),
@@ -102,13 +141,69 @@ void _post(
   if (thread != null && AgentService.mentionPattern.hasMatch(body)) {
     ws.agent.replyInThread(thread);
   }
+  return thread;
+}
+
+/// Asks for a comment in a dialog and posts it as a new thread on
+/// [artifact]: commenting on a card from a whiteboard.
+Future<CommentThread?> commentDialog(BuildContext context, Artifact artifact) async {
+  final ws = WorkspaceScope.read(context);
+  final body = await showDialog<String>(
+    context: context,
+    builder: (_) => _CommentDialog(title: artifact.title),
+  );
+  if (body == null || body.trim().isEmpty) return null;
+  return postComment(ws, artifact: artifact, body: body.trim());
+}
+
+class _CommentDialog extends StatefulWidget {
+  const _CommentDialog({required this.title});
+  final String title;
+
+  @override
+  State<_CommentDialog> createState() => _CommentDialogState();
+}
+
+class _CommentDialogState extends State<_CommentDialog> {
+  final _text = TextEditingController();
+
+  @override
+  void dispose() {
+    _text.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: Text('Comment on “${widget.title}”'),
+    content: SizedBox(
+      width: 520,
+      child: CallbackShortcuts(
+        bindings: {
+          const SingleActivator(LogicalKeyboardKey.enter, control: true): () => Navigator.pop(context, _text.text),
+        },
+        child: TextField(
+          controller: _text,
+          autofocus: true,
+          minLines: 3,
+          maxLines: 10,
+          decoration: const InputDecoration(hintText: 'Your comment (@claude to ask Claude)'),
+        ),
+      ),
+    ),
+    actions: [
+      TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+      FilledButton(onPressed: () => Navigator.pop(context, _text.text), child: const Text('Comment')),
+    ],
+  );
 }
 
 class _Composer extends StatefulWidget {
-  const _Composer({super.key, required this.artifact, required this.anchor, this.quote});
+  const _Composer({super.key, required this.artifact, required this.anchor, this.quote, this.pin});
   final Artifact artifact;
   final String? anchor;
   final String? quote;
+  final BoardPin? pin;
 
   @override
   State<_Composer> createState() => _ComposerState();
@@ -118,6 +213,7 @@ class _ComposerState extends State<_Composer> {
   final _text = TextEditingController();
   late String? _anchor = widget.anchor;
   late String? _quote = widget.quote;
+  late BoardPin? _pin = widget.pin;
 
   @override
   void dispose() {
@@ -129,16 +225,22 @@ class _ComposerState extends State<_Composer> {
     final body = _text.text.trim();
     if (body.isEmpty) return;
     final ws = WorkspaceScope.read(context);
-    _post(ws, artifact: widget.artifact, anchor: _anchor, quote: _quote, body: body);
+    postComment(ws, artifact: widget.artifact, anchor: _anchor, quote: _quote, pin: _pin, body: body);
     _text.clear();
-    setState(() => _anchor = _quote = null);
+    setState(() {
+      _anchor = _quote = null;
+      _pin = null;
+    });
     ws.commentAnchor = ws.commentQuote = null;
+    ws.commentPin = null;
   }
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final snippet = _subject(widget.artifact, _anchor, _quote);
+    final ws = WorkspaceScope.of(context);
+    final snippet =
+        _subject(widget.artifact, _anchor, _quote) ?? _pinLabel(ws.project, widget.artifact, _pin);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -159,7 +261,10 @@ class _ComposerState extends State<_Composer> {
                   tooltip: 'Comment on the whole page instead',
                   iconSize: 14,
                   visualDensity: VisualDensity.compact,
-                  onPressed: () => setState(() => _anchor = _quote = null),
+                  onPressed: () => setState(() {
+                    _anchor = _quote = null;
+                    _pin = null;
+                  }),
                   icon: const Icon(Icons.close_rounded),
                 ),
               ],
@@ -169,13 +274,15 @@ class _ComposerState extends State<_Composer> {
           bindings: {const SingleActivator(LogicalKeyboardKey.enter, control: true): _send},
           child: TextField(
             controller: _text,
-            autofocus: _anchor != null,
+            autofocus: _anchor != null || _pin != null,
             minLines: 2,
             maxLines: 8,
             style: const TextStyle(fontSize: 13.5),
             decoration: InputDecoration(
               hintText: snippet == null
-                  ? 'Comment on this page… (@claude to ask Claude)'
+                  ? 'Comment on this ${widget.artifact.kind == ArtifactKind.board ? 'board' : 'page'}… (@claude to ask Claude)'
+                  : _pin != null
+                  ? 'Comment here…'
                   : _quote == null
                   ? 'Comment on this block…'
                   : 'Comment on the selected text…',
@@ -199,9 +306,12 @@ class _ComposerState extends State<_Composer> {
 }
 
 class _ThreadCard extends StatefulWidget {
-  const _ThreadCard({required this.thread, required this.artifact});
+  const _ThreadCard({super.key, required this.thread, required this.artifact, this.focused = false});
   final CommentThread thread;
   final Artifact artifact;
+
+  /// Scrolled into view and outlined (from a pin on a whiteboard).
+  final bool focused;
 
   @override
   State<_ThreadCard> createState() => _ThreadCardState();
@@ -209,6 +319,7 @@ class _ThreadCard extends StatefulWidget {
 
 class _ThreadCardState extends State<_ThreadCard> {
   final _reply = TextEditingController();
+  int _revealed = -1;
 
   @override
   void dispose() {
@@ -219,7 +330,7 @@ class _ThreadCardState extends State<_ThreadCard> {
   void _send() {
     final body = _reply.text.trim();
     if (body.isEmpty) return;
-    _post(WorkspaceScope.read(context), threadId: widget.thread.id, artifact: widget.artifact, body: body);
+    postComment(WorkspaceScope.read(context), threadId: widget.thread.id, artifact: widget.artifact, body: body);
     _reply.clear();
   }
 
@@ -228,15 +339,24 @@ class _ThreadCardState extends State<_ThreadCard> {
     final ws = WorkspaceScope.of(context);
     final scheme = Theme.of(context).colorScheme;
     final t = widget.thread;
-    final snippet = _subject(widget.artifact, t.anchor, t.quote);
+    final snippet = _subject(widget.artifact, t.anchor, t.quote) ?? _pinLabel(ws.project, widget.artifact, t.pin);
     final running = ws.agent.threadRuns.contains(t.id);
+    if (widget.focused && _revealed != ws.commentRequest) {
+      _revealed = ws.commentRequest;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) Scrollable.ensureVisible(context, duration: const Duration(milliseconds: 200));
+      });
+    }
 
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
       decoration: BoxDecoration(
         color: t.resolved ? scheme.surfaceContainer : scheme.surfaceContainerLowest,
         borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: scheme.outlineVariant),
+        border: Border.all(
+          color: widget.focused ? scheme.primary : scheme.outlineVariant,
+          width: widget.focused ? 1.5 : 1,
+        ),
       ),
       padding: const EdgeInsets.fromLTRB(10, 8, 6, 8),
       child: Column(
@@ -246,9 +366,9 @@ class _ThreadCardState extends State<_ThreadCard> {
             children: [
               Expanded(
                 child: snippet == null
-                    ? Text('On the whole page', style: TextStyle(fontSize: 11.5, color: scheme.onSurfaceVariant))
+                    ? Text(widget.artifact.kind == ArtifactKind.board ? 'On the whole board' : 'On the whole page', style: TextStyle(fontSize: 11.5, color: scheme.onSurfaceVariant))
                     : InkWell(
-                        onTap: () => ws.open(widget.artifact.id, anchor: t.anchor),
+                        onTap: t.pin != null ? null : () => ws.open(widget.artifact.id, anchor: t.anchor),
                         child: Container(
                           padding: const EdgeInsets.only(left: 6),
                           decoration: BoxDecoration(

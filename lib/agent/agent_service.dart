@@ -159,6 +159,14 @@ class AgentService extends ChangeNotifier {
         b.writeln('The comment is about these words in it: "${thread.quote!.replaceAll('\n', ' ')}"');
       }
     }
+    if (artifact.kind == ArtifactKind.board) {
+      b.writeln(
+        thread.pin == null
+            ? 'It is a whiteboard: call read_board first to see what is on it.'
+            : 'It is a whiteboard and the thread is pinned on ${project.describePin(thread)}. '
+                  'Call read_board first to see what is on and around it.',
+      );
+    }
     b.writeln('\nThread so far:');
     for (final c in thread.comments) {
       b.writeln('- ${c.author}: ${c.body}');

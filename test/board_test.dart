@@ -130,6 +130,77 @@ void main() {
     expect(state.zoom, greaterThan(1.5));
   });
 
+  Future<void> rightClick(WidgetTester tester, Offset at) async {
+    final gesture = await tester.startGesture(at, kind: PointerDeviceKind.mouse, buttons: kSecondaryMouseButton);
+    await gesture.up();
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('cards show tags, a colour and their open threads', (tester) async {
+    project.updateArtifact(a.id, tags: ['combat']);
+    project.comment(artifactId: a.id, author: 'user', body: 'Hmm');
+    await pumpBoard(tester);
+    expect(find.text('#combat'), findsOneWidget);
+    expect(find.byTooltip('1 open comment thread'), findsOneWidget);
+
+    // A colour set on the card overrides the tag's, and can be reset.
+    final origin = tester.getTopLeft(find.byType(BoardCanvas).first);
+    await tester.tapAt(origin + const Offset(200, 150));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Colour from the first tag'));
+    await tester.pumpAndSettle();
+    expect(saved().nodes.firstWhere((n) => n.artifact == a.id).color, isNull);
+  });
+
+  testWidgets('right-click a card to tag it, ask about it, or comment on it', (tester) async {
+    final origin = await pumpBoard(tester);
+    await rightClick(tester, origin + const Offset(200, 150));
+    await tester.tap(find.text('Tag #parked'));
+    await tester.pumpAndSettle();
+    expect(project.require(a.id).tags, ['parked']);
+
+    await rightClick(tester, origin + const Offset(200, 150));
+    await tester.tap(find.text('Ask a question about it'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.descendant(of: find.byType(AlertDialog), matching: find.byType(TextField)).first, 'Why alpha?');
+    await tester.tap(find.widgetWithText(FilledButton, 'Create'));
+    await tester.pumpAndSettle();
+    final q = project.artifacts.singleWhere((x) => x.title == 'Why alpha?');
+    final qNode = saved().nodes.singleWhere((n) => n.artifact == q.id);
+    expect(qNode.x, 100 + 240 + 80, reason: 'to the right of the card');
+    final edge = saved().edges.single;
+    expect(project.relation(edge.relation!)!.type, Project.questionsRelation);
+    expect(project.relations, hasLength(1), reason: 'the edge is the question\'s own relation');
+
+    // The question card now covers Beta's left part.
+    await rightClick(tester, origin + const Offset(720, 150));
+    await tester.tap(find.text('Comment on it…'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.descendant(of: find.byType(AlertDialog), matching: find.byType(TextField)), 'Needs work');
+    await tester.tap(find.widgetWithText(FilledButton, 'Comment'));
+    await tester.pumpAndSettle();
+    expect(project.threadsFor(b.id).single.comments.single.body, 'Needs work');
+  });
+
+  testWidgets('comments pin to an empty spot and show as bubbles', (tester) async {
+    final origin = await pumpBoard(tester);
+    await rightClick(tester, origin + const Offset(300, 600));
+    await tester.tap(find.text('Comment here'));
+    await tester.pumpAndSettle();
+    expect(find.text('On a spot on the board'), findsOneWidget);
+    await tester.enterText(find.widgetWithText(TextField, 'Comment here…'), 'Put the boss here');
+    await tester.tap(find.widgetWithText(FilledButton, 'Comment'));
+    await tester.pumpAndSettle();
+
+    final t = project.threadsFor(board.id).single;
+    expect((t.pin!.x, t.pin!.y), (300, 600));
+    final bubble = find.byTooltip('Put the boss here');
+    expect(bubble, findsOneWidget);
+    await tester.tap(bubble);
+    await tester.pumpAndSettle();
+    expect(ws.focusedThread, t.id);
+  });
+
   testWidgets('a drag does not overwrite nodes another process added meanwhile', (tester) async {
     final origin = await pumpBoard(tester);
     final gesture = await tester.startGesture(origin + const Offset(200, 150), kind: PointerDeviceKind.mouse);

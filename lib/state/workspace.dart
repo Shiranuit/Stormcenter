@@ -78,13 +78,21 @@ class Workspace extends ChangeNotifier {
   /// Text selected in [commentAnchor]'s block that the next thread is about.
   String? commentQuote;
 
+  /// On a whiteboard: the node or point the next new thread is pinned to.
+  BoardPin? commentPin;
+
+  /// Thread to scroll to and highlight in the Comments panel.
+  String? focusedThread;
+
   /// Bumped to ask the panel to show (and reveal) the comments.
   int commentRequest = 0;
 
-  void showComments({String? anchor, String? quote}) {
+  void showComments({String? anchor, String? quote, BoardPin? pin, String? thread}) {
     _panelTab = PanelTab.comments;
     commentAnchor = anchor;
     commentQuote = anchor == null ? null : quote;
+    commentPin = pin;
+    focusedThread = thread;
     commentRequest++;
     notifyListeners();
   }
@@ -125,7 +133,10 @@ class Workspace extends ChangeNotifier {
       _back.add(_selected!);
       _forward.clear();
     }
-    if (_selected != id) commentAnchor = commentQuote = null;
+    if (_selected != id) {
+      commentAnchor = commentQuote = focusedThread = null;
+      commentPin = null;
+    }
     _selected = id;
     reveal(id);
     _focus = anchor == null ? null : FocusRequest(id, anchor, ++_focusSerial);
