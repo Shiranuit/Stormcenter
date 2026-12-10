@@ -1,4 +1,4 @@
-# Brainstorm — design
+# Stormcenter — design
 
 A local tool for brainstorming that doesn't flatten thinking. Ideas branch, link to each other, get parked, get promoted into their own pages, and get laid out on whiteboards. A local Claude Code agent works on the same data as the user.
 
@@ -9,7 +9,7 @@ When you brainstorm in flat markdown files, every new question becomes a buried 
 ## Principles
 
 - **Plain files are the source of truth.** One folder per project, readable and diffable without the app. Claude Code can still `grep` it.
-- **The app is a viewer.** The Flutter app and the MCP server both read and write the folder through `brainstorm_core`. The app watches the folder and redraws when an agent changes something, so no running app is needed for the agent to work.
+- **The app is a viewer.** The Flutter app and the MCP server both read and write the folder through `stormcenter_core`. The app watches the folder and redraws when an agent changes something, so no running app is needed for the agent to work.
 - **Ids, not paths.** Everything refers to everything else by id, so renaming or moving a file never breaks a link.
 - **Single user for now.** Writes are atomic (temp file then rename) and there's no sync or CRDT layer.
 - **The LLM works on text and images.** Video, audio and PDF are for display only.
@@ -22,9 +22,9 @@ lib/                            Flutter app (Linux desktop)
   agent/agent_service.dart      Claude Code runs (chat and @claude comments)
   ui/                           tree, documents, whiteboard, side panel, media
   dev/driver.dart               scripted UI driver for headless screenshots
-packages/brainstorm_core/       pure Dart: model, file format, operations, undo journal
-  bin/brainstorm_import.dart    markdown importer CLI
-  bin/brainstorm_mcp.dart       stdio MCP server CLI
+packages/stormcenter_core/       pure Dart: model, file format, operations, undo journal
+  bin/stormcenter_import.dart    markdown importer CLI
+  bin/stormcenter_mcp.dart       stdio MCP server CLI
 tool/install.sh                 release build + per-user install
 docs/DESIGN.md                  this file
 ```
@@ -40,9 +40,9 @@ my-project/
   boards/<id>.kanban.json               payload of Kanban artifacts
   relations/<id>.json                   one file per typed relation
   comments/<id>.json                    one file per comment thread
-  .brainstorm/trash/                    deleted artifacts and their files (recoverable)
-  .brainstorm/mcp.json                  MCP config the app hands to Claude Code
-  .brainstorm/agent/                    chat history and per-run logs (stream-json)
+  .stormcenter/trash/                    deleted artifacts and their files (recoverable)
+  .stormcenter/mcp.json                  MCP config the app hands to Claude Code
+  .stormcenter/agent/                    chat history and per-run logs (stream-json)
 ```
 
 Each relation and each comment thread gets its own file, so the app and an agent writing at the same moment don't overwrite each other's changes.
@@ -98,7 +98,7 @@ Read with embeds expanded, the source looks the same as before. It now also has 
 
 ### Importing flat markdown
 
-`brainstorm_import` turns each file into a top-level artifact titled by its `#` heading. Every `##` and `###` section becomes a child artifact, with section numbering dropped (the tree order replaces it), and the parent keeps an embed where the section was. Read with `expand_embeds`, a root gives back the original document.
+`stormcenter_import` turns each file into a top-level artifact titled by its `#` heading. Every `##` and `###` section becomes a child artifact, with section numbering dropped (the tree order replaces it), and the parent keeps an embed where the section was. Read with `expand_embeds`, a root gives back the original document.
 
 Sections titled "…favourites" are lists of picks from the rest of the brainstorm. Each pick's bold subject is matched to the block that discusses it (an exact match first, then a word-overlap heuristic that favours bold lead-ins) and linked with a `highlights` relation. The heuristic can pick the wrong block, so review these links in the UI.
 
@@ -165,7 +165,7 @@ A Kanban is an artifact with `kind: kanban`. It is for prioritising: columns lef
 
 ## Agent integration
 
-### MCP server (`brainstorm_mcp --project <dir>`)
+### MCP server (`stormcenter_mcp --project <dir>`)
 
 A stdio server. Before every call it reloads only the files whose mtime changed, so it always sees what the app wrote. Its tools:
 
@@ -186,16 +186,16 @@ Comments the agent writes are authored `claude`.
 
 ```
 claude -p "<prompt>" --output-format stream-json --verbose \
-       --mcp-config <project>/.brainstorm/mcp.json --strict-mcp-config \
-       --allowedTools mcp__brainstorm --disallowedTools Bash Edit Write NotebookEdit \
-       --append-system-prompt "<how to work in Brainstorm>" [--resume <session>]
+       --mcp-config <project>/.stormcenter/mcp.json --strict-mcp-config \
+       --allowedTools mcp__stormcenter --disallowedTools Bash Edit Write NotebookEdit \
+       --append-system-prompt "<how to work in Stormcenter>" [--resume <session>]
 ```
 
-- The brainstorm tools are pre-approved. Shell and direct file edits are disallowed, so every change goes through `brainstorm_core`, stays consistent, and shows up live. Read-only file tools stay available.
-- **Chat (Claude tab):** each message runs `--resume` on the conversation's session, prefixed with the artifact being viewed (the "About: …" chip turns this off). Tool calls are listed as they happen, and `[[id|Title]]` links in replies are clickable. History and the session id are kept in `.brainstorm/agent/chat.json`.
+- The stormcenter tools are pre-approved. Shell and direct file edits are disallowed, so every change goes through `stormcenter_core`, stays consistent, and shows up live. Read-only file tools stay available.
+- **Chat (Claude tab):** each message runs `--resume` on the conversation's session, prefixed with the artifact being viewed (the "About: …" chip turns this off). Tool calls are listed as they happen, and `[[id|Title]]` links in replies are clickable. History and the session id are kept in `.stormcenter/agent/chat.json`.
 - **`@claude` in a comment:** starts a separate run whose prompt holds the thread, the anchored block and the artifact id. Claude acts with the tools, then replies in the thread through `comment`. The thread shows "Claude is working on it…" with a Stop button. Failures are posted to the thread.
-- **The MCP server binary** comes from `$BRAINSTORM_MCP` (the installed launcher sets it), or is compiled from this repository into `~/.local/share/brainstorm/bin` on first use and rebuilt when the sources are newer.
-- `$BRAINSTORM_AGENT_MODEL` picks a model, and `$BRAINSTORM_CLAUDE` the CLI path. Every run's raw event stream is logged under `.brainstorm/agent/logs/`.
+- **The MCP server binary** comes from `$STORMCENTER_MCP` (the installed launcher sets it), or is compiled from this repository into `~/.local/share/stormcenter/bin` on first use and rebuilt when the sources are newer.
+- `$STORMCENTER_AGENT_MODEL` picks a model, and `$STORMCENTER_CLAUDE` the CLI path. Every run's raw event stream is logged under `.stormcenter/agent/logs/`.
 
 ## UI
 
@@ -233,11 +233,11 @@ The app is a Linux desktop build that runs under WSLg. Its layout:
 - **Search:** Ctrl+K (or Ctrl+P), with keyboard navigation. Alt+←/→ moves through history.
 - **Import:** files go into the current artifact or the top level, and markdown can be split into a tree by headings.
 
-**Undo:** every app action is one transaction in `brainstorm_core`'s journal, which records the previous bytes of each file it touches (writes, renames, moves to trash, copied imports). Ctrl+Z, Ctrl+Shift+Z and Ctrl+Y act on the project unless a text field has focus. Claude works in another process, so the app snapshots the small data files (items, relations, comments, boards) before each run and records whatever the run changed as one step, "Claude: <request>". Media files deleted by an agent aren't restored by undo; their artifacts still go to `.brainstorm/trash`. If a file in the step being undone has changed since, the undo is refused and history is cleared, so no one's later work is silently overwritten.
+**Undo:** every app action is one transaction in `stormcenter_core`'s journal, which records the previous bytes of each file it touches (writes, renames, moves to trash, copied imports). Ctrl+Z, Ctrl+Shift+Z and Ctrl+Y act on the project unless a text field has focus. Claude works in another process, so the app snapshots the small data files (items, relations, comments, boards) before each run and records whatever the run changed as one step, "Claude: <request>". Media files deleted by an agent aren't restored by undo; their artifacts still go to `.stormcenter/trash`. If a file in the step being undone has changed since, the undo is refused and history is cleared, so no one's later work is silently overwritten.
 
 **Live reload:** the app watches `items/`, `files/`, `boards/`, `relations/` and `comments/` one folder at a time, because Dart's recursive watch only reports the top level on Linux. Atomic writes arrive as moves from a temp file, so a move counts when its destination matters. An agent's edits appear within about 150 ms.
 
-**Dev driver:** set `BRAINSTORM_DRIVE=steps.json` to script the running app (open, tab, panel, palette, link, tap on visible text, comment, chat, waitAgent, undo, wait, shot, exit; see `lib/dev/driver.dart`). Combined with `xvfb-run`, this gives headless screenshots for checking UI changes.
+**Dev driver:** set `STORMCENTER_DRIVE=steps.json` to script the running app (open, tab, panel, palette, link, tap on visible text, comment, chat, waitAgent, undo, wait, shot, exit; see `lib/dev/driver.dart`). Combined with `xvfb-run`, this gives headless screenshots for checking UI changes.
 
 ## Phases
 

@@ -1,4 +1,4 @@
-import 'package:brainstorm_core/brainstorm_core.dart';
+import 'package:stormcenter_core/stormcenter_core.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 

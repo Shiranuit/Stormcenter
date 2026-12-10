@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:brainstorm_core/brainstorm_core.dart';
+import 'package:stormcenter_core/stormcenter_core.dart';
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
@@ -41,7 +41,7 @@ class AgentException implements Exception {
 }
 
 /// Runs the local Claude Code CLI against the project through the
-/// brainstorm MCP server: a resumable chat, and replies to comment threads
+/// Stormcenter MCP server: a resumable chat, and replies to comment threads
 /// that mention `@claude`.
 class AgentService extends ChangeNotifier {
   AgentService(this.project) {
@@ -64,7 +64,7 @@ class AgentService extends ChangeNotifier {
   final threadRuns = <String>{};
   final _threadProcesses = <String, Process>{};
 
-  String get _agentDir => p.join(project.root, '.brainstorm', 'agent');
+  String get _agentDir => p.join(project.root, '.stormcenter', 'agent');
 
   static final mentionPattern = RegExp(r'(^|\s)@claude\b', caseSensitive: false);
 
@@ -161,7 +161,7 @@ class AgentService extends ChangeNotifier {
       b.writeln('- ${c.author}: ${c.body}');
     }
     b.writeln(
-      '\nDo what the latest comment asks using the brainstorm tools (read the '
+      '\nDo what the latest comment asks using the Stormcenter tools (read the '
       'artifact and its neighbours first if you need context). Then reply in '
       'the thread with the `comment` tool (thread: ${thread.id}): a short answer, '
       'and say what you changed, linking artifacts as [[id|Title]].',
@@ -209,7 +209,7 @@ class AgentService extends ChangeNotifier {
   Future<Process> _start(String prompt, {String? resume}) async {
     final mcp = await _mcpConfig();
     final claude = _claudeBinary();
-    final model = Platform.environment['BRAINSTORM_AGENT_MODEL'];
+    final model = Platform.environment['STORMCENTER_AGENT_MODEL'];
     final args = [
       '-p',
       prompt,
@@ -220,7 +220,7 @@ class AgentService extends ChangeNotifier {
       mcp,
       '--strict-mcp-config',
       '--allowedTools',
-      'mcp__brainstorm',
+      'mcp__stormcenter',
       // Changes go through the MCP tools so the app's model stays consistent.
       '--disallowedTools',
       'Bash',
@@ -302,7 +302,7 @@ class AgentService extends ChangeNotifier {
   }
 
   static String _toolLabel(String name, Map<String, Object?> input) {
-    final short = name.replaceFirst('mcp__brainstorm__', '');
+    final short = name.replaceFirst('mcp__stormcenter__', '');
     final subject = input['title'] ?? input['query'] ?? input['heading'] ?? input['snippet'] ?? input['type'] ?? input['id'] ?? input['board'];
     final verb = switch (short) {
       'project_overview' => 'Looked at the project',
@@ -330,8 +330,8 @@ class AgentService extends ChangeNotifier {
   }
 
   String _systemPrompt() =>
-      'You are the Brainstorm assistant, working inside the user\'s Brainstorm desktop app on the '
-      'project "${project.name}". Everything lives behind the brainstorm MCP tools: use them to read '
+      'You are the Stormcenter assistant, working inside the user\'s Stormcenter desktop app on the '
+      'project "${project.name}". Everything lives behind the Stormcenter MCP tools: use them to read '
       'and change the project, never edit its files directly. The user sees your changes live. '
       'Keep replies short; the app already lists your tool calls. Put new ideas where they belong in '
       'the tree, record unanswered questions as artifacts with status question and deferred ideas as '
@@ -340,7 +340,7 @@ class AgentService extends ChangeNotifier {
   // ------------------------------------------------------------ binaries
 
   String _claudeBinary() {
-    final env = Platform.environment['BRAINSTORM_CLAUDE'];
+    final env = Platform.environment['STORMCENTER_CLAUDE'];
     if (env != null && env.isNotEmpty) return env;
     final home = Platform.environment['HOME'] ?? '';
     final local = p.join(home, '.local', 'bin', 'claude');
@@ -349,10 +349,10 @@ class AgentService extends ChangeNotifier {
 
   Future<String> _mcpConfig() async {
     final binary = await _mcpBinary();
-    final file = File(p.join(project.root, '.brainstorm', 'mcp.json'));
+    final file = File(p.join(project.root, '.stormcenter', 'mcp.json'));
     final config = {
       'mcpServers': {
-        'brainstorm': {
+        'stormcenter': {
           'type': 'stdio',
           'command': binary,
           'args': ['--project', project.root],
@@ -364,34 +364,34 @@ class AgentService extends ChangeNotifier {
     return file.path;
   }
 
-  /// The compiled MCP server: `$BRAINSTORM_MCP`, or one built from this
-  /// repository's sources into `~/.local/share/brainstorm/bin`, rebuilt
+  /// The compiled MCP server: `$STORMCENTER_MCP`, or one built from this
+  /// repository's sources into `~/.local/share/stormcenter/bin`, rebuilt
   /// when the sources are newer.
   Future<String> _mcpBinary() async {
     final env = Platform.environment;
-    final override = env['BRAINSTORM_MCP'];
+    final override = env['STORMCENTER_MCP'];
     if (override != null && File(override).existsSync()) return override;
 
     final dataHome = env['XDG_DATA_HOME'] ?? p.join(env['HOME'] ?? '', '.local', 'share');
-    final target = File(p.join(dataHome, 'brainstorm', 'bin', 'brainstorm_mcp'));
+    final target = File(p.join(dataHome, 'stormcenter', 'bin', 'stormcenter_mcp'));
     final source = _coreSources();
     if (target.existsSync() && (source == null || !_newerThan(source, target.lastModifiedSync()))) {
       return target.path;
     }
     if (source == null) {
       throw AgentException(
-        'Cannot find the brainstorm MCP server. Set BRAINSTORM_MCP to the path of a compiled brainstorm_mcp.',
+        'Cannot find the Stormcenter MCP server. Set STORMCENTER_MCP to the path of a compiled stormcenter_mcp.',
       );
     }
-    status = 'Building the brainstorm tools for Claude…';
+    status = 'Building the Stormcenter tools for Claude…';
     notifyListeners();
     target.parent.createSync(recursive: true);
-    final dart = env['BRAINSTORM_DART'] ?? 'dart';
+    final dart = env['STORMCENTER_DART'] ?? 'dart';
     final ProcessResult result;
     try {
       result = await Process.run(
         dart,
-        ['compile', 'exe', 'bin/brainstorm_mcp.dart', '-o', target.path],
+        ['compile', 'exe', 'bin/stormcenter_mcp.dart', '-o', target.path],
         workingDirectory: source,
       );
     } on ProcessException catch (e) {
@@ -403,14 +403,14 @@ class AgentService extends ChangeNotifier {
     return target.path;
   }
 
-  /// `packages/brainstorm_core`, found from the running app or the cwd.
+  /// `packages/stormcenter_core`, found from the running app or the cwd.
   static String? _coreSources() {
     final starts = [p.dirname(Platform.resolvedExecutable), Directory.current.path];
     for (final start in starts) {
       var dir = start;
       for (var i = 0; i < 8; i++) {
-        final candidate = p.join(dir, 'packages', 'brainstorm_core');
-        if (File(p.join(candidate, 'bin', 'brainstorm_mcp.dart')).existsSync()) return candidate;
+        final candidate = p.join(dir, 'packages', 'stormcenter_core');
+        if (File(p.join(candidate, 'bin', 'stormcenter_mcp.dart')).existsSync()) return candidate;
         final parent = p.dirname(dir);
         if (parent == dir) break;
         dir = parent;

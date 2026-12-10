@@ -52,7 +52,7 @@ class Backlink {
   final Link link;
 }
 
-/// A brainstorm project folder. See docs/DESIGN.md for the format.
+/// A Stormcenter project folder. See docs/DESIGN.md for the format.
 ///
 /// All IO is synchronous: files are small, and it keeps every operation
 /// atomic with respect to the in-memory index. Call [refresh] before
@@ -62,7 +62,7 @@ class Project {
     : this._withJournal(
         root,
         name,
-        Journal(p.join(root, '.brainstorm', 'undo')),
+        Journal(p.join(root, '.stormcenter', 'undo')),
       );
 
   Project._withJournal(this.root, this.name, this._journal)
@@ -197,7 +197,7 @@ class Project {
       p.join(root, manifest),
       'name: ${jsonEncode(name)}\nformat: $formatVersion\n',
     );
-    _atomicWrite(p.join(root, '.brainstorm', '.gitignore'), '*\n');
+    _atomicWrite(p.join(root, '.stormcenter', '.gitignore'), '*\n');
     return open(root);
   }
 
@@ -205,7 +205,7 @@ class Project {
     final file = File(p.join(root, manifest));
     if (!file.existsSync()) {
       throw ProjectException(
-        '$root is not a brainstorm project (no $manifest)',
+        '$root is not a Stormcenter project (no $manifest)',
       );
     }
     final yaml = loadYaml(file.readAsStringSync());
@@ -550,7 +550,7 @@ class Project {
   }
 
   /// Moves the artifact (and its subtree when [recursive]) into
-  /// `.brainstorm/trash`, together with its payload, relations and comment
+  /// `.stormcenter/trash`, together with its payload, relations and comment
   /// threads, and removes it from boards. Returns the ids of artifacts whose
   /// bodies still link to a removed artifact.
   ({List<String> removed, List<String> danglingIn}) deleteArtifact(
@@ -568,7 +568,7 @@ class Project {
     final ids = {for (final x in doomed) x.id};
     final trash = p.join(
       root,
-      '.brainstorm',
+      '.stormcenter',
       'trash',
       '${nowIso().replaceAll(':', '-')}-$id',
     );

@@ -1,5 +1,5 @@
-name: brainstorm_core
-description: File-backed data model for Brainstorm projects, plus the importer and MCP server CLIs.
+name: stormcenter_core
+description: File-backed data model for Stormcenter projects, plus the importer and MCP server CLIs.
 version: 0.1.0
 publish_to: none
 
@@ -17,5 +17,5 @@ dev_dependencies:
   test: ^1.31.0
 
 executables:
-  brainstorm_mcp:
-  brainstorm_import:
+  stormcenter_mcp:
+  stormcenter_import:

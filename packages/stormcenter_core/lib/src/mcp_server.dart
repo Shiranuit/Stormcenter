@@ -12,7 +12,7 @@ import 'model.dart';
 import 'project.dart';
 
 const _instructions = '''
-Brainstorm project: a tree of artifacts (notes, whiteboards, images and other media) linked by typed relations, with comment threads.
+Stormcenter project: a tree of artifacts (notes, whiteboards, images and other media) linked by typed relations, with comment threads.
 
 - Every artifact has an id, a title, a parent (tree), a status and a markdown body. Status: open (default), question (an unanswered question), parked (deliberately deferred), decided, dropped.
 - Blocks inside a body can carry an anchor `^abc123` at the end of their last line. Use anchor_block to get or add one, then point relations or comments at it.
@@ -23,10 +23,10 @@ Brainstorm project: a tree of artifacts (notes, whiteboards, images and other me
 
 /// MCP server exposing a [Project] over stdio. Every call first reloads
 /// whatever changed on disk, so edits from the app are always visible.
-base class BrainstormMcpServer extends MCPServer with ToolsSupport {
-  BrainstormMcpServer(super.channel, this.project)
+base class StormcenterMcpServer extends MCPServer with ToolsSupport {
+  StormcenterMcpServer(super.channel, this.project)
     : super.fromStreamChannel(
-        implementation: Implementation(name: 'brainstorm', version: '0.1.0'),
+        implementation: Implementation(name: 'stormcenter', version: '0.1.0'),
         instructions: _instructions,
       ) {
     for (final (tool, handler) in _tools) {
@@ -718,7 +718,7 @@ base class BrainstormMcpServer extends MCPServer with ToolsSupport {
       recursive: args['recursive'] == true,
     );
     final b = StringBuffer(
-      'Moved ${result.removed.length} artifact(s) to .brainstorm/trash.',
+      'Moved ${result.removed.length} artifact(s) to .stormcenter/trash.',
     );
     if (result.danglingIn.isNotEmpty) {
       b.write('\nStill linked from: ');

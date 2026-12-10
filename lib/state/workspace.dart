@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:brainstorm_core/brainstorm_core.dart';
+import 'package:stormcenter_core/stormcenter_core.dart';
 import 'package:flutter/widgets.dart';
 
 import '../agent/agent_service.dart';

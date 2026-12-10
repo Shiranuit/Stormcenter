@@ -1,4 +1,4 @@
-import 'package:brainstorm_core/brainstorm_core.dart';
+import 'package:stormcenter_core/stormcenter_core.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
@@ -75,7 +75,7 @@ Future<void> openProjectFlow(BuildContext context) async {
   if (!Project.isProject(dir)) {
     final ok = await confirm(
       context,
-      title: 'Not a brainstorm project',
+      title: 'Not a Stormcenter project',
       message: '$dir has no project.yaml. Create a new project in this folder?',
       action: 'Create project',
     );

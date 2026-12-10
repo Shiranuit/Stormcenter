@@ -1,5 +1,5 @@
-name: brainstorm
-description: "Brainstorm: a tree, graph and whiteboard for ideas, shared with a local Claude Code agent."
+name: stormcenter
+description: "Stormcenter: a tree, graph and whiteboard for ideas, shared with a local Claude Code agent."
 publish_to: 'none'
 version: 0.1.0+1
 
@@ -10,8 +10,8 @@ dependencies:
   flutter:
     sdk: flutter
   material_ui: ^1.13.0
-  brainstorm_core:
-    path: packages/brainstorm_core
+  stormcenter_core:
+    path: packages/stormcenter_core
   file_selector: ^1.0.3
   markdown: ^7.3.0
   path: ^1.9.1
