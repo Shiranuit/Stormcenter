@@ -17,7 +17,11 @@ class RelationsPanel extends StatelessWidget {
     final ws = WorkspaceScope.of(context);
     final scheme = Theme.of(context).colorScheme;
     final a = ws.current;
-    if (a == null) return ColoredBox(color: scheme.surfaceContainerLow);
+    if (a == null) {
+      return Center(
+        child: Text('Open something to see its links.', style: TextStyle(color: scheme.onSurfaceVariant)),
+      );
+    }
 
     final relations = ws.project.relationsOf(a.id)
       ..sort((x, y) => x.type.compareTo(y.type));

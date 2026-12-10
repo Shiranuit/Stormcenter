@@ -71,8 +71,9 @@ base class BrainstormMcpServer extends MCPServer with ToolsSupport {
         name: 'search',
         description:
             'Full-text search over titles, bodies and tags (all words must '
-            'match). With an empty query, lists artifacts matching the '
-            'filters, e.g. status "question" for every open question.',
+            'match). Filter with the status/kind/tag arguments or inline '
+            '`status:question`, `kind:board`, `tag:x`. With no words, lists '
+            'everything matching the filters, e.g. every open question.',
         inputSchema: Schema.object(
           properties: {
             'query': Schema.string(),
@@ -510,11 +511,24 @@ base class BrainstormMcpServer extends MCPServer with ToolsSupport {
   }
 
   CallToolResult _search(Map<String, Object?> args) {
+    // Accept `status:question`, `kind:board` and `tag:x` inside the query too.
+    final filters = <String, Object?>{...args};
+    final words = <String>[];
+    for (final word in (_optString(args, 'query') ?? '').split(
+      RegExp(r'\s+'),
+    )) {
+      final m = RegExp(r'^(status|kind|tag):(\S+)$').firstMatch(word);
+      if (m != null) {
+        filters[m[1]!] = m[2];
+      } else if (word.isNotEmpty) {
+        words.add(word);
+      }
+    }
     final hits = project.search(
-      _optString(args, 'query') ?? '',
-      status: _optStatus(args),
-      kind: _optKind(args),
-      tag: _optString(args, 'tag'),
+      words.join(' '),
+      status: _optStatus(filters),
+      kind: _optKind(filters),
+      tag: _optString(filters, 'tag'),
       limit: _optInt(args, 'limit') ?? 20,
     );
     if (hits.isEmpty) return _text('No matches.');

@@ -19,7 +19,9 @@ final screenshotKey = GlobalKey();
 /// `{"open": "<title substring or id>", "anchor": "..."}`,
 /// `{"tab": "tree|questions|parked"}`, `{"expand": "<title substring>"}`,
 /// `{"palette": true}`, `{"link": true}`, `{"pop": true}`,
-/// `{"mutate": "status:question"}`, `{"wait": ms}`, `{"shot": "out.png"}`,
+/// `{"mutate": "status:question"}`, `{"panel": "links|comments|claude"}`,
+/// `{"comment": "text", "on": "block snippet"}`, `{"chat": "message"}`,
+/// `{"waitAgent": ms}`, `{"wait": ms}`, `{"shot": "out.png"}`,
 /// `{"exit": true}`.
 Future<void> runDriver(String scriptPath, AppState app) async {
   final steps = (jsonDecode(File(scriptPath).readAsStringSync()) as List).cast<Map>();
@@ -73,6 +75,30 @@ Future<void> _run(Map<String, Object?> step, AppState app) async {
       final id = ws.current!.id;
       if (what.startsWith('status:')) {
         ws.mutate((p) => p.updateArtifact(id, status: ArtifactStatus.tryParse(what.substring(7))));
+      }
+    case {'panel': final String tab}:
+      _ws(app).panelTab = PanelTab.values.byName(tab);
+    case {'comment': final String body}:
+      final ws = _ws(app);
+      final a = ws.current!;
+      final snippet = step['on'] as String?;
+      final anchor = snippet == null ? null : ws.mutate((p) => p.anchorBlock(a.id, snippet: snippet));
+      final thread = ws.mutate(
+        (p) => p.comment(artifactId: a.id, anchor: anchor, author: 'user', body: body),
+      );
+      ws.showComments();
+      if (thread != null && body.contains('@claude')) ws.agent.replyInThread(thread);
+    case {'chat': final String message}:
+      final ws = _ws(app);
+      ws.panelTab = PanelTab.claude;
+      ws.agent.send(message, viewing: ws.current);
+    case {'waitAgent': final int ms}:
+      final ws = _ws(app);
+      final end = DateTime.now().add(Duration(milliseconds: ms));
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+      while (DateTime.now().isBefore(end) &&
+          (ws.agent.chatRunning || ws.agent.threadRuns.isNotEmpty)) {
+        await Future<void>.delayed(const Duration(milliseconds: 300));
       }
     case {'wait': final int ms}:
       await Future<void>.delayed(Duration(milliseconds: ms));

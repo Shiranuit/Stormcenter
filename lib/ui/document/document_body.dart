@@ -249,6 +249,9 @@ class _DocumentBodyState extends State<DocumentBody> {
           await Clipboard.setData(ClipboardData(text: '[[${artifact.id}#^$anchor]]'));
           _snack('Link copied');
         }
+      case 'comment':
+        final anchor = ws.mutate((p) => p.anchorBlock(artifact.id, blockIndex: index));
+        if (anchor != null) ws.showComments(anchor: anchor);
       case 'insert':
         _startInsert(index);
       case 'delete':
@@ -316,6 +319,11 @@ class _DocumentBodyState extends State<DocumentBody> {
       }
     }
 
+    final threadCounts = <String, int>{};
+    for (final t in ws.project.threadsFor(artifact.id)) {
+      if (t.anchor != null) threadCounts.update(t.anchor!, (n) => n + 1, ifAbsent: () => 1);
+    }
+
     final edit = _edit;
     final children = <Widget>[];
     if (widget.header != null) children.add(widget.header!);
@@ -338,6 +346,7 @@ class _DocumentBodyState extends State<DocumentBody> {
             artifact: artifact,
             highlighted: block.anchor != null && block.anchor == _highlight,
             relationCount: block.anchor == null ? 0 : relationCounts[block.anchor] ?? 0,
+            threadCount: block.anchor == null ? 0 : threadCounts[block.anchor] ?? 0,
             onTap: () => _startEdit(i),
             onAction: (action) => _blockAction(action, doc, i),
           ),
@@ -420,6 +429,7 @@ class _BlockTile extends StatefulWidget {
     required this.artifact,
     required this.highlighted,
     required this.relationCount,
+    required this.threadCount,
     required this.onTap,
     required this.onAction,
   });
@@ -429,6 +439,7 @@ class _BlockTile extends StatefulWidget {
   final Artifact artifact;
   final bool highlighted;
   final int relationCount;
+  final int threadCount;
   final VoidCallback onTap;
   final void Function(String action) onAction;
 
@@ -491,6 +502,32 @@ class _BlockTileState extends State<_BlockTile> {
               ),
             ),
             Expanded(child: content),
+            if (widget.threadCount > 0)
+              Padding(
+                padding: const EdgeInsets.only(left: 6, top: 2),
+                child: Tooltip(
+                  message: '${widget.threadCount} open comment thread(s)',
+                  child: InkWell(
+                    onTap: () => WorkspaceScope.read(context).showComments(),
+                    borderRadius: BorderRadius.circular(8),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFFFE3A3),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(Icons.mode_comment_outlined, size: 12, color: Color(0xFF6B4E00)),
+                          const SizedBox(width: 2),
+                          Text('${widget.threadCount}', style: const TextStyle(fontSize: 11, color: Color(0xFF6B4E00))),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
             if (widget.relationCount > 0)
               Padding(
                 padding: const EdgeInsets.only(left: 6, top: 2),
@@ -548,6 +585,7 @@ class _BlockTileState extends State<_BlockTile> {
           ),
         if (!isEmbed) _item('link', Icons.add_link_rounded, 'Link this block to…'),
         if (!isEmbed) _item('copy', Icons.content_copy_rounded, 'Copy link to block'),
+        if (!isEmbed) _item('comment', Icons.add_comment_outlined, 'Comment on this block'),
         const PopupMenuDivider(),
         _item('insert', Icons.add_rounded, 'Insert text below'),
         _item('delete', Icons.delete_outline_rounded, 'Delete block'),

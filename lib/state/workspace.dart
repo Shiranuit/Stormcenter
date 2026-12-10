@@ -3,7 +3,11 @@ import 'dart:async';
 import 'package:brainstorm_core/brainstorm_core.dart';
 import 'package:flutter/widgets.dart';
 
+import '../agent/agent_service.dart';
+
 enum SidebarTab { tree, questions, parked }
+
+enum PanelTab { links, comments, claude }
 
 /// A request to bring a block into view. [serial] changes on every request,
 /// so asking for the same block twice still scrolls.
@@ -20,11 +24,12 @@ class FocusRequest {
 /// Every mutation goes through [mutate], which reports [ProjectException]s
 /// via [onError] instead of throwing into widget code.
 class Workspace extends ChangeNotifier {
-  Workspace(this.project, {required this.onError}) {
+  Workspace(this.project, {required this.onError}) : agent = AgentService(project) {
     _watch = project.watch().listen((_) => _reloadFromDisk());
   }
 
   final Project project;
+  final AgentService agent;
   final void Function(String message) onError;
   late final StreamSubscription<void> _watch;
 
@@ -49,6 +54,26 @@ class Workspace extends ChangeNotifier {
 
   final expanded = <String>{};
 
+  PanelTab _panelTab = PanelTab.links;
+  PanelTab get panelTab => _panelTab;
+  set panelTab(PanelTab value) {
+    _panelTab = value;
+    notifyListeners();
+  }
+
+  /// Block the next new comment thread attaches to.
+  String? commentAnchor;
+
+  /// Bumped to ask the panel to show (and reveal) the comments.
+  int commentRequest = 0;
+
+  void showComments({String? anchor}) {
+    _panelTab = PanelTab.comments;
+    commentAnchor = anchor;
+    commentRequest++;
+    notifyListeners();
+  }
+
   /// Last viewport of each board this session (pan offset and zoom).
   final boardViews = <String, BoardViewport>{};
 
@@ -66,6 +91,7 @@ class Workspace extends ChangeNotifier {
       _back.add(_selected!);
       _forward.clear();
     }
+    if (_selected != id) commentAnchor = null;
     _selected = id;
     reveal(id);
     _focus = anchor == null ? null : FocusRequest(id, anchor, ++_focusSerial);
@@ -158,6 +184,7 @@ class Workspace extends ChangeNotifier {
 
   @override
   void dispose() {
+    agent.dispose();
     _watch.cancel();
     super.dispose();
   }

@@ -203,4 +203,35 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('After the agent', findRichText: true), findsOneWidget);
   });
+
+  testWidgets('commenting on a block from its menu', (tester) async {
+    final a = project.createArtifact(title: 'Doc', body: 'Intro\n\nThe block to discuss\n');
+    await pumpApp(tester);
+    ws.open(a.id);
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byIcon(Icons.drag_indicator_rounded).at(1));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Comment on this block'));
+    await tester.pumpAndSettle();
+    expect(ws.panelTab, PanelTab.comments);
+
+    final composer = find.byWidgetPredicate(
+      (w) => w is TextField && (w.decoration?.hintText ?? '').startsWith('Comment on this block'),
+    );
+    await tester.enterText(composer, 'Is this still true?');
+    await tester.tap(find.widgetWithText(FilledButton, 'Comment'));
+    await tester.pumpAndSettle();
+
+    final thread = project.threads.single;
+    expect(thread.anchor, isNotNull);
+    expect(MarkdownDoc(project.require(a.id).body).blockByAnchor(thread.anchor!), isNotNull);
+    expect(find.text('Is this still true?', findRichText: true), findsOneWidget);
+
+    await tester.tap(find.byTooltip('Resolve'));
+    await tester.pumpAndSettle();
+    expect(project.thread(thread.id)!.resolved, isTrue);
+    expect(find.text('Show 1 resolved'), findsOneWidget);
+    await drain(tester);
+  });
 }

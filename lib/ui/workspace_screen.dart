@@ -6,7 +6,7 @@ import '../app/app_state.dart';
 import '../state/workspace.dart';
 import 'dialogs.dart';
 import 'document/document_view.dart';
-import 'relations_panel.dart';
+import 'side_panel.dart';
 import 'sidebar.dart';
 
 class WorkspaceScreen extends StatefulWidget {
@@ -18,7 +18,7 @@ class WorkspaceScreen extends StatefulWidget {
 
 class _WorkspaceScreenState extends State<WorkspaceScreen> {
   double _sidebar = 290;
-  double _panel = 320;
+  double _panel = 340;
   bool _showPanel = true;
 
   @override
@@ -54,9 +54,9 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
                     SizedBox(width: sidebar, child: const Sidebar()),
                     _ResizeHandle(onDrag: (dx) => setState(() => _sidebar = sidebar + dx)),
                     const Expanded(child: DocumentView()),
-                    if (_showPanel && ws.current != null) ...[
+                    if (_showPanel) ...[
                       _ResizeHandle(onDrag: (dx) => setState(() => _panel = panel - dx)),
-                      SizedBox(width: panel, child: const RelationsPanel()),
+                      SizedBox(width: panel, child: const SidePanel()),
                     ],
                   ],
                 ),
@@ -208,7 +208,7 @@ class _Toolbar extends StatelessWidget {
             icon: const Icon(Icons.file_download_outlined),
           ),
           IconButton(
-            tooltip: showPanel ? 'Hide relations panel' : 'Show relations panel',
+            tooltip: showPanel ? 'Hide side panel' : 'Show side panel',
             iconSize: 19,
             isSelected: showPanel,
             onPressed: onTogglePanel,
