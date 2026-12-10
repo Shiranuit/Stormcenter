@@ -25,7 +25,7 @@ class RelationsPanel extends StatelessWidget {
 
     final relations = ws.project.relationsOf(a.id)
       ..sort((x, y) => x.type.compareTo(y.type));
-    final backlinks = ws.project
+    final backlinks = ws
         .backlinks(a.id)
         .where((l) => !(l.link.embed && l.source.id == a.parent))
         .map((l) => l.source)

@@ -1,3 +1,4 @@
+import 'package:flutter/gestures.dart' show kDoubleTapTimeout;
 import 'package:stormcenter_core/stormcenter_core.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -142,6 +143,7 @@ class _ArtifactTreeState extends State<ArtifactTree> {
   _Drop? _dropZone;
   bool _dropOnRoot = false;
   String? _lastRevealed;
+  (String, DateTime)? _lastTap;
 
   static const _rowHeight = 28.0;
 
@@ -286,8 +288,20 @@ class _ArtifactTreeState extends State<ArtifactTree> {
       borderRadius: BorderRadius.circular(5),
       child: InkWell(
         borderRadius: BorderRadius.circular(5),
-        onTap: () => ws.open(a.id),
-        onDoubleTap: row.hasChildren ? () => ws.toggleExpanded(a.id) : null,
+        // Not onDoubleTap: that delays every single click until the
+        // double-tap timeout passes. A second click soon after toggles.
+        onTap: () {
+          final now = DateTime.now();
+          final last = _lastTap;
+          _lastTap = (a.id, now);
+          if (row.hasChildren && last != null && last.$1 == a.id &&
+              now.difference(last.$2) < kDoubleTapTimeout) {
+            _lastTap = null;
+            ws.toggleExpanded(a.id);
+          } else {
+            ws.open(a.id);
+          }
+        },
         onSecondaryTapUp: (d) => _contextMenu(context, ws, a, d.globalPosition),
         child: content,
       ),
