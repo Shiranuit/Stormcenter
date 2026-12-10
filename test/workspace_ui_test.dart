@@ -5,6 +5,7 @@ import 'package:stormcenter/app/settings.dart';
 import 'package:stormcenter/app/theme.dart';
 import 'package:stormcenter/state/workspace.dart';
 import 'package:stormcenter/ui/dialogs.dart';
+import 'package:stormcenter/ui/sidebar.dart';
 import 'package:stormcenter/ui/style.dart';
 import 'package:stormcenter/ui/workspace_screen.dart';
 import 'package:stormcenter_core/stormcenter_core.dart';
@@ -170,6 +171,34 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('How big is a region?'), findsOneWidget);
     expect(find.text('in World'), findsOneWidget);
+  });
+
+  testWidgets('the tree leaves out questions about something', variant: _linux, (tester) async {
+    final world = project.createArtifact(title: 'World');
+    project.ask('How big is it?', about: Endpoint(world.id));
+    final answered = project.ask('Is it round?', about: Endpoint(world.id));
+    project.answer(answered.id, text: 'Yes.');
+    project.ask('What genre is this?');
+    final folder = project.createArtifact(title: 'Hidden only', kind: ArtifactKind.folder);
+    project.ask('Who lives here?', about: Endpoint(world.id), parent: folder.id);
+    await pumpApp(tester);
+
+    final tree = find.byType(ArtifactTree);
+    expect(find.descendant(of: tree, matching: find.text('World')), findsOneWidget);
+    expect(find.descendant(of: tree, matching: find.text('What genre is this?')), findsOneWidget, reason: 'about nothing');
+    for (final q in ['How big is it?', 'Is it round?', 'Who lives here?']) {
+      expect(find.descendant(of: tree, matching: find.text(q)), findsNothing, reason: q);
+    }
+    expect(find.descendant(of: tree, matching: find.byIcon(Icons.chevron_right_rounded)), findsNothing,
+        reason: 'a folder of hidden questions has nothing to expand');
+
+    // They are still on the document and in the Questions tab.
+    ws.open(world.id);
+    await tester.pumpAndSettle();
+    expect(find.text('How big is it?'), findsWidgets);
+    await tester.tap(find.text('Questions'));
+    await tester.pumpAndSettle();
+    expect(find.descendant(of: find.byType(TaggedList), matching: find.text('Who lives here?')), findsOneWidget);
   });
 
   Finder inDialog(Finder f) => find.descendant(of: find.byType(AlertDialog), matching: f);
