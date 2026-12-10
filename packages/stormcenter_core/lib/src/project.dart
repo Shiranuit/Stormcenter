@@ -988,6 +988,123 @@ class Project {
     _relations.forget(relationId);
   }
 
+  // ------------------------------------------------------------- questions
+
+  /// Relation type from a question to what it is about.
+  static const questionsRelation = 'questions';
+
+  /// Relation type from an answer to the question it answers.
+  static const answersRelation = 'answers';
+
+  /// Creates a document tagged `question` titled [question], in [parent]
+  /// (a folder, or the top level), linked `questions` to [about] when given.
+  /// [details] becomes its body.
+  Artifact ask(
+    String question, {
+    Endpoint? about,
+    String details = '',
+    String? parent,
+  }) {
+    if (about != null) _checkEndpoint(about);
+    final text = details.trim();
+    final q = createArtifact(
+      title: question,
+      parent: parent,
+      tags: [BuiltInTag.question],
+      body: text.isEmpty ? '' : '$text\n',
+    );
+    if (about != null) link(Endpoint(q.id), about, type: questionsRelation);
+    return q;
+  }
+
+  /// Marks [questionId] answered: `question` becomes `answered`. [text] is
+  /// written into the question under an `## Answer` heading; [by] is a
+  /// document linked to it as its answer. Either, both or neither (when it
+  /// was answered elsewhere).
+  Artifact answer(String questionId, {String? text, String? by}) {
+    final q = require(questionId);
+    if (by != null) {
+      require(by);
+      if (by == questionId) {
+        throw ProjectException('A question cannot answer itself');
+      }
+      final already = relations.any(
+        (r) =>
+            r.type == answersRelation &&
+            r.from.artifact == by &&
+            r.to.artifact == questionId,
+      );
+      if (!already) {
+        link(Endpoint(by), Endpoint(questionId), type: answersRelation);
+      }
+    }
+    final answer = text?.trim() ?? '';
+    if (answer.isNotEmpty) {
+      final body = q.body.trimRight();
+      final hasHeading = RegExp(r'^## Answer\s*$', multiLine: true).hasMatch(body);
+      q.body = [
+        if (body.isNotEmpty) '$body\n\n',
+        if (!hasHeading) '## Answer\n\n',
+        '$answer\n',
+      ].join();
+    }
+    q.tags = [
+      for (final t in q.tags)
+        if (t != BuiltInTag.question) t,
+      if (!q.hasTag(BuiltInTag.answered)) BuiltInTag.answered,
+    ];
+    _saveArtifact(q);
+    return q;
+  }
+
+  /// Opens [questionId] again: `answered` becomes `question`. Its answers
+  /// stay linked.
+  Artifact reopen(String questionId) {
+    final q = require(questionId);
+    q.tags = [
+      for (final t in q.tags)
+        if (t != BuiltInTag.answered) t,
+      if (!q.hasTag(BuiltInTag.question)) BuiltInTag.question,
+    ];
+    _saveArtifact(q);
+    return q;
+  }
+
+  /// Questions (open or answered) linked as being about [id], newest first.
+  List<Artifact> questionsAbout(String id) => _linkedFrom(
+    id,
+    questionsRelation,
+    (a) => a.hasTag(BuiltInTag.question) || a.hasTag(BuiltInTag.answered),
+  );
+
+  /// Documents linked as answering [questionId], oldest first.
+  List<Artifact> answersTo(String questionId) =>
+      _linkedFrom(questionId, answersRelation, (_) => true).reversed.toList();
+
+  /// What question [questionId] is about, with the block when it has one.
+  List<Endpoint> aboutOf(String questionId) => [
+    for (final r in relations)
+      if (r.type == questionsRelation &&
+          r.from.artifact == questionId &&
+          artifact(r.to.artifact) != null)
+        r.to,
+  ];
+
+  List<Artifact> _linkedFrom(String to, String type, bool Function(Artifact) keep) {
+    final found = <String, Relation>{};
+    for (final r in relations) {
+      if (r.type == type && r.to.artifact == to) {
+        found.putIfAbsent(r.from.artifact, () => r);
+      }
+    }
+    final rels = found.values.toList()
+      ..sort((x, y) => y.created.compareTo(x.created));
+    return [
+      for (final r in rels)
+        if (artifact(r.from.artifact) case final a? when keep(a)) a,
+    ];
+  }
+
   // -------------------------------------------------------------- comments
 
   /// Adds a comment to [threadId], or opens a new thread on [artifactId]

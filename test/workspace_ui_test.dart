@@ -277,6 +277,76 @@ void main() {
     expect(errors, isEmpty);
   });
 
+  testWidgets('answering a question here, with a document, and reopening it', variant: _linux, (tester) async {
+    final doc = project.createArtifact(title: 'Parry rules');
+    final other = project.createArtifact(title: 'Ranged defence');
+    final q = project.ask('Can you parry arrows?', about: Endpoint(doc.id));
+    await pumpApp(tester);
+    ws.open(q.id);
+    await tester.pumpAndSettle();
+    expect(find.text('Open question'), findsOneWidget);
+    expect(find.widgetWithText(ActionChip, 'Parry rules'), findsOneWidget, reason: 'what it is about');
+
+    await tester.tap(find.text('Answer'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Write the answer here…'));
+    await tester.pumpAndSettle();
+    await tester.enterText(inDialog(find.byType(TextField)), 'Only with a shield.');
+    await tester.tap(inDialog(find.text('Answer')));
+    await tester.pumpAndSettle();
+    expect(project.require(q.id).tags, [BuiltInTag.answered]);
+    expect(project.require(q.id).body, '## Answer\n\nOnly with a shield.\n');
+    expect(find.text('Answered'), findsOneWidget);
+
+    await tester.tap(find.text('Add an answer'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('A document already answers it…'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.descendant(of: find.byType(Dialog), matching: find.byType(TextField)), 'ranged');
+    await tester.pumpAndSettle();
+    await tester.tap(find.descendant(of: find.byType(Dialog), matching: find.text('Ranged defence')));
+    await tester.pumpAndSettle();
+    expect(project.answersTo(q.id).map((a) => a.id), [other.id]);
+    expect(find.widgetWithText(ActionChip, 'Ranged defence'), findsOneWidget, reason: 'answered by');
+
+    // The document it is about lists it.
+    ws.open(doc.id);
+    await tester.pumpAndSettle();
+    expect(find.text('QUESTIONS · all answered'), findsOneWidget);
+    await tester.tap(find.text('Can you parry arrows?').last);
+    await tester.pumpAndSettle();
+    expect(ws.current?.id, q.id);
+
+    await tester.tap(find.text('Reopen'));
+    await tester.pumpAndSettle();
+    expect(project.require(q.id).tags, [BuiltInTag.question]);
+    expect(find.text('Open question'), findsOneWidget);
+    expect(errors, isEmpty);
+  });
+
+  testWidgets('asking about a block links the question to that block', variant: _linux, (tester) async {
+    final doc = project.createArtifact(title: 'Doc', body: 'First paragraph\n\nSecond paragraph\n');
+    await pumpApp(tester);
+    ws.open(doc.id);
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byIcon(Icons.drag_indicator_rounded).at(1));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Ask a question about this block'));
+    await tester.pumpAndSettle();
+    await tester.enterText(inDialog(find.byType(TextField)).first, 'Why second?');
+    await tester.tap(find.widgetWithText(FilledButton, 'Create'));
+    await tester.pumpAndSettle();
+
+    final q = project.artifacts.singleWhere((a) => a.title == 'Why second?');
+    final about = project.aboutOf(q.id).single;
+    expect(about.artifact, doc.id);
+    expect(project.require(doc.id).body, contains('Second paragraph ^${about.anchor}'));
+    expect(find.text('QUESTIONS · 1 open'), findsOneWidget);
+    await drain(tester);
+    expect(errors, isEmpty);
+  });
+
   testWidgets('tags are coloured, listed, and searchable', variant: _linux, (tester) async {
     final a = project.createArtifact(title: 'Sword', tags: ['combat', 'items']);
     project.createArtifact(title: 'Shield wall', tags: ['combat']);
