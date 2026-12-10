@@ -921,6 +921,12 @@ class Project {
     } else {
       newTitle = title ?? _deriveTitle(doc.blockText(block));
       childLines = block.type == BlockType.listItem ? _unlist(moved) : moved;
+      // A short one-line block is all title: nothing is left for the body.
+      final lines = _trimBlankLines(childLines);
+      if (title == null && lines.length == 1 && stripAnchor(lines.single).trim() == newTitle) {
+        childLines = [];
+        droppedAnchor = block.anchor;
+      }
     }
     childLines = _trimBlankLines(childLines);
 
@@ -1348,6 +1354,32 @@ class Project {
       if (u.containsKey('shape')) node.shape = u['shape'] as String?;
     }
     writeBoard(boardId, board);
+  }
+
+  /// Drags block [blockIndex] (a heading takes its section) of the document
+  /// on card [nodeId] out onto board [boardId]: it becomes its own document
+  /// (see [promote]; the source keeps a link where it was), linked to the
+  /// source by an `expands` relation. Its card goes at ([x], [y]), connected
+  /// to the source card.
+  ({Artifact document, BoardNode node}) promoteOntoBoard(
+    String boardId,
+    String nodeId, {
+    required int blockIndex,
+    required double x,
+    required double y,
+  }) {
+    final source = readBoard(boardId).node(nodeId);
+    final src = source?.artifact == null ? null : artifact(source!.artifact!);
+    if (src == null || src.kind != ArtifactKind.document) {
+      throw ProjectException('Only blocks of a document card can be dragged out');
+    }
+    final child = promote(src.id, blockIndex: blockIndex, asLink: true);
+    final relation = link(Endpoint(child.id), Endpoint(src.id), type: 'expands');
+    final node = placeOnBoard(boardId, [
+      BoardNode(id: '', type: BoardNodeType.artifact, artifact: child.id, x: x, y: y, w: 280, h: 180),
+    ]).single;
+    connectOnBoard(boardId, node.id, nodeId, relationId: relation.id);
+    return (document: child, node: node);
   }
 
   /// Removes nodes and/or edges. Removing a node removes its edges. A

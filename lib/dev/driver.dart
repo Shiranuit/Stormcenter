@@ -108,6 +108,20 @@ Future<void> _run(Map<String, Object?> step, AppState app) async {
       }
     case {'tap': final String text}:
       _tapText(text, index: (step['index'] as int?) ?? 0);
+    case {'dragFrom': [final num x0, final num y0], 'to': [final num x1, final num y1]}:
+      // A mouse drag between two window positions, in small steps.
+      final binding = GestureBinding.instance;
+      final from = Offset(x0.toDouble(), y0.toDouble());
+      final to = Offset(x1.toDouble(), y1.toDouble());
+      binding.handlePointerEvent(PointerDownEvent(position: from, pointer: 9001, kind: PointerDeviceKind.mouse));
+      for (var i = 1; i <= 12; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 16));
+        final at = Offset.lerp(from, to, i / 12)!;
+        binding.handlePointerEvent(
+          PointerMoveEvent(position: at, delta: (to - from) / 12, pointer: 9001, kind: PointerDeviceKind.mouse, buttons: kPrimaryButton),
+        );
+      }
+      binding.handlePointerEvent(PointerUpEvent(position: to, pointer: 9001, kind: PointerDeviceKind.mouse));
     case {'rightClick': final String text}:
       _tapText(text, index: (step['index'] as int?) ?? 0, secondary: true);
     case {'profileOpen': final int count}:

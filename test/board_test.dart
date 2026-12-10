@@ -201,6 +201,34 @@ void main() {
     expect(ws.focusedThread, t.id);
   });
 
+  testWidgets('dragging a block out of a selected card makes a document there', (tester) async {
+    project.updateArtifact(a.id, body: 'First thought.\n\nSecond thought, worth its own page.\n');
+    final origin = await pumpBoard(tester);
+    expect(find.byIcon(Icons.drag_indicator_rounded), findsNothing, reason: 'handles only on a selected card');
+    await tester.tapAt(origin + const Offset(200, 120));
+    await tester.pumpAndSettle();
+    final handles = find.byIcon(Icons.drag_indicator_rounded);
+    expect(handles, findsNWidgets(2));
+
+    final gesture = await tester.startGesture(tester.getCenter(handles.last), kind: PointerDeviceKind.mouse);
+    await gesture.moveBy(const Offset(20, 20));
+    await tester.pump();
+    await gesture.moveTo(origin + const Offset(400, 500));
+    await tester.pump();
+    await gesture.moveTo(origin + const Offset(450, 550));
+    await tester.pump();
+    await gesture.up();
+    await tester.pumpAndSettle();
+
+    final child = project.artifacts.singleWhere((x) => x.title == 'Second thought, worth its own page.');
+    expect(project.require(a.id).body, 'First thought.\n\n[[${child.id}|${child.title}]]\n');
+    final node = saved().nodes.singleWhere((n) => n.artifact == child.id);
+    expect((node.x, node.y), (450 - 140, 550 - 30));
+    expect(saved().nodes.firstWhere((n) => n.artifact == a.id).x, 100, reason: 'the source card did not move');
+    expect(project.relation(saved().edges.single.relation!)!.type, 'expands');
+    expect(ws.undoLabel, 'Drag a block out');
+  });
+
   testWidgets('a drag does not overwrite nodes another process added meanwhile', (tester) async {
     final origin = await pumpBoard(tester);
     final gesture = await tester.startGesture(origin + const Offset(200, 150), kind: PointerDeviceKind.mouse);
