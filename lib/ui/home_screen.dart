@@ -45,7 +45,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 children: [
                   Icon(Icons.bubble_chart_rounded, size: 34, color: scheme.primary),
                   const SizedBox(width: 12),
-                  Text('Brainstorm', style: text.headlineMedium?.copyWith(fontWeight: FontWeight.w700, letterSpacing: -0.6)),
+                  Text('Stormcenter', style: text.headlineMedium?.copyWith(fontWeight: FontWeight.w700, letterSpacing: -0.6)),
                 ],
               ),
               const SizedBox(height: 6),

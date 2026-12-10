@@ -1,11 +1,11 @@
 import 'dart:io';
 
-import 'package:brainstorm/app/app_state.dart';
-import 'package:brainstorm/app/settings.dart';
-import 'package:brainstorm/app/theme.dart';
-import 'package:brainstorm/state/workspace.dart';
-import 'package:brainstorm/ui/workspace_screen.dart';
-import 'package:brainstorm_core/brainstorm_core.dart';
+import 'package:stormcenter/app/app_state.dart';
+import 'package:stormcenter/app/settings.dart';
+import 'package:stormcenter/app/theme.dart';
+import 'package:stormcenter/state/workspace.dart';
+import 'package:stormcenter/ui/workspace_screen.dart';
+import 'package:stormcenter_core/stormcenter_core.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -23,7 +23,7 @@ void main() {
   final errors = <String>[];
 
   setUp(() {
-    dir = Directory.systemTemp.createTempSync('brainstorm_ui');
+    dir = Directory.systemTemp.createTempSync('stormcenter_ui');
     project = Project.create(p.join(dir.path, 'proj'), name: 'UI test');
     errors.clear();
   });

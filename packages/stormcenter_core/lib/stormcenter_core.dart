@@ -1,4 +1,4 @@
-/// File-backed data model for Brainstorm projects. See docs/DESIGN.md.
+/// File-backed data model for Stormcenter projects. See docs/DESIGN.md.
 library;
 
 export 'src/board.dart';

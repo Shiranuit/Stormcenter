@@ -2,7 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
 
-import 'package:brainstorm_core/brainstorm_core.dart';
+import 'package:stormcenter_core/stormcenter_core.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
 import 'package:material_ui/material_ui.dart';
@@ -15,7 +15,7 @@ final screenshotKey = GlobalKey();
 
 /// Development driver: runs a JSON list of steps from [scriptPath] against
 /// the running app, so the UI can be exercised and screenshotted headless
-/// (`BRAINSTORM_DRIVE=steps.json`). Steps:
+/// (`STORMCENTER_DRIVE=steps.json`). Steps:
 ///
 /// `{"open": "<title substring or id>", "anchor": "..."}`,
 /// `{"tab": "tree|questions|parked"}`, `{"expand": "<title substring>"}`,

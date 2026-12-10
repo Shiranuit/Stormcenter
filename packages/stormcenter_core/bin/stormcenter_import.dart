@@ -1,7 +1,7 @@
 import 'dart:io';
 
 import 'package:args/args.dart';
-import 'package:brainstorm_core/brainstorm_core.dart';
+import 'package:stormcenter_core/stormcenter_core.dart';
 
 void main(List<String> arguments) {
   final parser = ArgParser()
@@ -81,7 +81,7 @@ void main(List<String> arguments) {
 Never _usage(ArgParser parser, String? error) {
   if (error != null) stderr.writeln('$error\n');
   stderr.writeln(
-    'Usage: brainstorm_import --project <dir> [--name <name>] <file.md|dir>...\n${parser.usage}',
+    'Usage: stormcenter_import --project <dir> [--name <name>] <file.md|dir>...\n${parser.usage}',
   );
   exit(error == null ? 0 : 64);
 }

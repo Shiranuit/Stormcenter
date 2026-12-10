@@ -33,13 +33,6 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "2.1.2"
-  brainstorm_core:
-    dependency: "direct main"
-    description:
-      path: "packages/brainstorm_core"
-      relative: true
-    source: path
-    version: "0.1.0"
   characters:
     dependency: transitive
     description:
@@ -633,6 +626,13 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "1.12.2"
+  stormcenter_core:
+    dependency: "direct main"
+    description:
+      path: "packages/stormcenter_core"
+      relative: true
+    source: path
+    version: "0.1.0"
   stream_channel:
     dependency: transitive
     description:

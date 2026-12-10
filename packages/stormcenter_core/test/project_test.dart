@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:brainstorm_core/brainstorm_core.dart';
+import 'package:stormcenter_core/stormcenter_core.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
@@ -10,7 +10,7 @@ void main() {
   late Project project;
 
   setUp(() {
-    dir = Directory.systemTemp.createTempSync('brainstorm_test');
+    dir = Directory.systemTemp.createTempSync('stormcenter_test');
     project = Project.create(p.join(dir.path, 'proj'), name: 'Test');
   });
   tearDown(() => dir.deleteSync(recursive: true));
@@ -218,7 +218,7 @@ Text about beacons.
     expect(project.threads, isEmpty);
     expect(project.readBoard(board.id).nodes.single.artifact, keep.id);
     expect(project.readBoard(board.id).edges, isEmpty);
-    final trash = Directory(p.join(project.root, '.brainstorm', 'trash'));
+    final trash = Directory(p.join(project.root, '.stormcenter', 'trash'));
     expect(
       trash.listSync(recursive: true).whereType<File>().length,
       greaterThanOrEqualTo(4),
@@ -348,7 +348,7 @@ Text about beacons.
   test('importer splits by heading and links favourites', () {
     final src = File(p.join(dir.path, '1-Test.md'))
       ..writeAsStringSync('''
-# Brainstorm 1: test
+# Stormcenter 1: test
 
 Raw notes.
 
@@ -368,7 +368,7 @@ Intro to places.
     final report = importMarkdownFiles(project, [src.path]);
     final titles = report.created.map((a) => a.title).toList();
     expect(titles, [
-      'Brainstorm 1: test',
+      'Stormcenter 1: test',
       'Places',
       'Lakes',
       'Hills',

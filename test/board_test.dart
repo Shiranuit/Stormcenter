@@ -1,12 +1,12 @@
 import 'dart:io';
 
-import 'package:brainstorm/app/app_state.dart';
-import 'package:brainstorm/app/settings.dart';
-import 'package:brainstorm/app/theme.dart';
-import 'package:brainstorm/state/workspace.dart';
-import 'package:brainstorm/ui/board/board_canvas.dart';
-import 'package:brainstorm/ui/workspace_screen.dart';
-import 'package:brainstorm_core/brainstorm_core.dart';
+import 'package:stormcenter/app/app_state.dart';
+import 'package:stormcenter/app/settings.dart';
+import 'package:stormcenter/app/theme.dart';
+import 'package:stormcenter/state/workspace.dart';
+import 'package:stormcenter/ui/board/board_canvas.dart';
+import 'package:stormcenter/ui/workspace_screen.dart';
+import 'package:stormcenter_core/stormcenter_core.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -22,7 +22,7 @@ void main() {
   late Artifact b;
 
   setUp(() {
-    dir = Directory.systemTemp.createTempSync('brainstorm_board');
+    dir = Directory.systemTemp.createTempSync('stormcenter_board');
     project = Project.create(p.join(dir.path, 'proj'), name: 'Board test');
     board = project.createArtifact(title: 'Board', kind: ArtifactKind.board);
     a = project.createArtifact(title: 'Alpha', body: 'alpha body\n');

@@ -1,4 +1,4 @@
-package com.example.brainstorm
+package com.example.stormcenter
 
 import io.flutter.embedding.android.FlutterActivity
 

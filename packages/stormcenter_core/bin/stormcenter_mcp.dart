@@ -1,8 +1,8 @@
 import 'dart:io';
 
 import 'package:args/args.dart';
-import 'package:brainstorm_core/brainstorm_core.dart';
-import 'package:brainstorm_core/mcp.dart';
+import 'package:stormcenter_core/stormcenter_core.dart';
+import 'package:stormcenter_core/mcp.dart';
 import 'package:dart_mcp/stdio.dart';
 
 void main(List<String> arguments) {
@@ -13,7 +13,7 @@ void main(List<String> arguments) {
     args = parser.parse(arguments);
   } on FormatException catch (e) {
     stderr.writeln(
-      '${e.message}\n\nUsage: brainstorm_mcp --project <dir>\n${parser.usage}',
+      '${e.message}\n\nUsage: stormcenter_mcp --project <dir>\n${parser.usage}',
     );
     exit(64);
   }
@@ -24,5 +24,5 @@ void main(List<String> arguments) {
     stderr.writeln(e.message);
     exit(66);
   }
-  BrainstormMcpServer(stdioChannel(input: stdin, output: stdout), project);
+  StormcenterMcpServer(stdioChannel(input: stdin, output: stdout), project);
 }

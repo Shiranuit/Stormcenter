@@ -1,4 +1,4 @@
-import 'package:brainstorm_core/brainstorm_core.dart';
+import 'package:stormcenter_core/stormcenter_core.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../state/workspace.dart';
@@ -418,8 +418,8 @@ class _ArtifactTreeState extends State<ArtifactTree> {
           context,
           title: 'Delete "${a.title}"?',
           message: descendants == 0
-              ? 'It moves to the project trash (.brainstorm/trash) with its relations and comments.'
-              : 'It and its $descendants descendant(s) move to the project trash (.brainstorm/trash) with their relations and comments.',
+              ? 'It moves to the project trash (.stormcenter/trash) with its relations and comments.'
+              : 'It and its $descendants descendant(s) move to the project trash (.stormcenter/trash) with their relations and comments.',
           action: 'Delete',
           destructive: true,
         );

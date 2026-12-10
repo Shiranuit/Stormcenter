@@ -3,7 +3,7 @@ import 'dart:io';
 
 import 'package:path/path.dart' as p;
 
-/// App preferences in `$XDG_CONFIG_HOME/brainstorm/settings.json`.
+/// App preferences in `$XDG_CONFIG_HOME/stormcenter/settings.json`.
 class Settings {
   Settings._(this._file, this.recentProjects);
 
@@ -14,7 +14,7 @@ class Settings {
     final env = Platform.environment;
     final base = env['XDG_CONFIG_HOME'] ??
         p.join(env['HOME'] ?? Directory.systemTemp.path, '.config');
-    final file = File(p.join(base, 'brainstorm', 'settings.json'));
+    final file = File(p.join(base, 'stormcenter', 'settings.json'));
     var recent = <String>[];
     try {
       final json = jsonDecode(file.readAsStringSync()) as Map;
