@@ -503,5 +503,118 @@ Intro to places.
       project.redo();
       expect(project.require(q.id).title, 'A question');
     });
+
+    test('an agent step leaves out files the app changed meanwhile', () {
+      final a = project.createArtifact(title: 'A', body: 'a1\n');
+      final b = project.createArtifact(title: 'B', body: 'b1\n');
+      final before = project.snapshot();
+      final mark = project.undoMark;
+      project.transaction(
+        'user edit',
+        () => project.updateArtifact(a.id, body: 'a2\n'),
+      );
+      Project.open(project.root).updateArtifact(b.id, body: 'b2\n');
+      project.refresh();
+      expect(project.recordSince('Claude', before, mark: mark), 1);
+      project.undo();
+      expect(project.require(b.id).body, 'b1\n');
+      expect(
+        project.require(a.id).body,
+        'a2\n',
+        reason: 'the user edit survives',
+      );
+      project.undo();
+      expect(project.require(a.id).body, 'a1\n');
+    });
+
+    test(
+      'deleting media is journalled as a move, and undo/redo moves it back',
+      () {
+        final big = File(p.join(dir.path, 'big.mp4'))
+          ..writeAsBytesSync(List.filled(2 << 20, 7));
+        final a = project.transaction(
+          'import',
+          () => project.importFile(big.path),
+        );
+        final media = File(p.join(project.root, a.file!));
+        project.transaction('delete', () => project.deleteArtifact(a.id));
+        expect(media.existsSync(), isFalse);
+        project.undo();
+        expect(media.lengthSync(), 2 << 20);
+        project.undo();
+        expect(
+          media.existsSync(),
+          isFalse,
+          reason: 'undoing the import parks the file',
+        );
+        project.redo();
+        expect(media.lengthSync(), 2 << 20);
+        project.redo();
+        expect(media.existsSync(), isFalse);
+        expect(project.artifact(a.id), isNull);
+      },
+    );
+  });
+
+  test('a promoted block keeps its embed separate from its neighbours', () {
+    final a = project.createArtifact(
+      title: 'A',
+      body: 'Example:\n```\ncode\n```\nAfter\n',
+    );
+    final child = project.promote(a.id, snippet: 'code');
+    final doc = MarkdownDoc(project.require(a.id).body);
+    expect(doc.blocks.map((b) => b.type), [
+      BlockType.paragraph,
+      BlockType.embed,
+      BlockType.paragraph,
+    ]);
+    expect(extractLinks(project.require(a.id).body).single.target, child.id);
+  });
+
+  test('a section after a list promotes to a separate embed', () {
+    final a = project.createArtifact(
+      title: 'A',
+      body: '- item\n## Section\ntext\n',
+    );
+    project.promote(a.id, heading: 'Section');
+    final types = MarkdownDoc(project.require(a.id).body).blocks
+        .map((b) => b.type);
+    expect(types, [BlockType.listItem, BlockType.embed]);
+  });
+
+  test(
+    'anchoring a rule is refused, and an unclosed fence is closed first',
+    () {
+      final a = project.createArtifact(
+        title: 'A',
+        body: 'x\n\n---\n\n```\nopen code\n',
+      );
+      expect(
+        () => project.anchorBlock(a.id, blockIndex: 1),
+        throwsA(isA<ProjectException>()),
+      );
+      final anchor = project.anchorBlock(a.id, snippet: 'open code');
+      expect(
+        MarkdownDoc(project.require(a.id).body).blockByAnchor(anchor)?.type,
+        BlockType.code,
+      );
+    },
+  );
+
+  test('promote never reuses a sibling\'s order', () {
+    final a = project.createArtifact(
+      title: 'A',
+      body: 'para\n\n![[zzzzzzzz|x]]\n',
+    );
+    project.createArtifact(title: 'Loose', parent: a.id, order: 1);
+    final linked = project.createArtifact(
+      title: 'Linked',
+      parent: a.id,
+      order: 2,
+    );
+    project.updateArtifact(a.id, body: 'para\n\n![[${linked.id}|Linked]]\n');
+    final child = project.promote(a.id, snippet: 'para');
+    expect(child.order, isNot(1));
+    expect(child.order, lessThan(2));
   });
 }

@@ -171,7 +171,9 @@ class _DocumentBodyState extends State<DocumentBody> {
 
     var newLines = text.isEmpty ? <String>[] : text.split('\n');
     if (edit.anchor != null && newLines.isNotEmpty) {
-      if (edit.anchorOnOwnLine) {
+      // A code fence or table row can't carry a trailing anchor.
+      final lastType = MarkdownDoc(newLines.join('\n')).blocks.lastOrNull?.type;
+      if (edit.anchorOnOwnLine || lastType == BlockType.code || lastType == BlockType.table) {
         newLines.add('^${edit.anchor}');
       } else {
         newLines[newLines.length - 1] = '${newLines.last} ^${edit.anchor}';
@@ -217,6 +219,7 @@ class _DocumentBodyState extends State<DocumentBody> {
   /// Removes doubled blank lines around [at] left by a removal or insertion.
   void _collapseBlank(MarkdownDoc doc, int at) {
     final lines = doc.lines;
+    if (lines.length < 2) return;
     for (var i = (at + 2).clamp(0, lines.length - 1); i > 0 && i >= at - 2; i--) {
       if (i < lines.length && lines[i].trim().isEmpty && lines[i - 1].trim().isEmpty) {
         doc.replaceLines(i, i + 1, []);
@@ -330,9 +333,11 @@ class _DocumentBodyState extends State<DocumentBody> {
     if (edit != null && edit.blockIndex == null && edit.insertAfter < 0) {
       children.add(_editor(edit));
     }
+    final keyed = <String>{};
     for (var i = 0; i < doc.blocks.length; i++) {
       final block = doc.blocks[i];
-      final key = block.anchor == null
+      // A duplicated anchor (pasted in Source) must not reuse a GlobalKey.
+      final key = block.anchor == null || !keyed.add(block.anchor!)
           ? null
           : _blockKeys.putIfAbsent(block.anchor!, GlobalKey.new);
       if (edit != null && edit.blockIndex == i) {
@@ -583,9 +588,9 @@ class _BlockTileState extends State<_BlockTile> {
                 ? 'Promote section to artifact'
                 : 'Promote block to artifact',
           ),
-        if (!isEmbed) _item('link', Icons.add_link_rounded, 'Link this block to…'),
-        if (!isEmbed) _item('copy', Icons.content_copy_rounded, 'Copy link to block'),
-        if (!isEmbed) _item('comment', Icons.add_comment_outlined, 'Comment on this block'),
+        if (canPromote) _item('link', Icons.add_link_rounded, 'Link this block to…'),
+        if (canPromote) _item('copy', Icons.content_copy_rounded, 'Copy link to block'),
+        if (canPromote) _item('comment', Icons.add_comment_outlined, 'Comment on this block'),
         const PopupMenuDivider(),
         _item('insert', Icons.add_rounded, 'Insert text below'),
         _item('delete', Icons.delete_outline_rounded, 'Delete block'),

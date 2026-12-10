@@ -15,6 +15,12 @@ class UndoStep {
   /// Contents right after the step, to detect later changes made elsewhere
   /// (e.g. by an agent through another process).
   final after = <String, Uint8List?>{};
+
+  /// Renames the step performed, in order, as (from, to). Large files are
+  /// journalled this way instead of by content.
+  final moves = <(String, String)>[];
+
+  bool get isEmpty => changes.isEmpty && moves.isEmpty;
 }
 
 class JournalConflict implements Exception {
@@ -27,7 +33,21 @@ class JournalConflict implements Exception {
 /// whole transaction can be undone and redone. Outside a transaction
 /// nothing is recorded (the MCP server never opens one).
 class Journal {
+  Journal(this.holdDir);
+
+  /// Where large files removed by an undo wait, so a redo can move them back.
+  final String holdDir;
+
   final _undo = <UndoStep>[];
+
+  /// Every path a recorded step touched, in order. [mark] and [touchedSince]
+  /// let an outside recording leave out paths someone else changed.
+  final _touched = <String>[];
+
+  int get mark => _touched.length;
+
+  Set<String> touchedSince(int mark) =>
+      _touched.sublist(mark.clamp(0, _touched.length)).toSet();
   final _redo = <UndoStep>[];
   UndoStep? _open;
   int _depth = 0;
@@ -45,10 +65,19 @@ class Journal {
     if (--_depth > 0) return;
     final step = _open;
     _open = null;
-    if (step == null || step.changes.isEmpty) return;
+    if (step == null || step.isEmpty) return;
+    _commit(step);
+  }
+
+  void _commit(UndoStep step) {
     for (final path in step.changes.keys) {
       step.after[path] = _read(path);
     }
+    _touched
+      ..addAll(step.changes.keys)
+      ..addAll([
+        for (final (from, to) in step.moves) ...[from, to],
+      ]);
     _undo.add(step);
     if (_undo.length > maxSteps) _undo.removeAt(0);
     _redo.clear();
@@ -57,14 +86,11 @@ class Journal {
   /// Records a step whose previous contents were captured elsewhere (e.g.
   /// a snapshot taken before an agent ran in another process).
   void push(UndoStep step) {
-    if (step.changes.isEmpty) return;
-    for (final path in step.changes.keys) {
-      step.after[path] = _read(path);
-    }
-    _undo.add(step);
-    if (_undo.length > maxSteps) _undo.removeAt(0);
-    _redo.clear();
+    if (!step.isEmpty) _commit(step);
   }
+
+  /// Call before renaming [from] to [to].
+  void rememberMove(String from, String to) => _open?.moves.add((from, to));
 
   /// Call before changing [path].
   void remember(String path) {
@@ -84,31 +110,55 @@ class Journal {
   String? _swap(List<UndoStep> from, List<UndoStep> to) {
     if (from.isEmpty || _open != null) return null;
     final step = from.removeLast();
+    String? conflict;
     for (final path in step.changes.keys) {
-      if (!_same(_read(path), step.after[path])) {
-        _undo.clear();
-        _redo.clear();
-        throw JournalConflict(step.label, path);
-      }
+      if (!_same(_read(path), step.after[path])) conflict = path;
     }
+    for (final (_, dst) in step.moves) {
+      if (!File(dst).existsSync()) conflict = dst;
+    }
+    if (conflict != null) {
+      _undo.clear();
+      _redo.clear();
+      throw JournalConflict(step.label, conflict);
+    }
+
     final inverse = UndoStep(step.label);
+    for (final (src, dst) in step.moves.reversed) {
+      Directory(p.dirname(src)).createSync(recursive: true);
+      File(dst).renameSync(src);
+      inverse.moves.add((dst, src));
+    }
     for (final path in step.changes.keys.toList().reversed) {
       final file = File(path);
-      inverse.changes[path] = _read(path);
-      inverse.after[path] = step.changes[path];
       final before = step.changes[path];
       if (before == null) {
-        if (file.existsSync()) file.deleteSync();
+        if (!file.existsSync()) {
+          inverse.changes[path] = null;
+        } else if (file.lengthSync() > _largeFile) {
+          // Keep big media out of memory: park it for a redo.
+          final hold = p.join(holdDir, '${newId(10)}${p.extension(path)}');
+          Directory(holdDir).createSync(recursive: true);
+          file.renameSync(hold);
+          inverse.moves.add((path, hold));
+        } else {
+          inverse.changes[path] = file.readAsBytesSync();
+          file.deleteSync();
+        }
       } else {
+        inverse.changes[path] = _read(path);
         Directory(p.dirname(path)).createSync(recursive: true);
         final tmp = File('$path.tmp-${newId(6)}')
           ..writeAsBytesSync(before, flush: true);
         tmp.renameSync(path);
       }
+      inverse.after[path] = before;
     }
     to.add(inverse);
     return step.label;
   }
+
+  static const _largeFile = 1 << 20;
 
   static Uint8List? _read(String path) {
     final file = File(path);

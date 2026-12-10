@@ -58,7 +58,11 @@ class Backlink {
 /// operating when another process (the app or an agent) may have written.
 class Project {
   Project._(String root, String name)
-    : this._withJournal(root, name, Journal());
+    : this._withJournal(
+        root,
+        name,
+        Journal(p.join(root, '.brainstorm', 'undo')),
+      );
 
   Project._withJournal(this.root, this.name, this._journal)
     : _items = _Store(
@@ -112,6 +116,9 @@ class Project {
 
   /// Reverts the last transaction made through this instance and reloads.
   /// Returns its label, or null when there is nothing to undo.
+  /// Position in the undo journal, for [recordSince].
+  int get undoMark => _journal.mark;
+
   /// Contents of the small data files (items, relations, comments,
   /// boards), to diff against later with [recordSince].
   Map<String, Uint8List> snapshot() => {
@@ -127,17 +134,25 @@ class Project {
   /// Records everything that changed since [before] (typically another
   /// process's work, such as an agent run) as one undoable step. Returns
   /// the number of files that changed.
-  int recordSince(String label, Map<String, Uint8List> before) {
+  ///
+  /// Paths that recorded steps touched since [mark] (taken with
+  /// [undoMark] when [before] was) are left out, so undoing the step never
+  /// reverts the user's own edits or another run's.
+  int recordSince(String label, Map<String, Uint8List> before, {int? mark}) {
     final now = snapshot();
     final step = UndoStep(label);
+    final skip = mark == null ? const <String>{} : _journal.touchedSince(mark);
     for (final entry in before.entries) {
       final current = now[entry.key];
+      if (skip.contains(entry.key)) continue;
       if (current == null || !_sameBytes(current, entry.value)) {
         step.changes[entry.key] = entry.value;
       }
     }
     for (final path in now.keys) {
-      if (!before.containsKey(path)) step.changes[path] = null;
+      if (!before.containsKey(path) && !skip.contains(path)) {
+        step.changes[path] = null;
+      }
     }
     _journal.push(step);
     return step.changes.length;
@@ -548,9 +563,7 @@ class Project {
       if (!file.existsSync()) return;
       final target = p.join(trash, p.relative(absolute, from: root));
       Directory(p.dirname(target)).createSync(recursive: true);
-      _journal
-        ..remember(absolute)
-        ..remember(target);
+      _journal.rememberMove(absolute, target);
       file.renameSync(target);
     }
 
@@ -613,7 +626,12 @@ class Project {
       snippet: snippet,
       blockIndex: blockIndex,
     );
-    final result = doc.ensureAnchor(block);
+    final String result;
+    try {
+      result = doc.ensureAnchor(block);
+    } on ArgumentError catch (e) {
+      throw ProjectException('${e.message}');
+    }
     if (doc.text != a.body) {
       a.body = doc.text;
       _saveArtifact(a);
@@ -677,10 +695,18 @@ class Project {
       0,
       moved.first.length - moved.first.trimLeft().length,
     );
-    final replacement = block.type == BlockType.listItem
-        ? '$indent- [[${child.id}|${child.title}]]'
-        : embedLine(child.id, child.title);
-    doc.replaceLines(start, end, [replacement]);
+    final List<String> replacement;
+    if (block.type == BlockType.listItem) {
+      replacement = ['$indent- [[${child.id}|${child.title}]]'];
+    } else {
+      // Blank lines around the embed keep it a block of its own.
+      replacement = [
+        if (start > 0 && doc.lines[start - 1].trim().isNotEmpty) '',
+        embedLine(child.id, child.title),
+        if (end < doc.lines.length && doc.lines[end].trim().isNotEmpty) '',
+      ];
+    }
+    doc.replaceLines(start, end, replacement);
     src.body = doc.text;
     _saveArtifact(src);
 
@@ -1048,7 +1074,13 @@ class Project {
           ? prev.order + 1
           : (prev.order + after.first.order) / 2;
     }
-    if (next != null) return next.order - 1;
+    if (next != null) {
+      final before = children(src.id)
+          .where((c) => c.order < next.order && c.id != childId);
+      return before.isEmpty
+          ? next.order - 1
+          : (before.last.order + next.order) / 2;
+    }
     return _nextOrder(src.id);
   }
 

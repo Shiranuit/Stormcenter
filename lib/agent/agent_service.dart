@@ -80,6 +80,7 @@ class AgentService extends ChangeNotifier {
         ? ''
         : '[The user is looking at "${viewing.title}" [${viewing.id}] (${viewing.kind.name}).]\n\n';
     final before = project.snapshot();
+    final mark = project.undoMark;
     try {
       final process = await _start('$context${message.trim()}', resume: _sessionId);
       _chatProcess = process;
@@ -102,16 +103,16 @@ class AgentService extends ChangeNotifier {
       _chatProcess = null;
       _preparing = false;
       status = null;
-      _record('Claude: ${_short(message)}', before);
+      _record('Claude: ${_short(message)}', before, mark);
       _saveChat();
       notifyListeners();
     }
   }
 
   /// Makes whatever the run changed one undoable step.
-  void _record(String label, Map<String, Uint8List> before) {
+  void _record(String label, Map<String, Uint8List> before, int mark) {
     project.refresh();
-    if (project.recordSince(label, before) > 0) onRecorded?.call();
+    if (project.recordSince(label, before, mark: mark) > 0) onRecorded?.call();
   }
 
   static String _short(String text) {
@@ -167,6 +168,7 @@ class AgentService extends ChangeNotifier {
     );
 
     final before = project.snapshot();
+    final mark = project.undoMark;
     try {
       final process = await _start(b.toString());
       _threadProcesses[thread.id] = process;
@@ -191,7 +193,7 @@ class AgentService extends ChangeNotifier {
     } finally {
       _threadProcesses.remove(thread.id);
       threadRuns.remove(thread.id);
-      _record('Claude: thread on ${_short(artifact.title)}', before);
+      _record('Claude: thread on ${_short(artifact.title)}', before, mark);
       notifyListeners();
     }
   }

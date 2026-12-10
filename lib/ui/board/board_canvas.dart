@@ -237,11 +237,41 @@ class BoardCanvasState extends State<BoardCanvas> {
     }
   }
 
-  void _save() {
-    final board = _board;
-    if (board == null) return;
-    _ws.mutate(label: 'Board change', (p) => p.writeBoard(widget.boardId, board));
+  /// Writes the given nodes' and edges' in-memory edits onto the board as
+  /// it is on disk, so changes made meanwhile by Claude (another process)
+  /// are kept instead of being overwritten by a stale copy.
+  void _save({Iterable<String> nodes = const [], Iterable<String> edges = const [], String label = 'Board change'}) {
+    final local = _board;
+    if (local == null) return;
+    final ws = _ws;
+    ws.mutate(label: label, (p) {
+      final disk = p.readBoard(widget.boardId);
+      for (final id in nodes) {
+        final from = local.node(id);
+        final to = disk.node(id);
+        if (from == null || to == null) continue;
+        to
+          ..x = from.x
+          ..y = from.y
+          ..w = from.w
+          ..h = from.h
+          ..text = from.text
+          ..color = from.color
+          ..shape = from.shape
+          ..view = _pendingViews.remove(id) ?? to.view;
+      }
+      for (final id in edges) {
+        final from = local.edges.where((e) => e.id == id).firstOrNull;
+        final to = disk.edges.where((e) => e.id == id).firstOrNull;
+        if (from != null && to != null) to.label = from.label;
+      }
+      p.writeBoard(widget.boardId, disk);
+    });
   }
+
+  /// Nested-board viewports waiting to be saved (kept apart from [_board],
+  /// which a reload may replace before the save fires).
+  final _pendingViews = <String, BoardViewport>{};
 
   /// Places nodes centred on [world] (or the view centre) and selects them.
   List<BoardNode> place(List<BoardNode> nodes, {Offset? world}) {
@@ -316,7 +346,6 @@ class BoardCanvasState extends State<BoardCanvas> {
   }
 
   void _connect(String from, String to) {
-    _save();
     final edge = _ws.mutate(label: 'Connect', (p) => p.connectOnBoard(widget.boardId, from, to));
     if (edge != null) {
       setState(() {
@@ -337,7 +366,7 @@ class BoardCanvasState extends State<BoardCanvas> {
       return;
     }
     live.text = text;
-    _save();
+    _save(nodes: [live.id], label: 'Edit text');
   }
 
   void _activate(BoardNode node) {
@@ -373,9 +402,26 @@ class BoardCanvasState extends State<BoardCanvas> {
   }
 
   void _nestedViewChanged(String nodeId, BoardViewport view) {
+    _pendingViews[nodeId] = view;
     _board?.node(nodeId)?.view = view;
     _nestedViewSave?.cancel();
-    _nestedViewSave = Timer(const Duration(milliseconds: 600), _save);
+    _nestedViewSave = Timer(
+      const Duration(milliseconds: 600),
+      () => _saveView(nodeId),
+    );
+  }
+
+  /// Saves only a nested board's viewport (no geometry from a stale copy).
+  void _saveView(String nodeId) {
+    final view = _pendingViews.remove(nodeId);
+    if (view == null || !mounted) return;
+    _ws.mutate(label: 'Pan inside board', (p) {
+      final disk = p.readBoard(widget.boardId);
+      final node = disk.node(nodeId);
+      if (node == null) return;
+      node.view = view;
+      p.writeBoard(widget.boardId, disk);
+    });
   }
 
   Future<void> _editEdgeLabel(BoardEdge edge) async {
@@ -384,7 +430,7 @@ class BoardCanvasState extends State<BoardCanvas> {
     final live = _board?.edges.where((e) => e.id == edge.id).firstOrNull;
     if (live == null) return;
     live.label = label.trim().isEmpty ? null : label.trim();
-    _save();
+    _save(edges: [live.id], label: 'Label connector');
   }
 
   // ------------------------------------------------------------- pointer
@@ -560,8 +606,10 @@ class BoardCanvasState extends State<BoardCanvas> {
     final drag = _drag;
     _drag = _Drag.none;
     switch (drag) {
-      case _Drag.move || _Drag.resize:
-        if (_dragMoved) _save();
+      case _Drag.move:
+        if (_dragMoved) _save(nodes: _origin.keys.toList(), label: 'Move on board');
+      case _Drag.resize:
+        if (_dragMoved) _save(nodes: _selected.toList(), label: 'Resize');
       case _Drag.pan:
         if (_dragMoved) _viewChanged();
       case _Drag.connect:
@@ -852,7 +900,7 @@ class BoardCanvasState extends State<BoardCanvas> {
                   n.color = entry.key;
                 }
                 setState(() {});
-                _save();
+                _save(nodes: nodes.map((n) => n.id), label: 'Colour');
               },
               child: Padding(
                 padding: const EdgeInsets.all(4),
@@ -884,7 +932,7 @@ class BoardCanvasState extends State<BoardCanvas> {
               onPressed: () {
                 nodes.first.shape = shape;
                 setState(() {});
-                _save();
+                _save(nodes: [nodes.first.id], label: 'Shape');
               },
             ),
           );

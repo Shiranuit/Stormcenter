@@ -129,6 +129,24 @@ class MarkdownDoc {
     while (existing.contains(anchor)) {
       anchor = newAnchor();
     }
+    if (b.type == BlockType.rule) {
+      throw ArgumentError('A horizontal rule cannot carry an anchor');
+    }
+    if (b.type == BlockType.code) {
+      // An unclosed fence would swallow the anchor line: close it first.
+      final opener = _fence.firstMatch(lines[b.start])!.group(1)!;
+      final closed =
+          b.end - b.start > 1 &&
+          lines
+              .sublist(b.start + 1, b.end)
+              .any((l) => l.trimLeft().startsWith(opener));
+      if (!closed) {
+        lines.insert(b.end, opener);
+        lines.insert(b.end + 1, '^$anchor');
+        _blocks = null;
+        return anchor;
+      }
+    }
     if (b.type == BlockType.code || b.type == BlockType.table) {
       // Appending to a fence or table row would corrupt it; Obsidian puts the
       // anchor on its own line right after such blocks.
@@ -236,7 +254,8 @@ class MarkdownDoc {
                   _heading.hasMatch(l) ||
                   _fence.hasMatch(l) ||
                   _quote.hasMatch(l) ||
-                  _rule.hasMatch(l))) {
+                  _rule.hasMatch(l) ||
+                  _embedLine.hasMatch(l))) {
             break;
           }
           lastContent = j;
@@ -274,6 +293,7 @@ class MarkdownDoc {
           !_heading.hasMatch(lines[j]) &&
           !_fence.hasMatch(lines[j]) &&
           !_quote.hasMatch(lines[j]) &&
+          !_embedLine.hasMatch(lines[j]) &&
           !(_listItem.hasMatch(lines[j]) && _indent(lines[j]) <= 3)) {
         j++;
       }

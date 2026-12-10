@@ -129,4 +129,22 @@ void main() {
     await tester.pumpAndSettle();
     expect(state.zoom, greaterThan(1.5));
   });
+
+  testWidgets('a drag does not overwrite nodes another process added meanwhile', (tester) async {
+    final origin = await pumpBoard(tester);
+    final gesture = await tester.startGesture(origin + const Offset(200, 150), kind: PointerDeviceKind.mouse);
+    await gesture.moveTo(origin + const Offset(230, 170));
+    await tester.pump();
+    // Claude places a sticky through MCP (another process) mid-drag.
+    Project.open(project.root).placeOnBoard(board.id, [
+      BoardNode(id: '', type: BoardNodeType.sticky, text: 'from Claude', x: 900, y: 600),
+    ]);
+    await gesture.moveTo(origin + const Offset(260, 190));
+    await gesture.up();
+    await tester.pumpAndSettle();
+
+    final nodes = saved().nodes;
+    expect(nodes.map((n) => n.text), contains('from Claude'));
+    expect(nodes.firstWhere((n) => n.artifact == a.id).x, closeTo(160, 1));
+  });
 }
