@@ -187,10 +187,10 @@ A stdio server. Before every call it reloads only the files whose mtime changed,
 |---|---|
 | Navigate | `project_overview`, `get_tree`, `search` (`tag:x` and `kind:x` filter; an empty query with `tag:question` lists every open question), `read_artifact` (images are returned as image content; embeds can be expanded) |
 | Edit | `create_artifact` (folder, document, board or kanban), `update_artifact`, `edit_body` (exact-match replace), `move_artifact`, `delete_artifact` (to trash), `import_file` |
-| Structure | `promote`, `anchor_block`, `link`, `unlink`, `list_relations` |
+| Structure | `promote` (leaves an embed, or a plain link with `as_link`), `anchor_block`, `link`, `update_relation` (type or note), `unlink`, `list_relations` |
 | Comments | `list_threads` (with where a thread is pinned), `comment` (on a whiteboard, `node` or `x`/`y` pins it), `resolve_thread` |
 | Questions | `ask_question` (about a document or block, in its folder), `answer_question` (write the answer, point at a document that answers it, or both), `reopen_question` |
-| Tags | `list_tags` (counts and colours), `set_tag_color` |
+| Tags | `list_tags` (counts and colours), `set_tag_color`, `rename_tag` (with its colour and tied Kanban columns; onto a tag in use, it merges) |
 | Boards | `read_board`, `place_on_board`, `connect_on_board`, `update_board_nodes`, `remove_from_board` |
 | Kanban | `read_kanban`, `place_on_kanban` (add or move a card: column and position; into a tied column it swaps the tags), `remove_from_kanban`, `set_kanban_columns` (`"Open #question"` ties a column), `set_kanban_scope`; `create_artifact` takes a Kanban `template` |
 
@@ -220,7 +220,7 @@ The app is a Linux desktop build that runs under WSLg. Its layout:
 - **Toolbar:** project menu (open, new, recent, close), back/forward, undo/redo, search, New (folder, document, whiteboard, Kanban, question, parked idea), Import, and a toggle for the side panel.
 - **Creating:** one dialog for everything, with an **In** picker (top level or any folder) that defaults as described under Folders. Questions and parked ideas also take optional details and an **About** document, prefilled with what is open; they don't open once created, so you keep reading.
 - **Sidebar:**
-  - **Tree:** folders and what they hold, from `parent`/`order`. Drag a row above or below another to reorder, or onto a folder to put it inside. Right-click a folder for a new folder, document, whiteboard or Kanban inside; any row for a question about it, rename, add tag, toggling the built-in tags, *Move to…* (any folder or the top level), and delete. Rows also drag onto whiteboards.
+  - **Tree:** folders and what they hold, from `parent`/`order`. Drag a row above or below another to reorder, or onto a folder to put it inside. Right-click a folder for a new folder, document, whiteboard or Kanban inside, or the empty space below the rows for one at the top level (an empty tree shows those four as buttons); any row for a question about it, rename, add tag, toggling the built-in tags, *Move to…* (any folder or the top level), and delete. Rows also drag onto whiteboards.
   - **Questions** and **Parked:** every document tagged `question` or `parked`, grouped by top-level folder, with what each is about (↳). *New question* / *Park an idea* at the top.
   - **Tags** (tag icon): every tag with its count and colour. Pick one to list what carries it; right-click to recolour, reset, or rename (renaming onto an existing tag merges them). Clicking a tag chip anywhere opens this tab on it.
 - **Document:** breadcrumb (its folders), editable title, coloured tag chips, and buttons for *Tag* (autocompletes existing and built-in tags), *Ask* (a question linked to this document), *Link* and *Source*. Under the header, a question shows a bar with what it is about, *Answer ▾* (write it here, answer with a new document, a document already answers it, just mark it answered), what answers it, and *Reopen*; any other page lists the questions asked about it, open ones first. A folder also has *Add* (folder, document, whiteboard or Kanban inside) and shows its contents as cards above its description. The body is a list of rendered blocks:

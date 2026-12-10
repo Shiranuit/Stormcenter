@@ -231,7 +231,8 @@ base class StormcenterMcpServer extends MCPServer with ToolsSupport {
         name: 'promote',
         description:
             'Turns a heading section (or a single block) into its own '
-            'document in the same folder, leaving an embed in its place. '
+            'document in the same folder, leaving an embed in its place '
+            '(or a plain link with as_link). '
             'Relations and comments on moved blocks follow. Identify the block '
             'by anchor, heading title, or a text snippet.',
         inputSchema: Schema.object(
@@ -244,6 +245,10 @@ base class StormcenterMcpServer extends MCPServer with ToolsSupport {
               description: 'Defaults to the heading or the bold subject.',
             ),
             'tags': Schema.list(items: Schema.string()),
+            'as_link': Schema.bool(
+              description: 'Leave a [[link]] instead of an embed, so the '
+                  'text no longer shows in the original.',
+            ),
           },
           required: ['id'],
         ),
@@ -298,6 +303,21 @@ base class StormcenterMcpServer extends MCPServer with ToolsSupport {
         ),
       ),
       _unlink,
+    ),
+    (
+      Tool(
+        name: 'update_relation',
+        description: 'Changes the type or note of an existing relation.',
+        inputSchema: Schema.object(
+          properties: {
+            'relation': Schema.string(),
+            'type': Schema.string(),
+            'note': Schema.string(description: 'Empty to remove the note.'),
+          },
+          required: ['relation'],
+        ),
+      ),
+      _updateRelation,
     ),
     (
       Tool(
@@ -400,6 +420,20 @@ base class StormcenterMcpServer extends MCPServer with ToolsSupport {
         ),
       ),
       _setTagColor,
+    ),
+    (
+      Tool(
+        name: 'rename_tag',
+        description:
+            'Renames a tag on every artifact, with its colour and the Kanban '
+            'columns tied to it. Renaming onto a tag already in use merges '
+            'the two.',
+        inputSchema: Schema.object(
+          properties: {'from': Schema.string(), 'to': Schema.string()},
+          required: ['from', 'to'],
+        ),
+      ),
+      _renameTag,
     ),
     (
       Tool(
@@ -874,6 +908,7 @@ base class StormcenterMcpServer extends MCPServer with ToolsSupport {
       snippet: _optString(args, 'snippet'),
       title: _optString(args, 'title'),
       tags: _optStrings(args, 'tags')?.map(Project.normalizeTag).toList(),
+      asLink: args['as_link'] == true,
     );
     return _text('Promoted to ${_line(child)}');
   }
@@ -900,6 +935,15 @@ base class StormcenterMcpServer extends MCPServer with ToolsSupport {
   CallToolResult _unlink(Map<String, Object?> args) {
     project.unlink(_string(args, 'relation'));
     return _text('Relation removed.');
+  }
+
+  CallToolResult _updateRelation(Map<String, Object?> args) {
+    final r = project.updateRelation(
+      _string(args, 'relation'),
+      type: _optString(args, 'type'),
+      note: args['note'] as String?,
+    );
+    return _text('Relation is now ${_relationLine(r, null)}');
   }
 
   CallToolResult _listRelations(Map<String, Object?> args) {
@@ -991,6 +1035,14 @@ base class StormcenterMcpServer extends MCPServer with ToolsSupport {
     final tag = Project.normalizeTag(_string(args, 'tag'));
     project.setTagColor(tag, _optString(args, 'color'));
     return _text('#$tag is now ${project.tagColors[tag] ?? 'the default colour'}.');
+  }
+
+  CallToolResult _renameTag(Map<String, Object?> args) {
+    final from = Project.normalizeTag(_string(args, 'from'));
+    final to = Project.normalizeTag(_string(args, 'to'));
+    final merging = project.artifacts.any((a) => a.hasTag(to));
+    final n = project.renameTag(from, to);
+    return _text('#$from ${merging ? 'merged into' : 'renamed to'} #$to on $n artifact(s).');
   }
 
   CallToolResult _comment(Map<String, Object?> args) {
