@@ -45,4 +45,24 @@ void main() {
     await Future<void>.delayed(const Duration(milliseconds: 800));
     expect(events, greaterThan(0), reason: 'still watching after the burst');
   });
+
+  test('watch reports tag colour changes but not other root files', () async {
+    var events = 0;
+    final sub = project
+        .watch(debounce: const Duration(milliseconds: 50))
+        .listen((_) => events++);
+    addTearDown(sub.cancel);
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+
+    File(p.join(project.root, 'notes.txt')).writeAsStringSync('unrelated');
+    await Future<void>.delayed(const Duration(milliseconds: 400));
+    expect(events, 0);
+
+    // Another process (the MCP server) sets a colour.
+    Project.open(project.root).setTagColor('lore', '#123456');
+    await Future<void>.delayed(const Duration(milliseconds: 400));
+    expect(events, greaterThan(0));
+    expect(project.refresh().tags, isTrue);
+    expect(project.tagColors, {'lore': '#123456'});
+  });
 }

@@ -67,6 +67,10 @@ Future<void> _run(Map<String, Object?> step, AppState app) async {
       ws.open(a.id);
     case {'palette': true}:
       showSearchPalette(_innerContext(context));
+    case {'palette': final String query}:
+      showSearchPalette(_innerContext(context), query: query);
+    case {'showTag': final String tag}:
+      _ws(app).showTag(tag);
     case {'link': true}:
       final ws = _ws(app);
       showLinkDialog(_innerContext(context), from: Endpoint(ws.current!.id));

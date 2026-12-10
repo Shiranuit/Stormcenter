@@ -4,9 +4,11 @@ import 'package:stormcenter/app/app_state.dart';
 import 'package:stormcenter/app/settings.dart';
 import 'package:stormcenter/app/theme.dart';
 import 'package:stormcenter/state/workspace.dart';
+import 'package:stormcenter/ui/dialogs.dart';
+import 'package:stormcenter/ui/style.dart';
 import 'package:stormcenter/ui/workspace_screen.dart';
 import 'package:stormcenter_core/stormcenter_core.dart';
-import 'package:flutter/gestures.dart' show PointerDeviceKind;
+import 'package:flutter/gestures.dart' show PointerDeviceKind, kSecondaryButton;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -167,6 +169,152 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('How big is a region?'), findsOneWidget);
     expect(find.text('in World'), findsOneWidget);
+  });
+
+  Finder inDialog(Finder f) => find.descendant(of: find.byType(AlertDialog), matching: f);
+
+  testWidgets('New puts things in the open folder, or anywhere you pick', variant: _linux, (tester) async {
+    final folder = project.createArtifact(title: 'Places', kind: ArtifactKind.folder);
+    final note = project.createArtifact(title: 'Harbour', parent: folder.id);
+    await pumpApp(tester);
+    ws.open(note.id);
+    await tester.pumpAndSettle();
+
+    Future<void> newBoard(String title, {String? place}) async {
+      await tester.tap(find.widgetWithText(FilledButton, 'New'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Whiteboard').last);
+      await tester.pumpAndSettle();
+      expect(find.text('New whiteboard'), findsOneWidget);
+      expect(inDialog(find.text('Places')), findsOneWidget, reason: 'defaults to the folder of what is open');
+      if (place != null) {
+        await tester.tap(find.byType(DropdownButtonFormField<String?>));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(place).last);
+        await tester.pumpAndSettle();
+      }
+      await tester.enterText(inDialog(find.byType(TextField)).first, title);
+      await tester.tap(find.widgetWithText(FilledButton, 'Create'));
+      await tester.pumpAndSettle();
+    }
+
+    await newBoard('Port map');
+    final inFolder = project.artifacts.singleWhere((a) => a.title == 'Port map');
+    expect(inFolder.kind, ArtifactKind.board);
+    expect(inFolder.parent, folder.id);
+    expect(ws.current?.id, inFolder.id);
+
+    ws.open(note.id);
+    await tester.pumpAndSettle();
+    await newBoard('World map', place: 'Top level');
+    expect(project.artifacts.singleWhere((a) => a.title == 'World map').parent, isNull);
+
+    // A folder shows what it holds.
+    ws.open(folder.id);
+    await tester.pumpAndSettle();
+    expect(find.text('Port map'), findsWidgets);
+    expect(find.text('Whiteboard'), findsOneWidget);
+
+    // Right-click > Move to… puts the top-level board into the folder.
+    await tester.tap(find.text('World map'), buttons: kSecondaryButton);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Move to…'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.descendant(of: find.byType(SimpleDialog), matching: find.text('Places')));
+    await tester.pumpAndSettle();
+    expect(project.artifacts.singleWhere((a) => a.title == 'World map').parent, folder.id);
+    expect(errors, isEmpty);
+  });
+
+  testWidgets('Ask creates a question linked to the open document', variant: _linux, (tester) async {
+    final folder = project.createArtifact(title: 'Combat', kind: ArtifactKind.folder);
+    final doc = project.createArtifact(title: 'Parry rules', parent: folder.id);
+    final other = project.createArtifact(title: 'Stamina');
+    await pumpApp(tester);
+    ws.open(doc.id);
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.widgetWithText(TextButton, 'Ask'));
+    await tester.pumpAndSettle();
+    expect(find.text('New question'), findsOneWidget);
+    expect(inDialog(find.text('Parry rules')), findsOneWidget, reason: 'linked to the open document');
+    await tester.enterText(inDialog(find.byType(TextField)).first, 'Can you parry arrows?');
+    await tester.enterText(inDialog(find.byType(TextField)).at(1), 'Only with a shield?');
+    await tester.tap(find.widgetWithText(FilledButton, 'Create'));
+    await tester.pumpAndSettle();
+
+    final q = project.artifacts.singleWhere((a) => a.title == 'Can you parry arrows?');
+    expect(q.status, ArtifactStatus.question);
+    expect(q.parent, folder.id, reason: 'in the folder of the document');
+    expect(q.body.trim(), 'Only with a shield?');
+    final r = project.relationsOf(q.id).single;
+    expect((r.from.artifact, r.to.artifact, r.type), (q.id, doc.id, 'questions'));
+    expect(ws.current?.id, doc.id, reason: 'the document stays open');
+
+    // From the Questions tab, linking to something else instead.
+    await tester.tap(find.text('Questions'));
+    await tester.pumpAndSettle();
+    expect(find.text('↳ Parry rules'), findsOneWidget);
+    await tester.tap(find.text('New question'));
+    await tester.pumpAndSettle();
+    await tester.tap(inDialog(find.text('Remove')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Link to a document (optional)'));
+    await tester.pumpAndSettle();
+    await tester.enterText(inDialog(find.byType(TextField)).last, 'stamina');
+    await tester.pumpAndSettle();
+    await tester.tap(inDialog(find.text('Stamina')).last);
+    await tester.pumpAndSettle();
+    await tester.enterText(inDialog(find.byType(TextField)).first, 'Does stamina regenerate?');
+    await tester.tap(find.widgetWithText(FilledButton, 'Create'));
+    await tester.pumpAndSettle();
+
+    final q2 = project.artifacts.singleWhere((a) => a.title == 'Does stamina regenerate?');
+    expect(project.relationsOf(q2.id).single.to.artifact, other.id);
+    expect(find.text('↳ Stamina'), findsOneWidget);
+    await drain(tester);
+    expect(errors, isEmpty);
+  });
+
+  testWidgets('tags are coloured, listed, and searchable', variant: _linux, (tester) async {
+    final a = project.createArtifact(title: 'Sword', tags: ['combat', 'items']);
+    project.createArtifact(title: 'Shield wall', tags: ['combat']);
+    project.createArtifact(title: 'Swordsmith');
+    project.setTagColor('combat', '#3f6fd8');
+    await pumpApp(tester);
+    ws.open(a.id);
+    await tester.pumpAndSettle();
+
+    final chip = tester.widget<TagChip>(find.widgetWithText(TagChip, '#combat'));
+    expect(chip.color, const Color(0xFF3F6FD8));
+
+    // Adding a tag offers existing ones and normalises new ones.
+    await tester.tap(find.widgetWithText(TextButton, 'Tag'));
+    await tester.pumpAndSettle();
+    await tester.enterText(inDialog(find.byType(TextField)), '#Old lore');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    expect(project.require(a.id).tags, ['combat', 'items', 'Old-lore']);
+
+    // Clicking a tag lists everything carrying it.
+    await tester.tap(find.widgetWithText(TagChip, '#combat'));
+    await tester.pumpAndSettle();
+    expect(ws.tab, SidebarTab.tags);
+    expect(find.text('Shield wall'), findsOneWidget);
+
+    // #tag in search filters, other words still search.
+    showSearchPalette(tester.element(find.byType(WorkspaceScreen)), query: '#combat');
+    await tester.pumpAndSettle();
+    final palette = find.byType(Dialog);
+    expect(find.descendant(of: palette, matching: find.text('Swordsmith')), findsNothing);
+    expect(find.descendant(of: palette, matching: find.text('Shield wall')), findsOneWidget);
+    await tester.enterText(find.descendant(of: palette, matching: find.byType(TextField)), '#combat sword');
+    await tester.pumpAndSettle();
+    expect(find.descendant(of: palette, matching: find.text('Shield wall')), findsNothing);
+    expect(find.descendant(of: palette, matching: find.text('Sword')), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await drain(tester);
+    expect(errors, isEmpty);
   });
 
   testWidgets('tree drops move before, after and inside', variant: _linux, (tester) async {

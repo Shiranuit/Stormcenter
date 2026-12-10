@@ -70,6 +70,61 @@ void main() {
     expect(File(p.join(state.path, 'agent', 'chat.json')).existsSync(), isTrue);
   });
 
+  test('folders hold anything, nest, and are what folderOf finds', () {
+    final root = project.createArtifact(title: 'Root', kind: ArtifactKind.folder);
+    final sub = project.createArtifact(title: 'Sub', kind: ArtifactKind.folder, parent: root.id);
+    final board = project.createArtifact(title: 'Map', kind: ArtifactKind.board, parent: root.id);
+    final note = project.createArtifact(title: 'Note', parent: sub.id);
+    final inner = project.createArtifact(title: 'Inner', parent: note.id);
+
+    expect(Project.open(project.root).require(root.id).kind, ArtifactKind.folder);
+    expect(project.children(root.id).map((a) => a.title), ['Sub', 'Map']);
+    expect(project.folderOf(board.id)?.id, root.id);
+    expect(project.folderOf(inner.id)?.id, sub.id, reason: 'skips the note in between');
+    expect(project.folderOf(root.id), isNull);
+  });
+
+  group('tags', () {
+    test('counts, colours, renames, and undo', () {
+      final a = project.createArtifact(title: 'A', tags: ['combat', 'map']);
+      final b = project.createArtifact(title: 'B', tags: ['combat']);
+      expect(project.tagCounts(), {'combat': 2, 'map': 1});
+      expect(Project.normalizeTag('  #big idea '), 'big-idea');
+
+      project.transaction('Colour', () => project.setTagColor('combat', '#D9534F'));
+      expect(Project.open(project.root).tagColors, {'combat': '#d9534f'});
+      expect(() => project.setTagColor('combat', 'red'), throwsA(isA<ProjectException>()));
+
+      // Renaming merges into an existing tag and moves the colour.
+      expect(project.renameTag('combat', 'map'), 2);
+      expect(project.require(a.id).tags, ['map']);
+      expect(project.require(b.id).tags, ['map']);
+      expect(project.tagColors, {'map': '#d9534f'});
+
+      final reopened = Project.open(project.root);
+      reopened.transaction('Colour', () => reopened.setTagColor('map', null));
+      expect(reopened.tagColors, isEmpty);
+      reopened.undo();
+      expect(reopened.tagColors, {'map': '#d9534f'});
+    });
+
+    test('external edits to tags.json are picked up, bad ones reported', () {
+      final file = File(p.join(project.root, Project.tagsFile));
+      file.writeAsStringSync('{"version": 1, "colors": {"lore": "#123456", "bad": "blue"}}');
+      // Make sure the timestamp moves even on coarse filesystems.
+      file.setLastModifiedSync(DateTime.now().add(const Duration(seconds: 2)));
+      expect(project.refresh().tags, isTrue);
+      expect(project.tagColors, {'lore': '#123456'});
+      expect(project.refresh().tags, isFalse);
+
+      file.writeAsStringSync('[1, 2]');
+      file.setLastModifiedSync(DateTime.now().add(const Duration(seconds: 4)));
+      project.refresh();
+      expect(project.tagColors, isEmpty);
+      expect(project.problems.single.path, file.path);
+    });
+  });
+
   test('broken files are reported, not fatal', () {
     File(p.join(project.root, 'items', 'bad.md')).writeAsStringSync('nope');
     project.refresh();

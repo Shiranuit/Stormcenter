@@ -35,7 +35,11 @@ class ChangeSet {
   final relations = <String>{};
   final threads = <String>{};
 
-  bool get isEmpty => artifacts.isEmpty && relations.isEmpty && threads.isEmpty;
+  /// Whether the tag colours ([Project.tagsFile]) changed.
+  bool tags = false;
+
+  bool get isEmpty =>
+      artifacts.isEmpty && relations.isEmpty && threads.isEmpty && !tags;
 }
 
 class SearchHit {
@@ -127,7 +131,7 @@ class Project {
   int get undoMark => _journal.mark;
 
   /// Contents of the small data files (items, relations, comments,
-  /// boards), to diff against later with [recordSince].
+  /// boards, tag colours), to diff against later with [recordSince].
   Map<String, Uint8List> snapshot() => {
     for (final folder in ['items', 'relations', 'comments', 'boards'])
       if (Directory(p.join(root, folder)).existsSync())
@@ -136,6 +140,8 @@ class Project {
         ).listSync().whereType<File>())
           if (!p.basename(f.path).contains('.tmp-'))
             f.path: f.readAsBytesSync(),
+    if (File(p.join(root, tagsFile)).existsSync())
+      p.join(root, tagsFile): File(p.join(root, tagsFile)).readAsBytesSync(),
   };
 
   /// Records everything that changed since [before] (typically another
@@ -242,7 +248,116 @@ class Project {
     return ChangeSet()
       ..artifacts.addAll(_items.refresh(problems))
       ..relations.addAll(_relations.refresh(problems))
-      ..threads.addAll(_threads.refresh(problems));
+      ..threads.addAll(_threads.refresh(problems))
+      ..tags = _refreshTags();
+  }
+
+  // ------------------------------------------------------------------ tags
+
+  /// Tag colours, `{"version": 1, "colors": {"combat": "#d9534f"}}`. Tags
+  /// without an entry get a colour derived from their name by the app.
+  static const tagsFile = 'tags.json';
+
+  Map<String, String> _tagColors = {};
+  DateTime? _tagsStamp;
+
+  /// Colours chosen for tags, as `#rrggbb`.
+  Map<String, String> get tagColors => Map.unmodifiable(_tagColors);
+
+  bool _refreshTags() {
+    final file = File(p.join(root, tagsFile));
+    final stamp = file.existsSync() ? file.lastModifiedSync() : null;
+    if (stamp == _tagsStamp) return false;
+    _tagsStamp = stamp;
+    var colors = <String, String>{};
+    if (stamp != null) {
+      try {
+        final json = jsonDecode(file.readAsStringSync()) as Map;
+        colors = {
+          for (final e in (json['colors'] as Map? ?? {}).entries)
+            if (e.value is String && _hexColor.hasMatch(e.value as String))
+              '${e.key}': e.value as String,
+        };
+      } catch (e) {
+        // Malformed JSON, or JSON of the wrong shape: keep the defaults.
+        problems.add(Problem(file.path, 'Unreadable tag colours: $e'));
+      }
+    }
+    final changed = !_sameMap(colors, _tagColors);
+    _tagColors = colors;
+    return changed;
+  }
+
+  static final _hexColor = RegExp(r'^#[0-9a-fA-F]{6}$');
+
+  static bool _sameMap(Map<String, String> a, Map<String, String> b) =>
+      a.length == b.length && a.entries.every((e) => b[e.key] == e.value);
+
+  /// A tag as stored: no leading `#`, runs of spaces become `-`.
+  static String normalizeTag(String tag) =>
+      tag.trim().replaceFirst(RegExp(r'^#+'), '').replaceAll(RegExp(r'\s+'), '-');
+
+  /// Every tag in use with how many artifacts carry it, most used first.
+  Map<String, int> tagCounts() {
+    final counts = <String, int>{};
+    for (final a in artifacts) {
+      for (final t in a.tags) {
+        counts.update(t, (n) => n + 1, ifAbsent: () => 1);
+      }
+    }
+    final keys = counts.keys.toList()
+      ..sort((x, y) {
+        final c = counts[y]!.compareTo(counts[x]!);
+        return c != 0 ? c : x.toLowerCase().compareTo(y.toLowerCase());
+      });
+    return {for (final k in keys) k: counts[k]!};
+  }
+
+  /// Sets [tag]'s colour (`#rrggbb`), or goes back to the default with null.
+  void setTagColor(String tag, String? color) {
+    if (color != null && !_hexColor.hasMatch(color)) {
+      throw ProjectException('Colours look like #3a7bd5, not "$color"');
+    }
+    final next = Map.of(_tagColors);
+    color == null ? next.remove(tag) : next[tag] = color.toLowerCase();
+    _saveTags(next);
+  }
+
+  /// Renames [from] to [to] on every artifact (merging with [to] if it is
+  /// already in use) and moves its colour. Returns how many artifacts changed.
+  int renameTag(String from, String to) {
+    final target = normalizeTag(to);
+    if (target.isEmpty) throw ProjectException('A tag needs a name');
+    if (target == from) return 0;
+    var changed = 0;
+    for (final a in artifacts.where((a) => a.tags.contains(from)).toList()) {
+      a.tags = [
+        for (final t in a.tags)
+          if (t != from) t else if (!a.tags.contains(target)) target,
+      ];
+      _saveArtifact(a);
+      changed++;
+    }
+    final color = _tagColors[from];
+    if (color != null) {
+      _saveTags(Map.of(_tagColors)
+        ..remove(from)
+        ..putIfAbsent(target, () => color));
+    }
+    return changed;
+  }
+
+  void _saveTags(Map<String, String> colors) {
+    final keys = colors.keys.toList()..sort();
+    _journalled(
+      p.join(root, tagsFile),
+      _prettyJson.convert({
+        'version': 1,
+        'colors': {for (final k in keys) k: colors[k]},
+      }),
+    );
+    _tagColors = colors;
+    _tagsStamp = File(p.join(root, tagsFile)).lastModifiedSync();
   }
 
   static const _dataFolders = [
@@ -284,7 +399,14 @@ class Project {
         event.path,
         if (event is FileSystemMoveEvent) ?event.destination,
       ];
-      if (!paths.any((path) => !p.basename(path).contains('.tmp-'))) return;
+      bool relevant(String path) {
+        final name = p.basename(path);
+        if (name.contains('.tmp-')) return false;
+        // The root is watched for the tag colours only.
+        return !p.equals(p.dirname(path), root) || name == tagsFile;
+      }
+
+      if (!paths.any(relevant)) return;
       changed();
     }
 
@@ -317,7 +439,8 @@ class Project {
     }
 
     controller = StreamController<void>(
-      onListen: () => _dataFolders.forEach(watchFolder),
+      // '' is the root itself, for tags.json.
+      onListen: () => [..._dataFolders, ''].forEach(watchFolder),
       onCancel: () async {
         closed = true;
         timer?.cancel();
@@ -346,6 +469,11 @@ class Project {
   /// Children of [parent] (top level when null), in tree order.
   List<Artifact> children(String? parent) =>
       artifacts.where((a) => a.parent == parent).toList()..sort(_treeOrder);
+
+  /// The nearest folder containing [id] (not [id] itself), or null at the
+  /// top level.
+  Artifact? folderOf(String id) =>
+      ancestors(id).reversed.where((a) => a.kind == ArtifactKind.folder).firstOrNull;
 
   /// Root first, excluding [id] itself.
   List<Artifact> ancestors(String id) {

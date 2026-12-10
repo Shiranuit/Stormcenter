@@ -337,6 +337,33 @@ class _ArtifactCard extends StatelessWidget {
         );
       case ArtifactKind.kanban:
         body = Padding(padding: const EdgeInsets.all(4), child: KanbanPreview(kanbanId: a.id, maxCards: 6));
+      case ArtifactKind.folder:
+        final inside = ws.project.children(a.id);
+        body = Padding(
+          padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+          child: inside.isEmpty
+              ? Text('Empty folder', style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant))
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    for (final c in inside.take(8))
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 4),
+                        child: Row(
+                          children: [
+                            artifactIcon(c, scheme, size: 14),
+                            const SizedBox(width: 6),
+                            Expanded(
+                              child: Text(c.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12.5)),
+                            ),
+                          ],
+                        ),
+                      ),
+                    if (inside.length > 8)
+                      Text('and ${inside.length - 8} more', style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
+                  ],
+                ),
+        );
       case ArtifactKind.pdf when a.file != null:
         body = PdfThumbnail(path: p.join(ws.project.root, a.file!));
       case ArtifactKind.video when a.file != null:

@@ -113,21 +113,25 @@ class ArtifactSearch extends StatefulWidget {
     super.key,
     required this.onPick,
     this.exclude = const {},
-    this.hint = 'Search titles and text…',
+    this.hint = 'Search titles and text, #tag to filter…',
     this.maxHeight = 420,
+    this.initialQuery = '',
   });
 
   final void Function(SearchHit hit) onPick;
   final Set<String> exclude;
   final String hint;
   final double maxHeight;
+  final String initialQuery;
 
   @override
   State<ArtifactSearch> createState() => _ArtifactSearchState();
 }
 
 class _ArtifactSearchState extends State<ArtifactSearch> {
-  final _query = TextEditingController();
+  late final _query = TextEditingController(
+    text: widget.initialQuery.isEmpty ? '' : '${widget.initialQuery} ',
+  );
   int _index = 0;
 
   @override
@@ -137,15 +141,26 @@ class _ArtifactSearchState extends State<ArtifactSearch> {
   }
 
   List<SearchHit> _hits(Project project) {
-    final q = _query.text.trim();
+    // `#tag` words filter by tag (all must match); the rest is searched.
+    final words = _query.text.trim().split(RegExp(r'\s+')).where((w) => w.isNotEmpty).toList();
+    final tags = [
+      for (final w in words)
+        if (w.startsWith('#') && w.length > 1) Project.normalizeTag(w).toLowerCase(),
+    ];
+    final q = words.where((w) => !w.startsWith('#')).join(' ');
+    bool tagged(Artifact a) =>
+        tags.every((t) => a.tags.any((x) => x.toLowerCase() == t));
     final hits = q.isEmpty
         ? [
             for (final a in project.artifacts.toList()
               ..sort((a, b) => b.updated.compareTo(a.updated)))
               SearchHit(a, 0, null, null),
           ]
-        : project.search(q, limit: 60);
-    return hits.where((h) => !widget.exclude.contains(h.artifact.id)).take(40).toList();
+        : project.search(q, limit: 200);
+    return hits
+        .where((h) => !widget.exclude.contains(h.artifact.id) && tagged(h.artifact))
+        .take(40)
+        .toList();
   }
 
   @override
@@ -232,6 +247,18 @@ class _ArtifactSearchState extends State<ArtifactSearch> {
                                         overflow: TextOverflow.ellipsis,
                                         style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
                                       ),
+                                    if (h.artifact.tags.isNotEmpty)
+                                      Padding(
+                                        padding: const EdgeInsets.only(top: 3),
+                                        child: Wrap(
+                                          spacing: 4,
+                                          runSpacing: 4,
+                                          children: [
+                                            for (final t in h.artifact.tags)
+                                              TagChip(tag: t, color: tagColor(ws.project, t), dense: true),
+                                          ],
+                                        ),
+                                      ),
                                     if (h.snippet != null)
                                       Padding(
                                         padding: const EdgeInsets.only(top: 2),
@@ -258,7 +285,8 @@ class _ArtifactSearchState extends State<ArtifactSearch> {
   }
 }
 
-Future<void> showSearchPalette(BuildContext context) {
+/// The search palette (Ctrl+K). [query] prefills it, e.g. `#combat`.
+Future<void> showSearchPalette(BuildContext context, {String query = ''}) {
   final ws = WorkspaceScope.read(context);
   return showDialog<void>(
     context: context,
@@ -271,6 +299,7 @@ Future<void> showSearchPalette(BuildContext context) {
           child: Padding(
             padding: const EdgeInsets.all(14),
             child: ArtifactSearch(
+              initialQuery: query,
               onPick: (hit) {
                 Navigator.pop(dialogContext);
                 ws.open(hit.artifact.id, anchor: hit.anchor);
@@ -425,26 +454,372 @@ class _LinkDialogState extends State<_LinkDialog> {
 
 // ---------------------------------------------------------------- creation
 
-Future<void> createArtifactFlow(
+/// Where something new goes when nothing says otherwise: into the open
+/// folder, else into the folder holding what's open, else the top level.
+String? defaultPlace(Project project, Artifact? current) {
+  if (current == null) return null;
+  if (current.kind == ArtifactKind.folder) return current.id;
+  return project.folderOf(current.id)?.id;
+}
+
+/// A destination in the tree: the top level (null id), a folder, or an
+/// artifact that isn't a folder (notes can hold children too).
+class Place {
+  const Place(this.id, this.label, {this.depth = 0, this.icon = Icons.folder_outlined});
+  final String? id;
+  final String label;
+  final int depth;
+  final IconData icon;
+}
+
+/// The top level, then every folder as an indented tree, then [extra]
+/// (e.g. the open note) if it isn't a folder.
+List<Place> placesIn(Project project, {Iterable<String?> extra = const []}) {
+  final out = <Place>[const Place(null, 'Top level', icon: Icons.home_outlined)];
+  void walk(String? parent, int depth) {
+    for (final a in project.children(parent)) {
+      if (a.kind != ArtifactKind.folder) continue;
+      out.add(Place(a.id, a.title, depth: depth));
+      walk(a.id, depth + 1);
+    }
+  }
+
+  walk(null, 0);
+  for (final id in extra) {
+    if (id == null || out.any((p) => p.id == id)) continue;
+    final a = project.artifact(id);
+    if (a != null) out.add(Place(a.id, 'Inside “${a.title}”', icon: kindIcon(a.kind)));
+  }
+  return out;
+}
+
+/// Creates a [kind] artifact (or a question or parked idea, by [status])
+/// through one dialog: title, details for questions, where it goes, and
+/// what it is about. [parent] preselects the place; by default it is
+/// [defaultPlace]. [about] preselects the artifact a question is linked to.
+///
+/// Notes, folders and boards open once created; questions and parked ideas
+/// don't, so whatever you were reading stays in front of you.
+Future<Artifact?> createFlow(
   BuildContext context, {
-  String? parent,
   ArtifactKind kind = ArtifactKind.note,
+  ArtifactStatus status = ArtifactStatus.open,
+  String? parent,
+  String? about,
 }) async {
   final ws = WorkspaceScope.read(context);
-  final title = await promptText(
-    context,
-    title: switch (kind) {
-      ArtifactKind.board => 'New whiteboard',
-      ArtifactKind.kanban => 'New Kanban',
-      _ => 'New note',
-    },
-    hint: 'Title',
-    action: 'Create',
+  final result = await showDialog<_NewArtifact>(
+    context: context,
+    builder: (_) => WorkspaceScope(
+      workspace: ws,
+      child: _CreateDialog(
+        kind: kind,
+        status: status,
+        place: parent ?? defaultPlace(ws.project, ws.current),
+        extraPlaces: [parent, ws.current?.id],
+        about: about,
+      ),
+    ),
   );
-  if (title == null || title.trim().isEmpty) return;
-  final a = ws.mutate(label: 'Create', (p) => p.createArtifact(title: title.trim(), parent: parent, kind: kind),
+  if (result == null) return null;
+  final noun = status == ArtifactStatus.open ? kindLabel(kind) : statusLabel(status);
+  final created = ws.mutate(label: 'New ${noun.toLowerCase()}', (p) {
+    final a = p.createArtifact(
+      title: result.title,
+      kind: kind,
+      parent: result.place,
+      status: status,
+      body: result.details.isEmpty ? '' : '${result.details}\n',
+    );
+    if (result.about != null) {
+      p.link(
+        Endpoint(a.id),
+        Endpoint(result.about!),
+        type: status == ArtifactStatus.question ? 'questions' : 'related',
+      );
+    }
+    return a;
+  });
+  if (created == null) return null;
+  if (status == ArtifactStatus.open) {
+    ws.open(created.id);
+  } else if (context.mounted) {
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      SnackBar(
+        content: Text('$noun added: ${created.title}'),
+        duration: const Duration(seconds: 4),
+        action: SnackBarAction(label: 'Open', onPressed: () => ws.open(created.id)),
+      ),
+    );
+  }
+  return created;
+}
+
+class _NewArtifact {
+  const _NewArtifact(this.title, this.details, this.place, this.about);
+  final String title;
+  final String details;
+  final String? place;
+  final String? about;
+}
+
+class _CreateDialog extends StatefulWidget {
+  const _CreateDialog({
+    required this.kind,
+    required this.status,
+    required this.place,
+    required this.extraPlaces,
+    required this.about,
+  });
+
+  final ArtifactKind kind;
+  final ArtifactStatus status;
+  final String? place;
+  final List<String?> extraPlaces;
+  final String? about;
+
+  @override
+  State<_CreateDialog> createState() => _CreateDialogState();
+}
+
+class _CreateDialogState extends State<_CreateDialog> {
+  final _title = TextEditingController();
+  final _details = TextEditingController();
+  late String? _place = widget.place;
+  late String? _about = widget.about;
+  bool _choosingAbout = false;
+
+  bool get _isIdea => widget.status != ArtifactStatus.open;
+
+  @override
+  void dispose() {
+    _title.dispose();
+    _details.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final title = _title.text.trim();
+    if (title.isEmpty) return;
+    Navigator.pop(context, _NewArtifact(title, _details.text.trim(), _place, _about));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final ws = WorkspaceScope.of(context);
+    final scheme = Theme.of(context).colorScheme;
+    final places = placesIn(ws.project, extra: widget.extraPlaces);
+    if (!places.any((p) => p.id == _place)) _place = null;
+    final about = _about == null ? null : ws.project.artifact(_about!);
+    final heading = switch (widget.status) {
+      ArtifactStatus.question => 'New question',
+      ArtifactStatus.parked => 'Park an idea',
+      _ => 'New ${kindLabel(widget.kind).toLowerCase()}',
+    };
+    final label = TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: scheme.onSurfaceVariant);
+
+    return AlertDialog(
+      title: Text(heading),
+      content: SizedBox(
+        width: 520,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            TextField(
+              controller: _title,
+              autofocus: true,
+              decoration: InputDecoration(
+                hintText: switch (widget.status) {
+                  ArtifactStatus.question => 'What do you want to find out?',
+                  ArtifactStatus.parked => 'The idea, in a line',
+                  _ => 'Title',
+                },
+              ),
+              onSubmitted: (_) => _submit(),
+            ),
+            if (_isIdea) ...[
+              const SizedBox(height: 10),
+              TextField(
+                controller: _details,
+                minLines: 2,
+                maxLines: 6,
+                decoration: const InputDecoration(hintText: 'Details (optional, markdown)'),
+              ),
+            ],
+            const SizedBox(height: 16),
+            Text('In', style: label),
+            const SizedBox(height: 4),
+            DropdownButtonFormField<String?>(
+              initialValue: _place,
+              isExpanded: true,
+              decoration: const InputDecoration(isDense: true),
+              items: [
+                for (final place in places)
+                  DropdownMenuItem(
+                    value: place.id,
+                    child: Padding(
+                      padding: EdgeInsets.only(left: place.depth * 16.0),
+                      child: Row(
+                        children: [
+                          Icon(place.icon, size: 16, color: scheme.onSurfaceVariant),
+                          const SizedBox(width: 8),
+                          Flexible(child: Text(place.label, overflow: TextOverflow.ellipsis)),
+                        ],
+                      ),
+                    ),
+                  ),
+              ],
+              onChanged: (v) => setState(() => _place = v),
+            ),
+            if (_isIdea) ...[
+              const SizedBox(height: 16),
+              Text(widget.status == ArtifactStatus.question ? 'About' : 'Related to', style: label),
+              const SizedBox(height: 4),
+              if (about != null)
+                Row(
+                  children: [
+                    artifactIcon(about, scheme),
+                    const SizedBox(width: 8),
+                    Expanded(child: Text(about.title, overflow: TextOverflow.ellipsis)),
+                    TextButton(
+                      onPressed: () => setState(() => _about = null),
+                      child: const Text('Remove'),
+                    ),
+                  ],
+                )
+              else if (_choosingAbout)
+                ArtifactSearch(
+                  hint: 'Find what it is about…',
+                  maxHeight: 220,
+                  onPick: (hit) => setState(() {
+                    _about = hit.artifact.id;
+                    _choosingAbout = false;
+                  }),
+                )
+              else
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton.icon(
+                    onPressed: () => setState(() => _choosingAbout = true),
+                    icon: const Icon(Icons.add_link_rounded, size: 16),
+                    label: const Text('Link to a document (optional)'),
+                  ),
+                ),
+            ],
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+        FilledButton(onPressed: _submit, child: const Text('Create')),
+      ],
+    );
+  }
+}
+
+/// Asks where to move [artifact]: the top level or any folder (not inside
+/// itself). Returns false when cancelled, otherwise moves it.
+Future<void> moveToFolderFlow(BuildContext context, Artifact artifact) async {
+  final ws = WorkspaceScope.read(context);
+  final excluded = {artifact.id, for (final d in ws.project.descendants(artifact.id)) d.id};
+  final places = placesIn(ws.project).where((p) => !excluded.contains(p.id)).toList();
+  final scheme = Theme.of(context).colorScheme;
+  final chosen = await showDialog<Place>(
+    context: context,
+    builder: (context) => SimpleDialog(
+      title: Text('Move “${artifact.title}” to…'),
+      children: [
+        for (final place in places)
+          SimpleDialogOption(
+            onPressed: () => Navigator.pop(context, place),
+            child: Padding(
+              padding: EdgeInsets.only(left: place.depth * 16.0),
+              child: Row(
+                children: [
+                  Icon(place.icon, size: 17, color: scheme.onSurfaceVariant),
+                  const SizedBox(width: 10),
+                  Flexible(
+                    child: Text(
+                      place.label,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontWeight: place.id == artifact.parent ? FontWeight.w600 : null),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+      ],
+    ),
   );
-  if (a != null) ws.open(a.id);
+  if (chosen == null || chosen.id == artifact.parent) return;
+  ws.mutate(label: 'Move', (p) => p.moveArtifact(artifact.id, parent: chosen.id));
+  if (chosen.id != null) ws.reveal(artifact.id);
+}
+
+/// Picks a tag to add, offering the project's tags (with their colours)
+/// as you type. Returns the normalised tag, or null.
+Future<String?> pickTag(BuildContext context, {Set<String> exclude = const {}}) {
+  final ws = WorkspaceScope.read(context);
+  return showDialog<String>(
+    context: context,
+    builder: (_) => WorkspaceScope(workspace: ws, child: _TagPicker(exclude: exclude)),
+  );
+}
+
+class _TagPicker extends StatelessWidget {
+  const _TagPicker({required this.exclude});
+  final Set<String> exclude;
+
+  @override
+  Widget build(BuildContext context) {
+    final ws = WorkspaceScope.of(context);
+    final tags = ws.project.tagCounts().keys.where((t) => !exclude.contains(t)).toList();
+    void submit(String raw) {
+      final tag = Project.normalizeTag(raw);
+      if (tag.isNotEmpty) Navigator.pop(context, tag);
+    }
+
+    return AlertDialog(
+      title: const Text('Add tag'),
+      content: SizedBox(
+        width: 420,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Autocomplete<String>(
+              optionsBuilder: (v) {
+                final q = Project.normalizeTag(v.text).toLowerCase();
+                return tags.where((t) => t.toLowerCase().contains(q));
+              },
+              onSelected: submit,
+              fieldViewBuilder: (context, controller, focus, _) => TextField(
+                controller: controller,
+                focusNode: focus,
+                autofocus: true,
+                decoration: const InputDecoration(hintText: 'Type a tag, new or existing', prefixText: '#'),
+                onSubmitted: submit,
+              ),
+            ),
+            if (tags.isNotEmpty) ...[
+              const SizedBox(height: 14),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  for (final t in tags.take(24))
+                    TagChip(tag: t, color: tagColor(ws.project, t), onTap: () => submit(t)),
+                ],
+              ),
+            ],
+          ],
+        ),
+      ),
+      actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel'))],
+    );
+  }
 }
 
 Future<void> importFlow(BuildContext context) async {

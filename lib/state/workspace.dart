@@ -5,7 +5,7 @@ import 'package:flutter/widgets.dart';
 
 import '../agent/agent_service.dart';
 
-enum SidebarTab { tree, questions, parked }
+enum SidebarTab { tree, questions, parked, tags }
 
 enum PanelTab { links, comments, claude }
 
@@ -50,6 +50,16 @@ class Workspace extends ChangeNotifier {
   SidebarTab get tab => _tab;
   set tab(SidebarTab value) {
     _tab = value;
+    notifyListeners();
+  }
+
+  /// The tag the Tags tab lists artifacts for.
+  String? selectedTag;
+
+  /// Shows everything tagged [tag] in the sidebar.
+  void showTag(String tag) {
+    selectedTag = tag;
+    _tab = SidebarTab.tags;
     notifyListeners();
   }
 

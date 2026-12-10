@@ -37,6 +37,7 @@ class Sidebar extends StatelessWidget {
                   label: 'Parked',
                   count: count(ArtifactStatus.parked),
                 ),
+                const _TabButton(tab: SidebarTab.tags, icon: Icons.sell_outlined, label: 'Tags', iconOnly: true),
               ],
             ),
           ),
@@ -46,6 +47,7 @@ class Sidebar extends StatelessWidget {
               SidebarTab.tree => const ArtifactTree(),
               SidebarTab.questions => const StatusList(status: ArtifactStatus.question),
               SidebarTab.parked => const StatusList(status: ArtifactStatus.parked),
+              SidebarTab.tags => const TagList(),
             },
           ),
         ],
@@ -55,18 +57,36 @@ class Sidebar extends StatelessWidget {
 }
 
 class _TabButton extends StatelessWidget {
-  const _TabButton({required this.tab, required this.icon, required this.label, this.count});
+  const _TabButton({required this.tab, required this.icon, required this.label, this.count, this.iconOnly = false});
 
   final SidebarTab tab;
   final IconData icon;
   final String label;
   final int? count;
+  final bool iconOnly;
 
   @override
   Widget build(BuildContext context) {
     final ws = WorkspaceScope.of(context);
     final scheme = Theme.of(context).colorScheme;
     final selected = ws.tab == tab;
+    if (iconOnly) {
+      return Tooltip(
+        message: label,
+        child: Material(
+          color: selected ? scheme.secondaryContainer : Colors.transparent,
+          borderRadius: BorderRadius.circular(6),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(6),
+            onTap: () => ws.tab = tab,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 9),
+              child: Icon(icon, size: 16, color: selected ? scheme.onSecondaryContainer : scheme.onSurfaceVariant),
+            ),
+          ),
+        ),
+      );
+    }
     return Expanded(
       child: Tooltip(
         message: label,
@@ -212,10 +232,20 @@ class _ArtifactTreeState extends State<ArtifactTree> {
         ),
         child: rows.isEmpty
             ? Center(
-                child: TextButton.icon(
-                  onPressed: () => createArtifactFlow(context),
-                  icon: const Icon(Icons.add_rounded),
-                  label: const Text('Create the first note'),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    TextButton.icon(
+                      onPressed: () => createFlow(context, kind: ArtifactKind.folder),
+                      icon: const Icon(Icons.create_new_folder_outlined),
+                      label: const Text('Create a folder'),
+                    ),
+                    TextButton.icon(
+                      onPressed: () => createFlow(context),
+                      icon: const Icon(Icons.add_rounded),
+                      label: const Text('Create a note'),
+                    ),
+                  ],
                 ),
               )
             : Scrollbar(
@@ -382,6 +412,7 @@ class _ArtifactTreeState extends State<ArtifactTree> {
 
   Future<void> _contextMenu(BuildContext context, Workspace ws, Artifact a, Offset at) async {
     final scheme = Theme.of(context).colorScheme;
+    final folder = a.kind == ArtifactKind.folder;
     PopupMenuItem<String> item(String value, IconData icon, String label, {Color? color}) =>
         PopupMenuItem(
           value: value,
@@ -399,34 +430,47 @@ class _ArtifactTreeState extends State<ArtifactTree> {
       context: context,
       position: RelativeRect.fromLTRB(at.dx, at.dy, at.dx, at.dy),
       items: [
-        item('note', Icons.note_add_outlined, 'New note inside'),
-        item('board', Icons.dashboard_customize_outlined, 'New whiteboard inside'),
-        item('kanban', Icons.view_kanban_outlined, 'New Kanban inside'),
+        item('new:folder', Icons.create_new_folder_outlined, 'New folder inside'),
+        item('new:note', Icons.note_add_outlined, 'New note inside'),
+        item('new:board', Icons.dashboard_customize_outlined, 'New whiteboard inside'),
+        item('new:kanban', Icons.view_kanban_outlined, 'New Kanban inside'),
+        if (folder)
+          item('question', statusIcon(ArtifactStatus.question), 'New question in this folder',
+              color: statusColor(ArtifactStatus.question, scheme))
+        else
+          item('question', statusIcon(ArtifactStatus.question), 'New question about this',
+              color: statusColor(ArtifactStatus.question, scheme)),
         const PopupMenuDivider(),
         item('rename', Icons.edit_outlined, 'Rename…'),
-        for (final s in ArtifactStatus.values)
-          if (s != a.status)
-            item('status:${s.name}', statusIcon(s), 'Mark ${statusLabel(s).toLowerCase()}', color: statusColor(s, scheme)),
-        if (a.parent != null) item('top', Icons.vertical_align_top_rounded, 'Move to top level'),
+        item('tag', Icons.sell_outlined, 'Add tag…'),
+        if (!folder)
+          for (final s in ArtifactStatus.values)
+            if (s != a.status)
+              item('status:${s.name}', statusIcon(s), 'Mark ${statusLabel(s).toLowerCase()}', color: statusColor(s, scheme)),
+        item('move', Icons.drive_file_move_outlined, 'Move to…'),
         const PopupMenuDivider(),
         item('delete', Icons.delete_outline_rounded, 'Delete…', color: scheme.error),
       ],
     );
     if (choice == null || !context.mounted) return;
     switch (choice) {
-      case 'note':
-        await createArtifactFlow(context, parent: a.id);
-      case 'board':
-        await createArtifactFlow(context, parent: a.id, kind: ArtifactKind.board);
-      case 'kanban':
-        await createArtifactFlow(context, parent: a.id, kind: ArtifactKind.kanban);
+      case 'question':
+        await createFlow(
+          context,
+          status: ArtifactStatus.question,
+          parent: folder ? a.id : defaultPlace(ws.project, a),
+          about: folder ? null : a.id,
+        );
+      case 'tag':
+        final tag = await pickTag(context, exclude: a.tags.toSet());
+        if (tag != null) ws.mutate(label: 'Tag', (p) => p.updateArtifact(a.id, tags: [...a.tags, tag]));
+      case 'move':
+        await moveToFolderFlow(context, a);
       case 'rename':
         final title = await promptText(context, title: 'Rename', initial: a.title, action: 'Rename');
         if (title != null && title.trim().isNotEmpty) {
           ws.mutate(label: 'Edit', (p) => p.updateArtifact(a.id, title: title));
         }
-      case 'top':
-        ws.mutate(label: 'Move', (p) => p.moveArtifact(a.id));
       case 'delete':
         final descendants = ws.project.descendants(a.id).length;
         final ok = await confirm(
@@ -446,7 +490,9 @@ class _ArtifactTreeState extends State<ArtifactTree> {
           );
         }
       default:
-        if (choice.startsWith('status:')) {
+        if (choice.startsWith('new:')) {
+          await createFlow(context, kind: ArtifactKind.parse(choice.substring(4)), parent: a.id);
+        } else if (choice.startsWith('status:')) {
           final status = ArtifactStatus.tryParse(choice.substring(7));
           ws.mutate(label: 'Edit', (p) => p.updateArtifact(a.id, status: status));
         }
@@ -466,15 +512,42 @@ class StatusList extends StatelessWidget {
     final ws = WorkspaceScope.of(context);
     final scheme = Theme.of(context).colorScheme;
     final items = ws.project.artifacts.where((a) => a.status == status).toList();
-    if (items.isEmpty) {
-      return Padding(
-        padding: const EdgeInsets.all(20),
-        child: Text(
-          status == ArtifactStatus.question
-              ? 'No open questions. Mark a note as a question from its status chip, or from the tree\'s right-click menu.'
-              : 'Nothing parked. Park an idea to come back to it later.',
-          style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 13),
+    final question = status == ArtifactStatus.question;
+    // Questions and parked ideas created from a document point at it.
+    List<Artifact> about(Artifact a) => [
+      for (final r in ws.project.relationsOf(a.id))
+        if (r.from.artifact == a.id && r.to.artifact != a.id)
+          ?ws.project.artifact(r.to.artifact),
+    ];
+    final add = Padding(
+      padding: const EdgeInsets.fromLTRB(8, 6, 8, 2),
+      child: Align(
+        alignment: Alignment.centerLeft,
+        child: TextButton.icon(
+          onPressed: () => createFlow(
+            context,
+            status: status,
+            about: ws.current?.kind == ArtifactKind.folder ? null : ws.current?.id,
+          ),
+          icon: const Icon(Icons.add_rounded, size: 18),
+          label: Text(question ? 'New question' : 'Park an idea'),
         ),
+      ),
+    );
+    if (items.isEmpty) {
+      return ListView(
+        children: [
+          add,
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
+            child: Text(
+              question
+                  ? 'No open questions. Ask one here, or from a document\'s header: it gets linked to that document.'
+                  : 'Nothing parked. Park an idea to come back to it later.',
+              style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 13),
+            ),
+          ),
+        ],
       );
     }
     final groups = <String, List<Artifact>>{};
@@ -486,8 +559,9 @@ class StatusList extends StatelessWidget {
       list.sort((a, b) => b.updated.compareTo(a.updated));
     }
     return ListView(
-      padding: const EdgeInsets.symmetric(vertical: 6),
+      padding: const EdgeInsets.only(bottom: 6),
       children: [
+        add,
         for (final entry in groups.entries) ...[
           Padding(
             padding: const EdgeInsets.fromLTRB(14, 10, 14, 4),
@@ -522,6 +596,13 @@ class StatusList extends StatelessWidget {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(a.title, style: const TextStyle(fontSize: 13)),
+                              for (final d in about(a).take(3))
+                                Text(
+                                  '↳ ${d.title}',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(fontSize: 11.5, color: scheme.primary),
+                                ),
                               if (a.parent != null)
                                 Text(
                                   'in ${ws.project.artifact(a.parent!)?.title ?? '?'}',
@@ -541,5 +622,170 @@ class StatusList extends StatelessWidget {
         ],
       ],
     );
+  }
+}
+
+// -------------------------------------------------------------------- tags
+
+/// Every tag with its count and colour; picking one lists what carries it.
+class TagList extends StatelessWidget {
+  const TagList({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final ws = WorkspaceScope.of(context);
+    final scheme = Theme.of(context).colorScheme;
+    final counts = ws.project.tagCounts();
+    if (counts.isEmpty) {
+      return Padding(
+        padding: const EdgeInsets.all(20),
+        child: Text(
+          'No tags yet. Add one from a document\'s header or the tree\'s right-click menu.',
+          style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 13),
+        ),
+      );
+    }
+    final selected = counts.containsKey(ws.selectedTag) ? ws.selectedTag : null;
+    final tagged = selected == null
+        ? const <Artifact>[]
+        : (ws.project.artifacts.where((a) => a.tags.contains(selected)).toList()
+            ..sort((a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase())));
+
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(10, 10, 10, 24),
+      children: [
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          children: [
+            for (final e in counts.entries)
+              GestureDetector(
+                onSecondaryTapUp: (d) => _tagMenu(context, ws, e.key, d.globalPosition),
+                child: Opacity(
+                  opacity: selected == null || selected == e.key ? 1 : 0.55,
+                  child: TagChip(
+                    tag: '${e.key} ${e.value}',
+                    color: tagColor(ws.project, e.key),
+                    onTap: () => ws.showTag(e.key),
+                  ),
+                ),
+              ),
+          ],
+        ),
+        if (selected != null) ...[
+          const SizedBox(height: 14),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  '#$selected',
+                  style: TextStyle(fontWeight: FontWeight.w600, color: tagColor(ws.project, selected)),
+                ),
+              ),
+              IconButton(
+                tooltip: 'Colour, rename…',
+                visualDensity: VisualDensity.compact,
+                icon: const Icon(Icons.more_horiz_rounded, size: 18),
+                onPressed: () {
+                  final box = context.findRenderObject() as RenderBox;
+                  _tagMenu(context, ws, selected, box.localToGlobal(Offset(box.size.width - 40, 60)));
+                },
+              ),
+            ],
+          ),
+          for (final a in tagged)
+            Material(
+              color: ws.selected == a.id ? scheme.secondaryContainer : Colors.transparent,
+              borderRadius: BorderRadius.circular(5),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(5),
+                onTap: () => ws.open(a.id),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+                  child: Row(
+                    children: [
+                      artifactIcon(a, scheme, size: 15),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(a.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13)),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+        ] else
+          Padding(
+            padding: const EdgeInsets.only(top: 14),
+            child: Text(
+              'Pick a tag to see what carries it. Right-click one to change its colour or rename it. In search (Ctrl+K), type #tag to filter.',
+              style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 12.5),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Future<void> _tagMenu(BuildContext context, Workspace ws, String tag, Offset at) async {
+    final choice = await showMenu<String>(
+      context: context,
+      position: RelativeRect.fromLTRB(at.dx, at.dy, at.dx, at.dy),
+      items: [
+        PopupMenuItem(
+          enabled: false,
+          height: 40,
+          child: SizedBox(
+            width: 6 * 28,
+            child: Wrap(
+              spacing: 4,
+              runSpacing: 4,
+              children: [
+                for (final c in tagPalette)
+                  Builder(builder: (menuContext) => InkWell(
+                    customBorder: const CircleBorder(),
+                    // The item is disabled so the row itself doesn't pick
+                    // anything; the swatches close the menu themselves.
+                    onTap: () => Navigator.pop(menuContext, 'color:${colorHex(c)}'),
+                    child: Container(
+                      width: 22,
+                      height: 22,
+                      decoration: BoxDecoration(
+                        color: c,
+                        shape: BoxShape.circle,
+                        border: tagColor(ws.project, tag) == c
+                            ? Border.all(color: Theme.of(context).colorScheme.onSurface, width: 2)
+                            : null,
+                      ),
+                    ),
+                  )),
+              ],
+            ),
+          ),
+        ),
+        if (ws.project.tagColors.containsKey(tag))
+          const PopupMenuItem(value: 'reset', height: 34, child: Text('Default colour')),
+        const PopupMenuItem(value: 'rename', height: 34, child: Text('Rename or merge…')),
+      ],
+    );
+    if (choice == null || !context.mounted) return;
+    if (choice.startsWith('color:')) {
+      ws.mutate(label: 'Tag colour', (p) => p.setTagColor(tag, choice.substring(6)));
+    } else if (choice == 'reset') {
+      ws.mutate(label: 'Tag colour', (p) => p.setTagColor(tag, null));
+    } else if (choice == 'rename') {
+      final to = await promptText(
+        context,
+        title: 'Rename #$tag',
+        initial: tag,
+        hint: 'An existing tag merges them',
+        action: 'Rename',
+      );
+      if (to == null) return;
+      final renamed = ws.mutate(label: 'Rename tag', (p) {
+        p.renameTag(tag, to);
+        return Project.normalizeTag(to);
+      });
+      if (renamed != null) ws.showTag(renamed);
+    }
   }
 }
