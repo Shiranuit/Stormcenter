@@ -826,11 +826,13 @@ class Project {
   // -------------------------------------------------------------- comments
 
   /// Adds a comment to [threadId], or opens a new thread on [artifactId]
-  /// (optionally on block [anchor]). Replying reopens a resolved thread.
+  /// (optionally on block [anchor], and on the [quote]d text inside it).
+  /// Replying reopens a resolved thread.
   CommentThread comment({
     String? threadId,
     String? artifactId,
     String? anchor,
+    String? quote,
     required String author,
     required String body,
   }) {
@@ -843,10 +845,15 @@ class Project {
         throw ProjectException('Give either a thread id or an artifact id');
       }
       _checkEndpoint(Endpoint(artifactId, anchor));
+      final q = quote?.trim();
+      if (q != null && q.isNotEmpty && anchor == null) {
+        throw ProjectException('A quote needs the anchor of the block it is in');
+      }
       t = CommentThread(
         id: _freshId(_threads.values),
         artifact: artifactId,
         anchor: anchor,
+        quote: q == null || q.isEmpty ? null : q,
         created: nowIso(),
       );
     }

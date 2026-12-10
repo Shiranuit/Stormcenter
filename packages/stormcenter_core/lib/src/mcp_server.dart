@@ -321,12 +321,17 @@ base class StormcenterMcpServer extends MCPServer with ToolsSupport {
         name: 'comment',
         description:
             'Replies to a thread, or opens a new one on an artifact '
-            '(optionally on a block anchor).',
+            '(optionally on a block anchor, and on a quoted part of it).',
         inputSchema: Schema.object(
           properties: {
             'thread': Schema.string(),
             'artifact': Schema.string(),
             'anchor': Schema.string(),
+            'quote': Schema.string(
+              description:
+                  'New threads only: the exact words in the anchored block '
+                  'that the thread is about (as displayed, without markdown).',
+            ),
             'body': Schema.string(),
           },
           required: ['body'],
@@ -807,6 +812,9 @@ base class StormcenterMcpServer extends MCPServer with ToolsSupport {
           );
         }
       }
+      if (t.quote != null) {
+        b.writeln('About the words: "${t.quote!.replaceAll('\n', ' ')}"');
+      }
       for (final c in t.comments) {
         b.writeln('- ${c.author} (${c.created}): ${c.body}');
       }
@@ -820,6 +828,7 @@ base class StormcenterMcpServer extends MCPServer with ToolsSupport {
       threadId: _optString(args, 'thread'),
       artifactId: _optString(args, 'artifact'),
       anchor: _optAnchor(args, 'anchor'),
+      quote: _optString(args, 'quote'),
       author: 'claude',
       body: _string(args, 'body'),
     );

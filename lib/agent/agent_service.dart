@@ -155,6 +155,9 @@ class AgentService extends ChangeNotifier {
           ..writeln('The thread is attached to this block (^${thread.anchor}):')
           ..writeln('> ${stripAnchor(doc.blockText(block)).trim().replaceAll('\n', '\n> ')}');
       }
+      if (thread.quote != null) {
+        b.writeln('The comment is about these words in it: "${thread.quote!.replaceAll('\n', ' ')}"');
+      }
     }
     b.writeln('\nThread so far:');
     for (final c in thread.comments) {

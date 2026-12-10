@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:stormcenter_core/stormcenter_core.dart';
+import 'package:flutter/rendering.dart' show SelectionStatus;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
@@ -67,6 +68,16 @@ class _DocumentBodyState extends State<DocumentBody> {
   Timer? _highlightTimer;
   int _handledFocus = -1;
 
+  /// Blocks holding part of the text selection, and the selected text.
+  /// A comment on the selection goes on the first of them.
+  final _selectedBlocks = <int>{};
+  int? _selectionBlock;
+  String _selectedText = '';
+
+  /// The selection as it was when the comment button was pressed, in case
+  /// the press itself changes the selection before the tap completes.
+  (int, String)? _armedSelection;
+
   Artifact get artifact => widget.artifact;
 
   @override
@@ -75,8 +86,38 @@ class _DocumentBodyState extends State<DocumentBody> {
     if (old.artifact.id != widget.artifact.id) {
       _cancelEdit();
       _blockKeys.clear();
+      _selectedBlocks.clear();
+      _selectionBlock = null;
+      _selectedText = '';
       if (_scroll.hasClients) _scroll.jumpTo(0);
     }
+  }
+
+  // -------------------------------------------------------------- selection
+
+  void _onBlockSelection(int index, bool selected) {
+    selected ? _selectedBlocks.add(index) : _selectedBlocks.remove(index);
+    final first = _selectedBlocks.isEmpty ? null : _selectedBlocks.reduce((a, b) => a < b ? a : b);
+    if (first == _selectionBlock) return;
+    // Selection updates can arrive during layout: rebuild after the frame.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) setState(() => _selectionBlock = first);
+    });
+    WidgetsBinding.instance.scheduleFrame();
+  }
+
+  /// Opens a new comment thread on the selected text, in its first block.
+  void _commentOnSelection() {
+    final armed = _armedSelection;
+    _armedSelection = null;
+    final index = armed?.$1 ?? _selectionBlock;
+    final text = (armed?.$2 ?? _selectedText).trim();
+    if (index == null) return;
+    final doc = MarkdownDoc(WorkspaceScope.read(context).project.artifact(artifact.id)?.body ?? '');
+    if (index >= doc.blocks.length || !_commentable(doc.blocks[index])) return;
+    final ws = WorkspaceScope.read(context);
+    final anchor = ws.mutate(label: 'Anchor block', (p) => p.anchorBlock(artifact.id, blockIndex: index));
+    if (anchor != null) ws.showComments(anchor: anchor, quote: text.isEmpty ? null : text);
   }
 
   @override
@@ -331,13 +372,16 @@ class _DocumentBodyState extends State<DocumentBody> {
     }
 
     final threadCounts = <String, int>{};
+    final quotes = <String, List<String>>{};
     for (final t in ws.project.threadsFor(artifact.id)) {
-      if (t.anchor != null) threadCounts.update(t.anchor!, (n) => n + 1, ifAbsent: () => 1);
+      if (t.anchor == null) continue;
+      threadCounts.update(t.anchor!, (n) => n + 1, ifAbsent: () => 1);
+      if (t.quote != null) (quotes[t.anchor!] ??= []).add(t.quote!);
     }
 
     final edit = _edit;
     final children = <Widget>[];
-    if (widget.header != null) children.add(widget.header!);
+    if (widget.header != null) children.add(SelectionContainer.disabled(child: widget.header!));
     if (edit != null && edit.blockIndex == null && edit.insertAfter < 0) {
       children.add(_editor(edit));
     }
@@ -360,8 +404,13 @@ class _DocumentBodyState extends State<DocumentBody> {
             highlighted: block.anchor != null && block.anchor == _highlight,
             relationCount: block.anchor == null ? 0 : relationCounts[block.anchor] ?? 0,
             threadCount: block.anchor == null ? 0 : threadCounts[block.anchor] ?? 0,
+            quotes: block.anchor == null ? const [] : quotes[block.anchor] ?? const [],
+            showCommentButton: _selectionBlock == i && _commentable(block),
             onTap: () => _startEdit(i),
             onAction: (action) => _blockAction(action, doc, i),
+            onSelection: (selected) => _onBlockSelection(i, selected),
+            onArmComment: () => _armedSelection = (i, _selectedText),
+            onComment: _commentOnSelection,
           ),
         );
       }
@@ -387,9 +436,32 @@ class _DocumentBodyState extends State<DocumentBody> {
         child: Center(
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 820),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: children,
+            // Dragging selects text (across blocks too); a click still edits.
+            child: CallbackShortcuts(
+              bindings: {
+                const SingleActivator(LogicalKeyboardKey.keyM, control: true, alt: true): _commentOnSelection,
+              },
+              child: SelectionArea(
+                onSelectionChanged: (content) => _selectedText = content?.plainText ?? '',
+                contextMenuBuilder: (context, region) => AdaptiveTextSelectionToolbar.buttonItems(
+                  anchors: region.contextMenuAnchors,
+                  buttonItems: [
+                    ...region.contextMenuButtonItems,
+                    if (_selectionBlock != null)
+                      ContextMenuButtonItem(
+                        label: 'Comment',
+                        onPressed: () {
+                          ContextMenuController.removeAny();
+                          _commentOnSelection();
+                        },
+                      ),
+                  ],
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: children,
+                ),
+              ),
             ),
           ),
         ),
@@ -398,6 +470,10 @@ class _DocumentBodyState extends State<DocumentBody> {
   }
 
   Widget _editor(_Edit edit) {
+    return SelectionContainer.disabled(child: _editorField(edit));
+  }
+
+  Widget _editorField(_Edit edit) {
     return Padding(
       padding: const EdgeInsets.fromLTRB(_gutter, 4, 0, 4),
       child: CallbackShortcuts(
@@ -424,6 +500,9 @@ class _DocumentBodyState extends State<DocumentBody> {
 
 const _gutter = 28.0;
 
+/// Blocks that can carry a comment thread (and so a quote).
+bool _commentable(Block block) => block.type != BlockType.embed && block.type != BlockType.rule;
+
 class _BlockTile extends StatefulWidget {
   const _BlockTile({
     super.key,
@@ -433,8 +512,13 @@ class _BlockTile extends StatefulWidget {
     required this.highlighted,
     required this.relationCount,
     required this.threadCount,
+    required this.quotes,
+    required this.showCommentButton,
     required this.onTap,
     required this.onAction,
+    required this.onSelection,
+    required this.onArmComment,
+    required this.onComment,
   });
 
   final MarkdownDoc doc;
@@ -443,8 +527,17 @@ class _BlockTile extends StatefulWidget {
   final bool highlighted;
   final int relationCount;
   final int threadCount;
+
+  /// Words in this block that open comment threads are about.
+  final List<String> quotes;
+
+  /// Whether the text selection starts here, so a comment on it goes here.
+  final bool showCommentButton;
   final VoidCallback onTap;
   final void Function(String action) onAction;
+  final void Function(bool selected) onSelection;
+  final VoidCallback onArmComment;
+  final VoidCallback onComment;
 
   @override
   State<_BlockTile> createState() => _BlockTileState();
@@ -453,6 +546,29 @@ class _BlockTile extends StatefulWidget {
 class _BlockTileState extends State<_BlockTile> {
   bool _hover = false;
   bool _menuOpen = false;
+  final _selection = SelectionListenerNotifier();
+  bool _selected = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _selection.addListener(_selectionChanged);
+  }
+
+  @override
+  void dispose() {
+    _selection.dispose();
+    if (_selected) widget.onSelection(false);
+    super.dispose();
+  }
+
+  void _selectionChanged() {
+    final selected = _selection.registered &&
+        _selection.selection.status == SelectionStatus.uncollapsed;
+    if (selected == _selected) return;
+    _selected = selected;
+    widget.onSelection(selected);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -467,12 +583,15 @@ class _BlockTileState extends State<_BlockTile> {
             ancestors: {widget.artifact.id},
             depth: 0,
           )
-        : GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: widget.onTap,
-            child: MouseRegion(
-              cursor: SystemMouseCursors.text,
-              child: blockMarkdown(context, widget.doc.blockText(block)),
+        : SelectionListener(
+            selectionNotifier: _selection,
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: widget.onTap,
+              child: MouseRegion(
+                cursor: SystemMouseCursors.text,
+                child: blockMarkdown(context, widget.doc.blockText(block), highlights: widget.quotes),
+              ),
             ),
           );
 
@@ -498,11 +617,30 @@ class _BlockTileState extends State<_BlockTile> {
           children: [
             SizedBox(
               width: _gutter,
-              child: AnimatedOpacity(
-                opacity: _hover || _menuOpen ? 1 : 0,
-                duration: const Duration(milliseconds: 120),
-                child: _menu(isEmbed),
-              ),
+              // While text here is selected, the gutter offers to comment on
+              // it: in the margin, so the text doesn't reflow mid-drag.
+              child: widget.showCommentButton
+                  ? Listener(
+                      // Captures the selection on press, before the tap resolves.
+                      onPointerDown: (_) => widget.onArmComment(),
+                      child: IconButton(
+                        tooltip: 'Comment on the selected text (Ctrl+Alt+M)',
+                        iconSize: 15,
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints.tightFor(width: 24, height: 24),
+                        style: IconButton.styleFrom(
+                          backgroundColor: const Color(0xFFFFE3A3),
+                          foregroundColor: const Color(0xFF6B4E00),
+                        ),
+                        onPressed: widget.onComment,
+                        icon: const Icon(Icons.add_comment_outlined),
+                      ),
+                    )
+                  : AnimatedOpacity(
+                      opacity: _hover || _menuOpen ? 1 : 0,
+                      duration: const Duration(milliseconds: 120),
+                      child: _menu(isEmbed),
+                    ),
             ),
             Expanded(child: content),
             if (widget.threadCount > 0)
@@ -607,12 +745,13 @@ class _BlockTileState extends State<_BlockTile> {
 }
 
 /// Renders markdown with links wired to the workspace.
-Widget blockMarkdown(BuildContext context, String source) {
+Widget blockMarkdown(BuildContext context, String source, {List<String> highlights = const []}) {
   final ws = WorkspaceScope.read(context);
   return MarkdownView(
     source: source,
     titleOf: (id) => ws.project.artifact(id)?.title,
     onWikiLink: (id, anchor) => ws.open(id, anchor: anchor),
+    highlights: highlights,
   );
 }
 

@@ -172,7 +172,9 @@ class _EntryViewState extends State<_EntryView> {
               color: scheme.primaryContainer,
               borderRadius: BorderRadius.circular(12),
             ),
-            child: Text(e.text, style: TextStyle(fontSize: 13.5, color: scheme.onPrimaryContainer)),
+            child: SelectionArea(
+              child: Text(e.text, style: TextStyle(fontSize: 13.5, color: scheme.onPrimaryContainer)),
+            ),
           ),
         );
       case ChatRole.assistant:
@@ -180,10 +182,12 @@ class _EntryViewState extends State<_EntryView> {
           padding: const EdgeInsets.symmetric(vertical: 6),
           child: DefaultTextStyle.merge(
             style: const TextStyle(fontSize: 13.5),
-            child: MarkdownView(
-              source: e.text,
-              titleOf: (id) => ws.project.artifact(id)?.title,
-              onWikiLink: (id, anchor) => ws.open(id, anchor: anchor),
+            child: SelectionArea(
+              child: MarkdownView(
+                source: e.text,
+                titleOf: (id) => ws.project.artifact(id)?.title,
+                onWikiLink: (id, anchor) => ws.open(id, anchor: anchor),
+              ),
             ),
           ),
         );

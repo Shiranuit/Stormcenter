@@ -38,11 +38,13 @@ class _CommentsPanelState extends State<CommentsPanel> {
             key: ValueKey('composer-${a.id}-${ws.commentAnchor}-${ws.commentRequest}'),
             artifact: a,
             anchor: ws.commentAnchor,
+            quote: ws.commentQuote,
           ),
           const SizedBox(height: 14),
           if (open.isEmpty)
             Text(
-              'No open threads. Comment on the whole page here, or on one block from its ⋮⋮ menu. '
+              'No open threads. Comment on the whole page here, on one block from its ⋮⋮ menu, '
+              'or on selected text with the comment button beside it (Ctrl+Alt+M). '
               'Write @claude to ask Claude to act on the thread.',
               style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant),
             ),
@@ -72,8 +74,30 @@ String? _blockSnippet(Artifact a, String? anchor) {
       .trim();
 }
 
-void _post(Workspace ws, {String? threadId, required Artifact artifact, String? anchor, required String body}) {
-  final thread = ws.mutate(label: 'Comment', (p) => p.comment(threadId: threadId, artifactId: artifact.id, anchor: anchor, author: 'user', body: body),
+/// How a thread's subject is shown: the quoted words if there are some,
+/// otherwise the whole block.
+String? _subject(Artifact a, String? anchor, String? quote) {
+  final block = _blockSnippet(a, anchor);
+  if (block == null) return null;
+  return quote == null ? block : '“${quote.replaceAll(RegExp(r'\s+'), ' ')}”';
+}
+
+void _post(
+  Workspace ws, {
+  String? threadId,
+  required Artifact artifact,
+  String? anchor,
+  String? quote,
+  required String body,
+}) {
+  final thread = ws.mutate(label: 'Comment', (p) => p.comment(
+      threadId: threadId,
+      artifactId: artifact.id,
+      anchor: anchor,
+      quote: quote,
+      author: 'user',
+      body: body,
+    ),
   );
   if (thread != null && AgentService.mentionPattern.hasMatch(body)) {
     ws.agent.replyInThread(thread);
@@ -81,9 +105,10 @@ void _post(Workspace ws, {String? threadId, required Artifact artifact, String? 
 }
 
 class _Composer extends StatefulWidget {
-  const _Composer({super.key, required this.artifact, required this.anchor});
+  const _Composer({super.key, required this.artifact, required this.anchor, this.quote});
   final Artifact artifact;
   final String? anchor;
+  final String? quote;
 
   @override
   State<_Composer> createState() => _ComposerState();
@@ -92,6 +117,7 @@ class _Composer extends StatefulWidget {
 class _ComposerState extends State<_Composer> {
   final _text = TextEditingController();
   late String? _anchor = widget.anchor;
+  late String? _quote = widget.quote;
 
   @override
   void dispose() {
@@ -103,16 +129,16 @@ class _ComposerState extends State<_Composer> {
     final body = _text.text.trim();
     if (body.isEmpty) return;
     final ws = WorkspaceScope.read(context);
-    _post(ws, artifact: widget.artifact, anchor: _anchor, body: body);
+    _post(ws, artifact: widget.artifact, anchor: _anchor, quote: _quote, body: body);
     _text.clear();
-    setState(() => _anchor = null);
-    ws.commentAnchor = null;
+    setState(() => _anchor = _quote = null);
+    ws.commentAnchor = ws.commentQuote = null;
   }
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final snippet = _blockSnippet(widget.artifact, _anchor);
+    final snippet = _subject(widget.artifact, _anchor, _quote);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -133,7 +159,7 @@ class _ComposerState extends State<_Composer> {
                   tooltip: 'Comment on the whole page instead',
                   iconSize: 14,
                   visualDensity: VisualDensity.compact,
-                  onPressed: () => setState(() => _anchor = null),
+                  onPressed: () => setState(() => _anchor = _quote = null),
                   icon: const Icon(Icons.close_rounded),
                 ),
               ],
@@ -148,7 +174,11 @@ class _ComposerState extends State<_Composer> {
             maxLines: 8,
             style: const TextStyle(fontSize: 13.5),
             decoration: InputDecoration(
-              hintText: snippet == null ? 'Comment on this page… (@claude to ask Claude)' : 'Comment on this block…',
+              hintText: snippet == null
+                  ? 'Comment on this page… (@claude to ask Claude)'
+                  : _quote == null
+                  ? 'Comment on this block…'
+                  : 'Comment on the selected text…',
               filled: true,
               fillColor: scheme.surfaceContainerLowest,
               border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
@@ -198,7 +228,7 @@ class _ThreadCardState extends State<_ThreadCard> {
     final ws = WorkspaceScope.of(context);
     final scheme = Theme.of(context).colorScheme;
     final t = widget.thread;
-    final snippet = _blockSnippet(widget.artifact, t.anchor);
+    final snippet = _subject(widget.artifact, t.anchor, t.quote);
     final running = ws.agent.threadRuns.contains(t.id);
 
     return Container(
@@ -317,10 +347,12 @@ class _CommentView extends StatelessWidget {
             padding: const EdgeInsets.only(left: 24, top: 2),
             child: DefaultTextStyle.merge(
               style: const TextStyle(fontSize: 13),
-              child: MarkdownView(
-                source: comment.body,
-                titleOf: (id) => ws.project.artifact(id)?.title,
-                onWikiLink: (id, anchor) => ws.open(id, anchor: anchor),
+              child: SelectionArea(
+                child: MarkdownView(
+                  source: comment.body,
+                  titleOf: (id) => ws.project.artifact(id)?.title,
+                  onWikiLink: (id, anchor) => ws.open(id, anchor: anchor),
+                ),
               ),
             ),
           ),

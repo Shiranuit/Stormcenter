@@ -6,6 +6,7 @@ import 'package:stormcenter/app/theme.dart';
 import 'package:stormcenter/state/workspace.dart';
 import 'package:stormcenter/ui/workspace_screen.dart';
 import 'package:stormcenter_core/stormcenter_core.dart';
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -237,6 +238,90 @@ void main() {
     }
     await tester.pumpAndSettle();
     expect(find.text('After the agent', findRichText: true), findsOneWidget);
+  });
+
+  testWidgets('selecting text and commenting on just that text', variant: _linux, (tester) async {
+    final a = project.createArtifact(title: 'Doc', body: 'Intro\n\nBeacon fires light up the hills\n');
+    await pumpApp(tester);
+    ws.open(a.id);
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Comment on the selected text (Ctrl+Alt+M)'), findsNothing);
+
+    // Mouse-drag across part of the block selects it (it does not start an edit).
+    final text = find.text('Beacon fires light up the hills', findRichText: true);
+    final rect = tester.getRect(text);
+    final gesture = await tester.startGesture(rect.centerLeft + const Offset(2, 0), kind: PointerDeviceKind.mouse);
+    await tester.pump();
+    await gesture.moveTo(rect.center + const Offset(-40, 0));
+    await tester.pump();
+    await gesture.moveTo(rect.center);
+    await gesture.up();
+    await tester.pumpAndSettle();
+    expect(find.byType(CodeEditor), findsNothing, reason: 'a drag selects instead of editing');
+
+    final button = find.byTooltip('Comment on the selected text (Ctrl+Alt+M)');
+    expect(button, findsOneWidget);
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+    expect(ws.panelTab, PanelTab.comments);
+    final quote = ws.commentQuote;
+    expect(quote, isNotNull);
+    expect('Beacon fires light up the hills', startsWith(quote!));
+    expect(quote.length, greaterThan(3));
+
+    final composer = find.byWidgetPredicate(
+      (w) => w is TextField && (w.decoration?.hintText ?? '').startsWith('Comment on the selected text'),
+    );
+    await tester.enterText(composer, 'How far away?');
+    await tester.tap(find.widgetWithText(FilledButton, 'Comment'));
+    await tester.pumpAndSettle();
+
+    final thread = project.threads.single;
+    expect(thread.quote, quote);
+    expect(MarkdownDoc(project.require(a.id).body).blockByAnchor(thread.anchor!)!.type, BlockType.paragraph);
+    expect(find.text('“$quote”'), findsOneWidget, reason: 'the thread shows its quote');
+
+    // The quoted words are highlighted in the document.
+    final highlighted = tester.widgetList<RichText>(find.byType(RichText)).any((r) {
+      var found = false;
+      r.text.visitChildren((span) {
+        if (span is TextSpan && span.text == quote && span.style?.backgroundColor != null) found = true;
+        return !found;
+      });
+      return found;
+    });
+    expect(highlighted, isTrue);
+    await drain(tester);
+  });
+
+  testWidgets('Ctrl+Alt+M comments on a selection across blocks, in the first', variant: _linux, (tester) async {
+    final a = project.createArtifact(title: 'Doc', body: 'First block here\n\nSecond block there\n');
+    await pumpApp(tester);
+    ws.open(a.id);
+    await tester.pumpAndSettle();
+
+    final first = tester.getRect(find.text('First block here', findRichText: true));
+    final second = tester.getRect(find.text('Second block there', findRichText: true));
+    final gesture = await tester.startGesture(first.centerLeft + const Offset(2, 0), kind: PointerDeviceKind.mouse);
+    await tester.pump();
+    await gesture.moveTo(first.center);
+    await tester.pump();
+    await gesture.moveTo(second.center);
+    await gesture.up();
+    await tester.pumpAndSettle();
+
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyM);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pumpAndSettle();
+
+    expect(ws.panelTab, PanelTab.comments);
+    expect(ws.commentQuote, allOf(contains('First block here'), contains('Second')));
+    final doc = MarkdownDoc(project.require(a.id).body);
+    expect(doc.blockByAnchor(ws.commentAnchor!), same(doc.blocks.first));
+    await drain(tester);
   });
 
   testWidgets('commenting on a block from its menu', variant: _linux, (tester) async {

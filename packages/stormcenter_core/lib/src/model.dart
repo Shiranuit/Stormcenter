@@ -198,6 +198,7 @@ class CommentThread {
     required this.id,
     required this.artifact,
     this.anchor,
+    this.quote,
     this.resolved = false,
     required this.created,
     List<Comment>? comments,
@@ -206,6 +207,10 @@ class CommentThread {
   final String id;
   String artifact;
   String? anchor;
+
+  /// The text the thread is about, as selected in the rendered block
+  /// [anchor] (markdown syntax removed). Null for a whole block or page.
+  final String? quote;
   bool resolved;
   final String created;
   final List<Comment> comments;
@@ -214,6 +219,7 @@ class CommentThread {
     id: json['id'] as String,
     artifact: json['artifact'] as String,
     anchor: json['anchor'] as String?,
+    quote: json['quote'] as String?,
     resolved: json['resolved'] as bool? ?? false,
     created: json['created'] as String? ?? '',
     comments: [
@@ -226,6 +232,7 @@ class CommentThread {
     'id': id,
     'artifact': artifact,
     if (anchor != null) 'anchor': anchor,
+    if (quote != null) 'quote': quote,
     'resolved': resolved,
     'created': created,
     'comments': [for (final c in comments) c.toJson()],

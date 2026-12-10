@@ -37,12 +37,17 @@ class MarkdownView extends StatefulWidget {
     required this.onWikiLink,
     required this.titleOf,
     this.textScale = 1,
+    this.highlights = const [],
   });
 
   final String source;
   final WikiLinkTap onWikiLink;
   final TitleLookup titleOf;
   final double textScale;
+
+  /// Rendered text to mark, such as the words comment threads quote. Each
+  /// line is looked for on its own, since a selection can span paragraphs.
+  final List<String> highlights;
 
   @override
   State<MarkdownView> createState() => _MarkdownViewState();
@@ -264,8 +269,72 @@ class _Renderer {
     );
   }
 
-  Widget _text(List<md.Node> nodes, TextStyle style) =>
-      Text.rich(TextSpan(style: style, children: _spans(nodes, style)));
+  Widget _text(List<md.Node> nodes, TextStyle style) {
+    var spans = _spans(nodes, style);
+    final ranges = _highlightRanges(
+      TextSpan(children: spans).toPlainText(includeSemanticsLabels: false),
+    );
+    if (ranges.isNotEmpty) spans = _mark(spans, ranges);
+    return Text.rich(TextSpan(style: style, children: spans));
+  }
+
+  /// Where the first occurrence of each highlighted line is in [text].
+  List<(int, int)> _highlightRanges(String text) {
+    final out = <(int, int)>[];
+    for (final quote in state.widget.highlights) {
+      for (final line in quote.split('\n')) {
+        final needle = line.trim();
+        if (needle.isEmpty) continue;
+        final at = text.indexOf(needle);
+        if (at >= 0) out.add((at, at + needle.length));
+      }
+    }
+    return out;
+  }
+
+  /// [spans] with the characters in [ranges] given a highlight background.
+  /// Pieces keep their span's recognizer, so links stay clickable.
+  List<InlineSpan> _mark(List<InlineSpan> spans, List<(int, int)> ranges) {
+    final mark = TextStyle(backgroundColor: highlightColor);
+    var offset = 0;
+    bool marked(int i) => ranges.any((r) => i >= r.$1 && i < r.$2);
+
+    InlineSpan visit(InlineSpan span) {
+      if (span is! TextSpan) return span;
+      final pieces = <InlineSpan>[];
+      final text = span.text ?? '';
+      var i = 0;
+      while (i < text.length) {
+        final on = marked(offset + i);
+        var j = i + 1;
+        while (j < text.length && marked(offset + j) == on) {
+          j++;
+        }
+        pieces.add(
+          TextSpan(
+            text: text.substring(i, j),
+            style: on ? mark : null,
+            recognizer: span.recognizer,
+            mouseCursor: span.mouseCursor,
+          ),
+        );
+        i = j;
+      }
+      offset += text.length;
+      return TextSpan(
+        style: span.style,
+        recognizer: span.recognizer,
+        mouseCursor: span.mouseCursor,
+        children: [...pieces, ...?span.children?.map(visit)],
+      );
+    }
+
+    return [for (final s in spans) visit(s)];
+  }
+
+  Color get highlightColor => theme.brightness == Brightness.dark
+      ? const Color(0x66C9A227)
+      : const Color(0xFFFFE3A3);
 
   List<InlineSpan> _spans(List<md.Node> nodes, TextStyle style) {
     final out = <InlineSpan>[];
