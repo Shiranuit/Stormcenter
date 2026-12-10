@@ -26,29 +26,57 @@ Future<String?> promptText(
   String? hint,
   String action = 'OK',
 }) {
-  final controller = TextEditingController(text: initial);
   return showDialog<String>(
     context: context,
-    builder: (context) => AlertDialog(
-      title: Text(title),
+    builder: (_) => _PromptDialog(title: title, initial: initial, hint: hint, action: action),
+  );
+}
+
+/// Owns its controller, so it's disposed with the route rather than when
+/// [showDialog] completes: the dialog still rebuilds during its exit animation.
+class _PromptDialog extends StatefulWidget {
+  const _PromptDialog({required this.title, this.initial, this.hint, required this.action});
+
+  final String title;
+  final String? initial;
+  final String? hint;
+  final String action;
+
+  @override
+  State<_PromptDialog> createState() => _PromptDialogState();
+}
+
+class _PromptDialogState extends State<_PromptDialog> {
+  late final _controller = TextEditingController(text: widget.initial);
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(widget.title),
       content: SizedBox(
         width: 420,
         child: TextField(
-          controller: controller,
+          controller: _controller,
           autofocus: true,
-          decoration: InputDecoration(hintText: hint),
+          decoration: InputDecoration(hintText: widget.hint),
           onSubmitted: (v) => Navigator.pop(context, v),
         ),
       ),
       actions: [
         TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
         FilledButton(
-          onPressed: () => Navigator.pop(context, controller.text),
-          child: Text(action),
+          onPressed: () => Navigator.pop(context, _controller.text),
+          child: Text(widget.action),
         ),
       ],
-    ),
-  ).whenComplete(controller.dispose);
+    );
+  }
 }
 
 Future<bool> confirm(
