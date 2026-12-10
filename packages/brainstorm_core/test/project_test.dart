@@ -486,5 +486,22 @@ Intro to places.
       expect(project.require(a.id).body, 'the agent wrote this\n');
       expect(project.undoLabel, isNull);
     });
+
+    test('records another process\'s changes as one step', () {
+      final a = project.createArtifact(title: 'Doc', body: 'v1\n');
+      final before = project.snapshot();
+      final agent = Project.open(project.root);
+      agent.updateArtifact(a.id, body: 'v2\n');
+      final q = agent.createArtifact(title: 'A question', parent: a.id);
+      project.refresh();
+      expect(project.recordSince('Claude: tidy up', before), 2);
+      expect(project.undoLabel, 'Claude: tidy up');
+
+      project.undo();
+      expect(project.require(a.id).body, 'v1\n');
+      expect(project.artifact(q.id), isNull);
+      project.redo();
+      expect(project.require(q.id).title, 'A question');
+    });
   });
 }

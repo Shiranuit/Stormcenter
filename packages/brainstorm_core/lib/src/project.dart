@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:path/path.dart' as p;
 import 'package:yaml/yaml.dart';
@@ -111,6 +112,45 @@ class Project {
 
   /// Reverts the last transaction made through this instance and reloads.
   /// Returns its label, or null when there is nothing to undo.
+  /// Contents of the small data files (items, relations, comments,
+  /// boards), to diff against later with [recordSince].
+  Map<String, Uint8List> snapshot() => {
+    for (final folder in ['items', 'relations', 'comments', 'boards'])
+      if (Directory(p.join(root, folder)).existsSync())
+        for (final f in Directory(
+          p.join(root, folder),
+        ).listSync().whereType<File>())
+          if (!p.basename(f.path).contains('.tmp-'))
+            f.path: f.readAsBytesSync(),
+  };
+
+  /// Records everything that changed since [before] (typically another
+  /// process's work, such as an agent run) as one undoable step. Returns
+  /// the number of files that changed.
+  int recordSince(String label, Map<String, Uint8List> before) {
+    final now = snapshot();
+    final step = UndoStep(label);
+    for (final entry in before.entries) {
+      final current = now[entry.key];
+      if (current == null || !_sameBytes(current, entry.value)) {
+        step.changes[entry.key] = entry.value;
+      }
+    }
+    for (final path in now.keys) {
+      if (!before.containsKey(path)) step.changes[path] = null;
+    }
+    _journal.push(step);
+    return step.changes.length;
+  }
+
+  static bool _sameBytes(Uint8List a, Uint8List b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
+  }
+
   String? undo() => _restore(_journal.undo);
 
   String? redo() => _restore(_journal.redo);

@@ -99,6 +99,8 @@ Future<void> _run(Map<String, Object?> step, AppState app) async {
           (ws.agent.chatRunning || ws.agent.threadRuns.isNotEmpty)) {
         await Future<void>.delayed(const Duration(milliseconds: 300));
       }
+    case {'undo': true}:
+      _ws(app).undo();
     case {'wait': final int ms}:
       await Future<void>.delayed(Duration(milliseconds: ms));
     case {'shot': final String path}:

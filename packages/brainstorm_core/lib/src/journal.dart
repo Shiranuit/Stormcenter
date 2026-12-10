@@ -54,6 +54,18 @@ class Journal {
     _redo.clear();
   }
 
+  /// Records a step whose previous contents were captured elsewhere (e.g.
+  /// a snapshot taken before an agent ran in another process).
+  void push(UndoStep step) {
+    if (step.changes.isEmpty) return;
+    for (final path in step.changes.keys) {
+      step.after[path] = _read(path);
+    }
+    _undo.add(step);
+    if (_undo.length > maxSteps) _undo.removeAt(0);
+    _redo.clear();
+  }
+
   /// Call before changing [path].
   void remember(String path) {
     final step = _open;

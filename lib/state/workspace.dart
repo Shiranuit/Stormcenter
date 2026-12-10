@@ -26,6 +26,7 @@ class FocusRequest {
 class Workspace extends ChangeNotifier {
   Workspace(this.project, {required this.onError}) : agent = AgentService(project) {
     _watch = project.watch().listen((_) => _reloadFromDisk());
+    agent.onRecorded = _changed;
   }
 
   final Project project;

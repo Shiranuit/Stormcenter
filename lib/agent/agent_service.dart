@@ -50,6 +50,9 @@ class AgentService extends ChangeNotifier {
 
   final Project project;
 
+  /// Called after an agent run's changes were recorded as an undo step.
+  VoidCallback? onRecorded;
+
   final chat = <ChatEntry>[];
   String? _sessionId;
   Process? _chatProcess;
@@ -76,6 +79,7 @@ class AgentService extends ChangeNotifier {
     final context = viewing == null
         ? ''
         : '[The user is looking at "${viewing.title}" [${viewing.id}] (${viewing.kind.name}).]\n\n';
+    final before = project.snapshot();
     try {
       final process = await _start('$context${message.trim()}', resume: _sessionId);
       _chatProcess = process;
@@ -98,9 +102,21 @@ class AgentService extends ChangeNotifier {
       _chatProcess = null;
       _preparing = false;
       status = null;
+      _record('Claude: ${_short(message)}', before);
       _saveChat();
       notifyListeners();
     }
+  }
+
+  /// Makes whatever the run changed one undoable step.
+  void _record(String label, Map<String, Uint8List> before) {
+    project.refresh();
+    if (project.recordSince(label, before) > 0) onRecorded?.call();
+  }
+
+  static String _short(String text) {
+    final line = text.trim().split('\n').first;
+    return line.length > 40 ? '${line.substring(0, 39)}…' : line;
   }
 
   void stop() {
@@ -150,6 +166,7 @@ class AgentService extends ChangeNotifier {
       'and say what you changed, linking artifacts as [[id|Title]].',
     );
 
+    final before = project.snapshot();
     try {
       final process = await _start(b.toString());
       _threadProcesses[thread.id] = process;
@@ -174,6 +191,7 @@ class AgentService extends ChangeNotifier {
     } finally {
       _threadProcesses.remove(thread.id);
       threadRuns.remove(thread.id);
+      _record('Claude: thread on ${_short(artifact.title)}', before);
       notifyListeners();
     }
   }
@@ -255,7 +273,8 @@ class AgentService extends ChangeNotifier {
           for (final c in content.cast<Map>()) {
             if (c['type'] == 'text' && (c['text'] as String).trim().isNotEmpty) {
               onEntry(ChatEntry(ChatRole.assistant, (c['text'] as String).trim()));
-            } else if (c['type'] == 'tool_use') {
+            } else if (c['type'] == 'tool_use' && c['name'] != 'ToolSearch') {
+              // ToolSearch is the CLI loading tool schemas: not the user's concern.
               onEntry(
                 ChatEntry(
                   ChatRole.tool,

@@ -208,7 +208,7 @@ The app is a Linux desktop build that runs under WSLg. Its layout:
 - **Search:** Ctrl+K (or Ctrl+P), with keyboard navigation. Alt+←/→ moves through history.
 - **Import:** files go into the current artifact or the top level, and markdown can be split into a tree by headings.
 
-**Undo:** every app action is one transaction in `brainstorm_core`'s journal, which records the previous bytes of each file it touches (writes, renames, moves to trash, copied imports). Ctrl+Z, Ctrl+Shift+Z and Ctrl+Y act on the project unless a text field has focus. Claude works in another process and isn't journaled. If a file in the step being undone has changed since, the undo is refused and history is cleared, so the agent's work is never silently overwritten.
+**Undo:** every app action is one transaction in `brainstorm_core`'s journal, which records the previous bytes of each file it touches (writes, renames, moves to trash, copied imports). Ctrl+Z, Ctrl+Shift+Z and Ctrl+Y act on the project unless a text field has focus. Claude works in another process, so the app snapshots the small data files (items, relations, comments, boards) before each run and records whatever the run changed as one step, "Claude: <request>". Media files deleted by an agent aren't restored by undo; their artifacts still go to `.brainstorm/trash`. If a file in the step being undone has changed since, the undo is refused and history is cleared, so no one's later work is silently overwritten.
 
 **Live reload:** the app watches `items/`, `files/`, `boards/`, `relations/` and `comments/` one folder at a time, because Dart's recursive watch only reports the top level on Linux. Atomic writes arrive as moves from a temp file, so a move counts when its destination matters. An agent's edits appear within about 150 ms.
 
@@ -227,5 +227,5 @@ The app is a Linux desktop build that runs under WSLg. Its layout:
 
 - Connector ↔ relation policy (provisional rule above).
 - Whether board edges between artifacts should appear automatically on every board where both ends are placed.
-- Whether agent changes should be undoable too: Claude could open a transaction through MCP, or project folders could be git repositories with an auto-commit per run.
+- Agent runs are undone as a whole (one step per run). Finer-grained agent undo would need Claude to open transactions through MCP.
 - PDF text for the agent (today the LLM reads text and images only, by design).
