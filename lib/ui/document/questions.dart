@@ -47,14 +47,33 @@ class QuestionBar extends StatelessWidget {
                     style: TextStyle(fontWeight: FontWeight.w600, color: color),
                   ),
                 ),
-                AnswerButton(question: q, label: answered ? 'Add an answer' : 'Answer'),
+                TextButton.icon(
+                  onPressed: () => _linkAnswer(context, q),
+                  icon: const Icon(Icons.link_rounded, size: 16),
+                  label: const Text('Link an answer…'),
+                ),
+                const SizedBox(width: 4),
                 if (answered)
                   TextButton(
                     onPressed: () => ws.mutate(label: 'Reopen question', (p) => p.reopen(q.id)),
                     child: const Text('Reopen'),
+                  )
+                else
+                  FilledButton.tonalIcon(
+                    onPressed: () => ws.mutate(label: 'Mark answered', (p) => p.answer(q.id)),
+                    icon: const Icon(Icons.check_rounded, size: 16),
+                    label: const Text('Mark answered'),
+                    style: FilledButton.styleFrom(visualDensity: VisualDensity.compact),
                   ),
               ],
             ),
+            if (!answered && answers.isEmpty) ...[
+              const SizedBox(height: 4),
+              Text(
+                'Write the answer in this document, then mark it answered.',
+                style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant),
+              ),
+            ],
             if (about.isNotEmpty) ...[
               const SizedBox(height: 6),
               Wrap(
@@ -86,140 +105,32 @@ class QuestionBar extends StatelessWidget {
   }
 }
 
-/// "Answer ▾": write it here, answer with a new or existing document, or
-/// just mark it answered.
-class AnswerButton extends StatelessWidget {
-  const AnswerButton({super.key, required this.question, this.label = 'Answer'});
-  final Artifact question;
-  final String label;
-
-  @override
-  Widget build(BuildContext context) {
-    return MenuAnchor(
-      builder: (context, controller, _) => FilledButton.tonalIcon(
-        onPressed: () => controller.isOpen ? controller.close() : controller.open(),
-        icon: const Icon(Icons.reply_rounded, size: 16),
-        label: Text(label),
-        style: FilledButton.styleFrom(visualDensity: VisualDensity.compact),
-      ),
-      menuChildren: [
-        MenuItemButton(
-          leadingIcon: const Icon(Icons.edit_note_rounded, size: 18),
-          onPressed: () => _writeHere(context),
-          child: const Text('Write the answer here…'),
-        ),
-        MenuItemButton(
-          leadingIcon: const Icon(Icons.note_add_outlined, size: 18),
-          onPressed: () => _newDocument(context),
-          child: const Text('Answer with a new document…'),
-        ),
-        MenuItemButton(
-          leadingIcon: const Icon(Icons.link_rounded, size: 18),
-          onPressed: () => _pickDocument(context),
-          child: const Text('A document already answers it…'),
-        ),
-        if (question.hasTag(BuiltInTag.question))
-          MenuItemButton(
-            leadingIcon: Icon(builtInTagIcon(BuiltInTag.answered), size: 18),
-            onPressed: () => WorkspaceScope.read(context).mutate(
-              label: 'Answer',
-              (p) => p.answer(question.id),
-            ),
-            child: const Text('Just mark it answered'),
-          ),
-      ],
-    );
-  }
-
-  Future<void> _writeHere(BuildContext context) async {
-    final ws = WorkspaceScope.read(context);
-    final text = await showDialog<String>(
-      context: context,
-      builder: (_) => _AnswerDialog(question: question.title),
-    );
-    if (text == null || text.trim().isEmpty) return;
-    ws.mutate(label: 'Answer', (p) => p.answer(question.id, text: text));
-  }
-
-  Future<void> _newDocument(BuildContext context) async {
-    final ws = WorkspaceScope.read(context);
-    final title = await promptText(
-      context,
-      title: 'Answer with a new document',
-      hint: 'Its title',
-      action: 'Create',
-    );
-    if (title == null || title.trim().isEmpty) return;
-    final doc = ws.mutate(label: 'Answer', (p) {
-      final doc = p.createArtifact(title: title, parent: question.parent);
-      p.answer(question.id, by: doc.id);
-      return doc;
-    });
-    if (doc != null) ws.open(doc.id);
-  }
-
-  Future<void> _pickDocument(BuildContext context) async {
-    final ws = WorkspaceScope.read(context);
-    final picked = await showDialog<String>(
-      context: context,
-      builder: (dialogContext) => WorkspaceScope(
-        workspace: ws,
-        child: Dialog(
-          alignment: const Alignment(0, -0.6),
-          child: SizedBox(
-            width: 600,
-            child: Padding(
-              padding: const EdgeInsets.all(14),
-              child: ArtifactSearch(
-                hint: 'Which document answers it?',
-                exclude: {question.id},
-                onPick: (hit) => Navigator.pop(dialogContext, hit.artifact.id),
-              ),
+/// Marks [question] answered by a document picked by search (another
+/// document already covers it).
+Future<void> _linkAnswer(BuildContext context, Artifact question) async {
+  final ws = WorkspaceScope.read(context);
+  final picked = await showDialog<String>(
+    context: context,
+    builder: (dialogContext) => WorkspaceScope(
+      workspace: ws,
+      child: Dialog(
+        alignment: const Alignment(0, -0.6),
+        child: SizedBox(
+          width: 600,
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: ArtifactSearch(
+              hint: 'Which document answers it?',
+              exclude: {question.id},
+              onPick: (hit) => Navigator.pop(dialogContext, hit.artifact.id),
             ),
           ),
         ),
-      ),
-    );
-    if (picked == null) return;
-    ws.mutate(label: 'Answer', (p) => p.answer(question.id, by: picked));
-  }
-}
-
-class _AnswerDialog extends StatefulWidget {
-  const _AnswerDialog({required this.question});
-  final String question;
-
-  @override
-  State<_AnswerDialog> createState() => _AnswerDialogState();
-}
-
-class _AnswerDialogState extends State<_AnswerDialog> {
-  final _text = TextEditingController();
-
-  @override
-  void dispose() {
-    _text.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => AlertDialog(
-    title: Text(widget.question),
-    content: SizedBox(
-      width: 560,
-      child: TextField(
-        controller: _text,
-        autofocus: true,
-        minLines: 4,
-        maxLines: 14,
-        decoration: const InputDecoration(hintText: 'The answer (markdown)'),
       ),
     ),
-    actions: [
-      TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
-      FilledButton(onPressed: () => Navigator.pop(context, _text.text), child: const Text('Answer')),
-    ],
   );
+  if (picked == null) return;
+  ws.mutate(label: 'Answer', (p) => p.answer(question.id, by: picked));
 }
 
 /// On any other page: the questions asked about it, open ones first.
