@@ -200,14 +200,13 @@ class _DocumentBodyState extends State<DocumentBody> {
         doc.replaceLines(at, at, ['', ...newLines, '']);
         _collapseBlank(doc, at);
       }
-      ws.mutate((p) => p.updateArtifact(artifact.id, body: _normalize(doc.text)));
+      ws.mutate(label: 'Edit', (p) => p.updateArtifact(artifact.id, body: _normalize(doc.text)));
     } else if (edit.blockIndex != null) {
       // Someone else changed the body meanwhile: only apply if our block is
       // still there, unchanged.
-      ws.mutate((p) => p.editBody(artifact.id, edit.original, replacement));
+      ws.mutate(label: 'Edit text', (p) => p.editBody(artifact.id, edit.original, replacement));
     } else {
-      ws.mutate(
-        (p) => p.updateArtifact(
+      ws.mutate(label: 'Edit', (p) => p.updateArtifact(
           artifact.id,
           body: '${current.body.trimRight()}\n\n$replacement\n',
         ),
@@ -237,21 +236,21 @@ class _DocumentBodyState extends State<DocumentBody> {
     final block = doc.blocks[index];
     switch (action) {
       case 'promote':
-        final child = ws.mutate((p) => p.promote(artifact.id, blockIndex: index));
+        final child = ws.mutate(label: 'Promote', (p) => p.promote(artifact.id, blockIndex: index));
         if (child != null) _snack('Promoted to "${child.title}"');
       case 'link':
-        final anchor = ws.mutate((p) => p.anchorBlock(artifact.id, blockIndex: index));
+        final anchor = ws.mutate(label: 'Anchor block', (p) => p.anchorBlock(artifact.id, blockIndex: index));
         if (anchor != null && mounted) {
           await showLinkDialog(context, from: Endpoint(artifact.id, anchor));
         }
       case 'copy':
-        final anchor = ws.mutate((p) => p.anchorBlock(artifact.id, blockIndex: index));
+        final anchor = ws.mutate(label: 'Anchor block', (p) => p.anchorBlock(artifact.id, blockIndex: index));
         if (anchor != null) {
           await Clipboard.setData(ClipboardData(text: '[[${artifact.id}#^$anchor]]'));
           _snack('Link copied');
         }
       case 'comment':
-        final anchor = ws.mutate((p) => p.anchorBlock(artifact.id, blockIndex: index));
+        final anchor = ws.mutate(label: 'Anchor block', (p) => p.anchorBlock(artifact.id, blockIndex: index));
         if (anchor != null) ws.showComments(anchor: anchor);
       case 'insert':
         _startInsert(index);
@@ -261,7 +260,7 @@ class _DocumentBodyState extends State<DocumentBody> {
         final b = d.blocks[index];
         d.replaceLines(b.start, b.end, []);
         _collapseBlank(d, b.start);
-        ws.mutate((p) => p.updateArtifact(artifact.id, body: _normalize(d.text)));
+        ws.mutate(label: 'Edit', (p) => p.updateArtifact(artifact.id, body: _normalize(d.text)));
       case 'open':
         final link = extractLinks(doc.blockText(block)).firstOrNull;
         if (link != null) ws.open(link.target);
@@ -271,7 +270,7 @@ class _DocumentBodyState extends State<DocumentBody> {
         final d = MarkdownDoc(artifact.body);
         final b = d.blocks[index];
         d.replaceLines(b.start, b.end, ['- [[${link?.target}|$title]]']);
-        ws.mutate((p) => p.updateArtifact(artifact.id, body: _normalize(d.text)));
+        ws.mutate(label: 'Edit', (p) => p.updateArtifact(artifact.id, body: _normalize(d.text)));
     }
   }
 

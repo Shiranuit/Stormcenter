@@ -130,9 +130,9 @@ class Workspace extends ChangeNotifier {
 
   /// Runs [op] on the project and refreshes listeners. Returns null (after
   /// reporting it) if the project rejected the operation.
-  T? mutate<T>(T Function(Project project) op) {
+  T? mutate<T>(T Function(Project project) op, {String label = 'Change'}) {
     try {
-      final result = op(project);
+      final result = project.transaction(label, () => op(project));
       _changed();
       return result;
     } on ProjectException catch (e) {
@@ -142,12 +142,29 @@ class Workspace extends ChangeNotifier {
     }
   }
 
+  String? get undoLabel => project.undoLabel;
+  String? get redoLabel => project.redoLabel;
+
+  void undo() => _history(project.undo, 'Undid', 'Nothing to undo');
+
+  void redo() => _history(project.redo, 'Redid', 'Nothing to redo');
+
+  void _history(String? Function() apply, String verb, String empty) {
+    try {
+      final label = apply();
+      onError(label == null ? empty : '$verb: $label');
+    } on ProjectException catch (e) {
+      onError(e.message);
+    }
+    _changed();
+  }
+
   /// Moves [id] next to or into [target]. [position] is `before`, `after`
   /// or `inside`.
   void moveRelative(String id, String target, String position) {
     final t = project.artifact(target);
     if (t == null || id == target) return;
-    mutate((p) {
+    mutate(label: 'Move', (p) {
       switch (position) {
         case 'inside':
           p.moveArtifact(id, parent: target);

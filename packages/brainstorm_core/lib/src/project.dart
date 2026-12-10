@@ -8,6 +8,7 @@ import 'package:yaml/yaml.dart';
 import 'board.dart';
 import 'frontmatter.dart';
 import 'ids.dart';
+import 'journal.dart';
 import 'markdown.dart';
 import 'model.dart';
 
@@ -55,19 +56,30 @@ class Backlink {
 /// atomic with respect to the in-memory index. Call [refresh] before
 /// operating when another process (the app or an agent) may have written.
 class Project {
-  Project._(this.root, this.name)
-    : _items = _Store(p.join(root, 'items'), '.md', parseArtifact, (a) => a.id),
+  Project._(String root, String name)
+    : this._withJournal(root, name, Journal());
+
+  Project._withJournal(this.root, this.name, this._journal)
+    : _items = _Store(
+        p.join(root, 'items'),
+        '.md',
+        parseArtifact,
+        (a) => a.id,
+        _journal,
+      ),
       _relations = _Store(
         p.join(root, 'relations'),
         '.json',
         (t) => Relation.fromJson((jsonDecode(t) as Map).cast()),
         (r) => r.id,
+        _journal,
       ),
       _threads = _Store(
         p.join(root, 'comments'),
         '.json',
         (t) => CommentThread.fromJson((jsonDecode(t) as Map).cast()),
         (t) => t.id,
+        _journal,
       );
 
   static const formatVersion = 1;
@@ -75,10 +87,46 @@ class Project {
 
   final String root;
   String name;
+  final Journal _journal;
   final _Store<Artifact> _items;
   final _Store<Relation> _relations;
   final _Store<CommentThread> _threads;
   final problems = <Problem>[];
+
+  // ----------------------------------------------------------------- undo
+
+  /// Runs [op] as one undoable step named [label]. Nested transactions
+  /// join the outer one.
+  T transaction<T>(String label, T Function() op) {
+    _journal.begin(label);
+    try {
+      return op();
+    } finally {
+      _journal.end();
+    }
+  }
+
+  String? get undoLabel => _journal.undoLabel;
+  String? get redoLabel => _journal.redoLabel;
+
+  /// Reverts the last transaction made through this instance and reloads.
+  /// Returns its label, or null when there is nothing to undo.
+  String? undo() => _restore(_journal.undo);
+
+  String? redo() => _restore(_journal.redo);
+
+  String? _restore(String? Function() apply) {
+    try {
+      final label = apply();
+      if (label != null) refresh();
+      return label;
+    } on JournalConflict catch (e) {
+      throw ProjectException(
+        'Cannot undo "${e.label}": ${p.relative(e.path, from: root)} was changed '
+        'since (by Claude or another window). Undo history was cleared.',
+      );
+    }
+  }
 
   static bool isProject(String root) =>
       File(p.join(root, manifest)).existsSync();
@@ -344,6 +392,7 @@ class Project {
     final id = _freshArtifactId();
     final file = 'files/$id${ext.toLowerCase()}';
     Directory(p.join(root, 'files')).createSync(recursive: true);
+    _journal.remember(p.join(root, file));
     source.copySync(p.join(root, file));
     final a = Artifact(
       id: id,
@@ -459,6 +508,9 @@ class Project {
       if (!file.existsSync()) return;
       final target = p.join(trash, p.relative(absolute, from: root));
       Directory(p.dirname(target)).createSync(recursive: true);
+      _journal
+        ..remember(absolute)
+        ..remember(target);
       file.renameSync(target);
     }
 
@@ -635,7 +687,9 @@ class Project {
     if (relation(relationId) == null) {
       throw ProjectException('No relation with id "$relationId"');
     }
-    File(_relations.pathOf[relationId]!).deleteSync();
+    final path = _relations.pathOf[relationId]!;
+    _journal.remember(path);
+    File(path).deleteSync();
     _relations.forget(relationId);
   }
 
@@ -995,7 +1049,12 @@ class Project {
   );
 
   void _writeBoardFile(String relative, Board board) =>
-      _atomicWrite(p.join(root, relative), _prettyJson.convert(board.toJson()));
+      _journalled(p.join(root, relative), _prettyJson.convert(board.toJson()));
+
+  void _journalled(String path, String content) {
+    _journal.remember(path);
+    _atomicWrite(path, content);
+  }
 }
 
 const _prettyJson = JsonEncoder.withIndent('  ');
@@ -1067,12 +1126,13 @@ void _atomicWrite(String path, String content) {
 /// An id-keyed collection backed by one file per entry, reloaded
 /// incrementally by mtime and size.
 class _Store<T> {
-  _Store(this.dir, this.extension, this.parse, this.idOf);
+  _Store(this.dir, this.extension, this.parse, this.idOf, this.journal);
 
   final String dir;
   final String extension;
   final T Function(String text) parse;
   final String Function(T value) idOf;
+  final Journal journal;
 
   final values = <String, T>{};
   final pathOf = <String, String>{};
@@ -1081,16 +1141,31 @@ class _Store<T> {
 
   Set<String> refresh(List<Problem> problems) {
     final changed = <String>{};
-    final seen = <String>{};
     final directory = Directory(dir);
     final files = directory.existsSync()
-        ? directory.listSync().whereType<File>().where(
-            (f) => f.path.endsWith(extension),
-          )
+        ? directory
+              .listSync()
+              .whereType<File>()
+              .where((f) => f.path.endsWith(extension))
+              .toList()
         : const <File>[];
+    final seen = {for (final f in files) f.path};
+
+    // Removals first: a file renamed back to an older path must not look
+    // like a duplicate of the path it is replacing.
+    for (final path in _stamp.keys.toList()) {
+      if (seen.contains(path)) continue;
+      _stamp.remove(path);
+      final id = _idAt.remove(path);
+      if (id != null && pathOf[id] == path) {
+        values.remove(id);
+        pathOf.remove(id);
+        changed.add(id);
+      }
+    }
+
     for (final file in files) {
       final path = file.path;
-      seen.add(path);
       final stat = file.statSync();
       final stamp = '${stat.modified.microsecondsSinceEpoch}:${stat.size}';
       if (_stamp[path] == stamp) continue;
@@ -1107,6 +1182,8 @@ class _Store<T> {
         final other = pathOf[id];
         if (other != null && other != path) {
           problems.add(Problem(path, 'duplicate id "$id" (also in $other)'));
+          // Not stamped: retried once the other copy goes away.
+          _stamp.remove(path);
           continue;
         }
         values[id] = value;
@@ -1117,24 +1194,16 @@ class _Store<T> {
         problems.add(Problem(path, '$e'));
       }
     }
-    for (final path in _stamp.keys.toList()) {
-      if (seen.contains(path)) continue;
-      _stamp.remove(path);
-      final id = _idAt.remove(path);
-      if (id != null && pathOf[id] == path) {
-        values.remove(id);
-        pathOf.remove(id);
-        changed.add(id);
-      }
-    }
     return changed;
   }
 
   void put(T value, String path, String content) {
     final id = idOf(value);
+    journal.remember(path);
     _atomicWrite(path, content);
     final old = pathOf[id];
     if (old != null && old != path) {
+      journal.remember(old);
       final oldFile = File(old);
       if (oldFile.existsSync()) oldFile.deleteSync();
       _stamp.remove(old);

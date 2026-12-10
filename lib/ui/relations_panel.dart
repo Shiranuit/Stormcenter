@@ -174,7 +174,7 @@ class _RelationTileState extends State<_RelationTile> {
                               padding: EdgeInsets.zero,
                               iconSize: 15,
                               icon: const Icon(Icons.close_rounded),
-                              onPressed: () => ws.mutate((p) => p.unlink(r.id)),
+                              onPressed: () => ws.mutate(label: 'Remove relation', (p) => p.unlink(r.id)),
                             )
                           : null,
                     ),

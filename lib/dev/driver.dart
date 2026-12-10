@@ -74,7 +74,7 @@ Future<void> _run(Map<String, Object?> step, AppState app) async {
       final ws = _ws(app);
       final id = ws.current!.id;
       if (what.startsWith('status:')) {
-        ws.mutate((p) => p.updateArtifact(id, status: ArtifactStatus.tryParse(what.substring(7))));
+        ws.mutate(label: 'Edit', (p) => p.updateArtifact(id, status: ArtifactStatus.tryParse(what.substring(7))));
       }
     case {'panel': final String tab}:
       _ws(app).panelTab = PanelTab.values.byName(tab);
@@ -82,9 +82,8 @@ Future<void> _run(Map<String, Object?> step, AppState app) async {
       final ws = _ws(app);
       final a = ws.current!;
       final snippet = step['on'] as String?;
-      final anchor = snippet == null ? null : ws.mutate((p) => p.anchorBlock(a.id, snippet: snippet));
-      final thread = ws.mutate(
-        (p) => p.comment(artifactId: a.id, anchor: anchor, author: 'user', body: body),
+      final anchor = snippet == null ? null : ws.mutate(label: 'Anchor block', (p) => p.anchorBlock(a.id, snippet: snippet));
+      final thread = ws.mutate(label: 'Comment', (p) => p.comment(artifactId: a.id, anchor: anchor, author: 'user', body: body),
       );
       ws.showComments();
       if (thread != null && body.contains('@claude')) ws.agent.replyInThread(thread);

@@ -406,4 +406,85 @@ Intro to places.
     expect(events, isNotEmpty);
     expect(project.refresh().artifacts, hasLength(1));
   });
+
+  group('undo', () {
+    test('undoes and redoes edits, promotion and deletion', () {
+      final a = project.transaction(
+        'create',
+        () =>
+            project.createArtifact(title: 'Doc', body: '## A\na\n\n## B\nb\n'),
+      );
+      project.transaction(
+        'edit',
+        () => project.updateArtifact(a.id, title: 'Renamed'),
+      );
+      final child = project.transaction(
+        'promote',
+        () => project.promote(a.id, heading: 'A'),
+      );
+      project.transaction('delete', () => project.deleteArtifact(child.id));
+      expect(project.artifact(child.id), isNull);
+
+      expect(project.undo(), 'delete');
+      expect(project.require(child.id).title, 'A');
+      expect(project.undo(), 'promote');
+      expect(project.artifact(child.id), isNull);
+      expect(project.require(a.id).body, contains('## A'));
+      expect(project.undo(), 'edit');
+      expect(project.require(a.id).title, 'Doc');
+      expect(
+        Directory(p.join(project.root, 'items')).listSync(),
+        hasLength(1),
+        reason: 'the renamed file is gone and the original is back',
+      );
+
+      expect(project.redo(), 'edit');
+      expect(project.redo(), 'promote');
+      expect(project.require(child.id).body, 'a\n');
+      expect(project.undoLabel, 'promote');
+
+      // A new change drops the redo history.
+      project.transaction(
+        'again',
+        () => project.updateArtifact(a.id, status: ArtifactStatus.parked),
+      );
+      expect(project.redoLabel, isNull);
+    });
+
+    test('changes outside a transaction are not recorded', () {
+      project.createArtifact(title: 'Untracked');
+      expect(project.undoLabel, isNull);
+      expect(project.undo(), isNull);
+    });
+
+    test('undoing an import removes the copied file', () {
+      final png = File(p.join(dir.path, 'x.png'))..writeAsBytesSync([1, 2, 3]);
+      final a = project.transaction(
+        'import',
+        () => project.importFile(png.path),
+      );
+      final copied = File(p.join(project.root, a.file!));
+      expect(copied.existsSync(), isTrue);
+      project.undo();
+      expect(copied.existsSync(), isFalse);
+      expect(project.artifact(a.id), isNull);
+    });
+
+    test('refuses to undo over changes made elsewhere', () {
+      final a = project.transaction(
+        'create',
+        () => project.createArtifact(title: 'Doc'),
+      );
+      project.transaction(
+        'edit',
+        () => project.updateArtifact(a.id, body: 'mine\n'),
+      );
+      Project.open(project.root)
+          .updateArtifact(a.id, body: 'the agent wrote this\n');
+      project.refresh();
+      expect(() => project.undo(), throwsA(isA<ProjectException>()));
+      expect(project.require(a.id).body, 'the agent wrote this\n');
+      expect(project.undoLabel, isNull);
+    });
+  });
 }

@@ -200,7 +200,7 @@ class _ArtifactTreeState extends State<ArtifactTree> {
       onLeave: (_) => setState(() => _dropOnRoot = false),
       onAcceptWithDetails: (d) {
         setState(() => _dropOnRoot = false);
-        ws.mutate((p) => p.moveArtifact(d.data));
+        ws.mutate(label: 'Move', (p) => p.moveArtifact(d.data));
       },
       builder: (context, candidates, _) => Container(
         decoration: BoxDecoration(
@@ -405,10 +405,10 @@ class _ArtifactTreeState extends State<ArtifactTree> {
       case 'rename':
         final title = await promptText(context, title: 'Rename', initial: a.title, action: 'Rename');
         if (title != null && title.trim().isNotEmpty) {
-          ws.mutate((p) => p.updateArtifact(a.id, title: title));
+          ws.mutate(label: 'Edit', (p) => p.updateArtifact(a.id, title: title));
         }
       case 'top':
-        ws.mutate((p) => p.moveArtifact(a.id));
+        ws.mutate(label: 'Move', (p) => p.moveArtifact(a.id));
       case 'delete':
         final descendants = ws.project.descendants(a.id).length;
         final ok = await confirm(
@@ -421,7 +421,7 @@ class _ArtifactTreeState extends State<ArtifactTree> {
           destructive: true,
         );
         if (!ok) return;
-        final result = ws.mutate((p) => p.deleteArtifact(a.id, recursive: true));
+        final result = ws.mutate(label: 'Delete', (p) => p.deleteArtifact(a.id, recursive: true));
         if (result != null && result.danglingIn.isNotEmpty && context.mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(content: Text('Still linked from ${result.danglingIn.length} artifact(s); those links now show in red.')),
@@ -430,7 +430,7 @@ class _ArtifactTreeState extends State<ArtifactTree> {
       default:
         if (choice.startsWith('status:')) {
           final status = ArtifactStatus.tryParse(choice.substring(7));
-          ws.mutate((p) => p.updateArtifact(a.id, status: status));
+          ws.mutate(label: 'Edit', (p) => p.updateArtifact(a.id, status: status));
         }
     }
   }

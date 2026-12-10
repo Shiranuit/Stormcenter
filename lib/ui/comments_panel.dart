@@ -73,8 +73,7 @@ String? _blockSnippet(Artifact a, String? anchor) {
 }
 
 void _post(Workspace ws, {String? threadId, required Artifact artifact, String? anchor, required String body}) {
-  final thread = ws.mutate(
-    (p) => p.comment(threadId: threadId, artifactId: artifact.id, anchor: anchor, author: 'user', body: body),
+  final thread = ws.mutate(label: 'Comment', (p) => p.comment(threadId: threadId, artifactId: artifact.id, anchor: anchor, author: 'user', body: body),
   );
   if (thread != null && AgentService.mentionPattern.hasMatch(body)) {
     ws.agent.replyInThread(thread);
@@ -238,7 +237,7 @@ class _ThreadCardState extends State<_ThreadCard> {
                 tooltip: t.resolved ? 'Reopen' : 'Resolve',
                 iconSize: 17,
                 visualDensity: VisualDensity.compact,
-                onPressed: () => ws.mutate((p) => p.resolveThread(t.id, resolved: !t.resolved)),
+                onPressed: () => ws.mutate(label: 'Resolve thread', (p) => p.resolveThread(t.id, resolved: !t.resolved)),
                 icon: Icon(t.resolved ? Icons.undo_rounded : Icons.check_rounded),
               ),
             ],

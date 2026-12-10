@@ -234,4 +234,29 @@ void main() {
     expect(find.text('Show 1 resolved'), findsOneWidget);
     await drain(tester);
   });
+
+  testWidgets('Ctrl+Z undoes a promotion and Ctrl+Shift+Z redoes it', (tester) async {
+    final a = project.createArtifact(title: 'Doc', body: 'Intro\n\n## Part\nDetails\n');
+    await pumpApp(tester);
+    ws.open(a.id);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(Icons.drag_indicator_rounded).at(1));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Promote section to artifact'));
+    await tester.pumpAndSettle();
+    expect(project.children(a.id), hasLength(1));
+
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyZ);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pumpAndSettle();
+    expect(project.children(a.id), isEmpty);
+    expect(project.require(a.id).body, 'Intro\n\n## Part\nDetails\n');
+    expect(errors.last, 'Undid: Promote');
+
+    await tester.tap(find.byTooltip('Redo Promote (Ctrl+Shift+Z)'));
+    await tester.pumpAndSettle();
+    expect(project.children(a.id), hasLength(1));
+    await drain(tester);
+  });
 }

@@ -28,40 +28,69 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
     final sidebar = _sidebar.clamp(200.0, width * 0.4);
     final panel = _panel.clamp(240.0, width * 0.35);
 
-    return CallbackShortcuts(
-      bindings: {
-        const SingleActivator(LogicalKeyboardKey.keyK, control: true): () =>
-            showSearchPalette(context),
-        const SingleActivator(LogicalKeyboardKey.keyP, control: true): () =>
-            showSearchPalette(context),
-        const SingleActivator(LogicalKeyboardKey.arrowLeft, alt: true): ws.back,
-        const SingleActivator(LogicalKeyboardKey.arrowRight, alt: true): ws.forward,
+    return Focus(
+      // Ctrl+Z inside a text field undoes the typing, not the project.
+      onKeyEvent: (node, event) {
+        if (event is! KeyDownEvent ||
+            !HardwareKeyboard.instance.isControlPressed) {
+          return KeyEventResult.ignored;
+        }
+        if (FocusManager.instance.primaryFocus?.context?.widget
+            is EditableText) {
+          return KeyEventResult.ignored;
+        }
+        final shift = HardwareKeyboard.instance.isShiftPressed;
+        if (event.logicalKey == LogicalKeyboardKey.keyZ) {
+          shift ? ws.redo() : ws.undo();
+          return KeyEventResult.handled;
+        }
+        if (event.logicalKey == LogicalKeyboardKey.keyY) {
+          ws.redo();
+          return KeyEventResult.handled;
+        }
+        return KeyEventResult.ignored;
       },
-      child: Focus(
-        autofocus: true,
-        child: Scaffold(
-          body: Column(
-            children: [
-              _Toolbar(
-                showPanel: _showPanel,
-                onTogglePanel: () => setState(() => _showPanel = !_showPanel),
-              ),
-              const Divider(),
-              Expanded(
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    SizedBox(width: sidebar, child: const Sidebar()),
-                    _ResizeHandle(onDrag: (dx) => setState(() => _sidebar = sidebar + dx)),
-                    const Expanded(child: DocumentView()),
-                    if (_showPanel) ...[
-                      _ResizeHandle(onDrag: (dx) => setState(() => _panel = panel - dx)),
-                      SizedBox(width: panel, child: const SidePanel()),
-                    ],
-                  ],
+      child: CallbackShortcuts(
+        bindings: {
+          const SingleActivator(LogicalKeyboardKey.keyK, control: true): () =>
+              showSearchPalette(context),
+          const SingleActivator(LogicalKeyboardKey.keyP, control: true): () =>
+              showSearchPalette(context),
+          const SingleActivator(LogicalKeyboardKey.arrowLeft, alt: true):
+              ws.back,
+          const SingleActivator(LogicalKeyboardKey.arrowRight, alt: true):
+              ws.forward,
+        },
+        child: Focus(
+          autofocus: true,
+          child: Scaffold(
+            body: Column(
+              children: [
+                _Toolbar(
+                  showPanel: _showPanel,
+                  onTogglePanel: () => setState(() => _showPanel = !_showPanel),
                 ),
-              ),
-            ],
+                const Divider(),
+                Expanded(
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      SizedBox(width: sidebar, child: const Sidebar()),
+                      _ResizeHandle(
+                        onDrag: (dx) => setState(() => _sidebar = sidebar + dx),
+                      ),
+                      const Expanded(child: DocumentView()),
+                      if (_showPanel) ...[
+                        _ResizeHandle(
+                          onDrag: (dx) => setState(() => _panel = panel - dx),
+                        ),
+                        SizedBox(width: panel, child: const SidePanel()),
+                      ],
+                    ],
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -89,13 +118,21 @@ class _Toolbar extends StatelessWidget {
         children: [
           MenuAnchor(
             builder: (context, controller, _) => TextButton(
-              onPressed: () => controller.isOpen ? controller.close() : controller.open(),
+              onPressed: () =>
+                  controller.isOpen ? controller.close() : controller.open(),
               style: TextButton.styleFrom(foregroundColor: scheme.onSurface),
               child: Row(
                 children: [
-                  Icon(Icons.bubble_chart_rounded, size: 18, color: scheme.primary),
+                  Icon(
+                    Icons.bubble_chart_rounded,
+                    size: 18,
+                    color: scheme.primary,
+                  ),
                   const SizedBox(width: 8),
-                  Text(ws.project.name, style: const TextStyle(fontWeight: FontWeight.w600)),
+                  Text(
+                    ws.project.name,
+                    style: const TextStyle(fontWeight: FontWeight.w600),
+                  ),
                   const Icon(Icons.arrow_drop_down_rounded, size: 18),
                 ],
               ),
@@ -111,7 +148,10 @@ class _Toolbar extends StatelessWidget {
                 onPressed: () => newProjectFlow(context),
                 child: const Text('New project…'),
               ),
-              for (final path in app.settings.recentProjects.where((p) => p != ws.project.root).take(5))
+              for (final path
+                  in app.settings.recentProjects
+                      .where((p) => p != ws.project.root)
+                      .take(5))
                 MenuItemButton(
                   leadingIcon: const Icon(Icons.history_rounded, size: 18),
                   onPressed: () {
@@ -141,6 +181,23 @@ class _Toolbar extends StatelessWidget {
             onPressed: ws.canGoForward ? ws.forward : null,
             icon: const Icon(Icons.arrow_forward_rounded),
           ),
+          const SizedBox(width: 4),
+          IconButton(
+            tooltip: ws.undoLabel == null
+                ? 'Undo (Ctrl+Z)'
+                : 'Undo ${ws.undoLabel} (Ctrl+Z)',
+            iconSize: 18,
+            onPressed: ws.undoLabel == null ? null : ws.undo,
+            icon: const Icon(Icons.undo_rounded),
+          ),
+          IconButton(
+            tooltip: ws.redoLabel == null
+                ? 'Redo (Ctrl+Shift+Z)'
+                : 'Redo ${ws.redoLabel} (Ctrl+Shift+Z)',
+            iconSize: 18,
+            onPressed: ws.redoLabel == null ? null : ws.redo,
+            icon: const Icon(Icons.redo_rounded),
+          ),
           const SizedBox(width: 8),
           Expanded(
             child: Align(
@@ -157,15 +214,34 @@ class _Toolbar extends StatelessWidget {
                     borderRadius: BorderRadius.circular(8),
                     onTap: () => showSearchPalette(context),
                     child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 7,
+                      ),
                       child: Row(
                         children: [
-                          Icon(Icons.search_rounded, size: 17, color: scheme.onSurfaceVariant),
+                          Icon(
+                            Icons.search_rounded,
+                            size: 17,
+                            color: scheme.onSurfaceVariant,
+                          ),
                           const SizedBox(width: 8),
                           Expanded(
-                            child: Text('Search', style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 13)),
+                            child: Text(
+                              'Search',
+                              style: TextStyle(
+                                color: scheme.onSurfaceVariant,
+                                fontSize: 13,
+                              ),
+                            ),
                           ),
-                          Text('Ctrl K', style: TextStyle(color: scheme.outline, fontSize: 11.5)),
+                          Text(
+                            'Ctrl K',
+                            style: TextStyle(
+                              color: scheme.outline,
+                              fontSize: 11.5,
+                            ),
+                          ),
                         ],
                       ),
                     ),
@@ -177,7 +253,8 @@ class _Toolbar extends StatelessWidget {
           const SizedBox(width: 8),
           MenuAnchor(
             builder: (context, controller, _) => FilledButton.tonalIcon(
-              onPressed: () => controller.isOpen ? controller.close() : controller.open(),
+              onPressed: () =>
+                  controller.isOpen ? controller.close() : controller.open(),
               icon: const Icon(Icons.add_rounded, size: 18),
               label: const Text('New'),
             ),
@@ -189,13 +266,24 @@ class _Toolbar extends StatelessWidget {
               ),
               if (ws.current != null)
                 MenuItemButton(
-                  leadingIcon: const Icon(Icons.subdirectory_arrow_right_rounded, size: 18),
-                  onPressed: () => createArtifactFlow(context, parent: ws.current!.id),
+                  leadingIcon: const Icon(
+                    Icons.subdirectory_arrow_right_rounded,
+                    size: 18,
+                  ),
+                  onPressed: () =>
+                      createArtifactFlow(context, parent: ws.current!.id),
                   child: Text('Note inside "${_short(ws.current!.title)}"'),
                 ),
               MenuItemButton(
-                leadingIcon: const Icon(Icons.dashboard_customize_outlined, size: 18),
-                onPressed: () => createArtifactFlow(context, parent: ws.current?.id, kind: ArtifactKind.board),
+                leadingIcon: const Icon(
+                  Icons.dashboard_customize_outlined,
+                  size: 18,
+                ),
+                onPressed: () => createArtifactFlow(
+                  context,
+                  parent: ws.current?.id,
+                  kind: ArtifactKind.board,
+                ),
                 child: const Text('Whiteboard'),
               ),
             ],
@@ -219,7 +307,8 @@ class _Toolbar extends StatelessWidget {
     );
   }
 
-  static String _short(String s) => s.length > 28 ? '${s.substring(0, 27)}…' : s;
+  static String _short(String s) =>
+      s.length > 28 ? '${s.substring(0, 27)}…' : s;
 }
 
 class _ResizeHandle extends StatelessWidget {
@@ -235,7 +324,10 @@ class _ResizeHandle extends StatelessWidget {
       child: SizedBox(
         width: 5,
         child: Center(
-          child: Container(width: 1, color: Theme.of(context).colorScheme.outlineVariant),
+          child: Container(
+            width: 1,
+            color: Theme.of(context).colorScheme.outlineVariant,
+          ),
         ),
       ),
     ),

@@ -293,8 +293,7 @@ class _LinkDialogState extends State<_LinkDialog> {
     final here = widget.from;
     final there = Endpoint(target.id);
     final note = _note.text.trim();
-    final r = ws.mutate(
-      (p) => p.link(
+    final r = ws.mutate(label: 'Link', (p) => p.link(
         _outgoing ? here : there,
         _outgoing ? there : here,
         type: _typeField?.text.trim() ?? 'related',
@@ -411,8 +410,7 @@ Future<void> createArtifactFlow(
     action: 'Create',
   );
   if (title == null || title.trim().isEmpty) return;
-  final a = ws.mutate(
-    (p) => p.createArtifact(title: title.trim(), parent: parent, kind: kind),
+  final a = ws.mutate(label: 'Create', (p) => p.createArtifact(title: title.trim(), parent: parent, kind: kind),
   );
   if (a != null) ws.open(a.id);
 }
@@ -489,7 +487,7 @@ Future<void> importFlow(BuildContext context) async {
   if (go != true) return;
 
   final parent = underCurrent ? current?.id : null;
-  final created = ws.mutate((project) {
+  final created = ws.mutate(label: 'Import', (project) {
     final out = <Artifact>[];
     final others = files.map((f) => f.path).toList();
     if (split && markdown.isNotEmpty) {

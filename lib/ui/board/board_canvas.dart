@@ -240,7 +240,7 @@ class BoardCanvasState extends State<BoardCanvas> {
   void _save() {
     final board = _board;
     if (board == null) return;
-    _ws.mutate((p) => p.writeBoard(widget.boardId, board));
+    _ws.mutate(label: 'Board change', (p) => p.writeBoard(widget.boardId, board));
   }
 
   /// Places nodes centred on [world] (or the view centre) and selects them.
@@ -253,7 +253,7 @@ class BoardCanvasState extends State<BoardCanvas> {
         ..y = at.dy - n.h / 2;
       dx += n.w + 30;
     }
-    final placed = _ws.mutate((p) => p.placeOnBoard(widget.boardId, nodes)) ?? const [];
+    final placed = _ws.mutate(label: 'Add to board', (p) => p.placeOnBoard(widget.boardId, nodes)) ?? const [];
     setState(() {
       _selected
         ..clear()
@@ -281,8 +281,7 @@ class BoardCanvasState extends State<BoardCanvas> {
     if (tool == BoardTool.note) {
       final title = await promptText(context, title: 'New note on this board', hint: 'Title', action: 'Create');
       if (title == null || title.trim().isEmpty || !mounted) return;
-      final a = _ws.mutate(
-        (p) => p.createArtifact(title: title.trim(), parent: widget.boardId),
+      final a = _ws.mutate(label: 'Create', (p) => p.createArtifact(title: title.trim(), parent: widget.boardId),
       );
       if (a != null) placeArtifact(a.id, world: world);
       return;
@@ -308,7 +307,7 @@ class BoardCanvasState extends State<BoardCanvas> {
   void deleteSelection() {
     final ids = [..._selected, ?_selectedEdge];
     if (ids.isEmpty) return;
-    _ws.mutate((p) => p.removeFromBoard(widget.boardId, ids));
+    _ws.mutate(label: 'Remove from board', (p) => p.removeFromBoard(widget.boardId, ids));
     setState(() {
       _selected.clear();
       _selectedEdge = null;
@@ -318,7 +317,7 @@ class BoardCanvasState extends State<BoardCanvas> {
 
   void _connect(String from, String to) {
     _save();
-    final edge = _ws.mutate((p) => p.connectOnBoard(widget.boardId, from, to));
+    final edge = _ws.mutate(label: 'Connect', (p) => p.connectOnBoard(widget.boardId, from, to));
     if (edge != null) {
       setState(() {
         _selected.clear();
@@ -334,7 +333,7 @@ class BoardCanvasState extends State<BoardCanvas> {
     final live = board.node(node.id);
     if (live == null) return;
     if (live.type == BoardNodeType.text && text.trim().isEmpty) {
-      _ws.mutate((p) => p.removeFromBoard(widget.boardId, [live.id]));
+      _ws.mutate(label: 'Remove from board', (p) => p.removeFromBoard(widget.boardId, [live.id]));
       return;
     }
     live.text = text;
@@ -818,7 +817,7 @@ class BoardCanvasState extends State<BoardCanvas> {
           children.add(
             PopupMenuButton<String>(
               tooltip: 'Relation type',
-              onSelected: (t) => _ws.mutate((p) => p.updateRelation(relation.id, type: t)),
+              onSelected: (t) => _ws.mutate(label: 'Change relation', (p) => p.updateRelation(relation.id, type: t)),
               itemBuilder: (_) => [
                 for (final t in {...suggestedRelationTypes, relation.type})
                   PopupMenuItem(value: t, height: 32, child: Text(t)),

@@ -45,7 +45,7 @@ class _DocumentViewState extends State<DocumentView> {
     final id = _sourceFor;
     if (save && controller != null && id != null) {
       final text = controller.text.trimRight();
-      ws.mutate((p) => p.updateArtifact(id, body: text.isEmpty ? '' : '$text\n'));
+      ws.mutate(label: 'Edit', (p) => p.updateArtifact(id, body: text.isEmpty ? '' : '$text\n'));
     }
     setState(() {
       _source = null;
@@ -273,6 +273,7 @@ class _HeaderState extends State<_Header> {
     }
     if (text == widget.artifact.title) return;
     WorkspaceScope.read(context).mutate(
+      label: 'Rename',
       (p) => p.updateArtifact(widget.artifact.id, title: text),
     );
   }
@@ -342,8 +343,7 @@ class _HeaderState extends State<_Header> {
                   labelStyle: const TextStyle(fontSize: 12),
                   visualDensity: VisualDensity.compact,
                   materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  onDeleted: () => ws.mutate(
-                    (p) => p.updateArtifact(a.id, tags: [...a.tags]..remove(tag)),
+                  onDeleted: () => ws.mutate(label: 'Edit', (p) => p.updateArtifact(a.id, tags: [...a.tags]..remove(tag)),
                   ),
                 ),
               ActionChip(
@@ -356,7 +356,7 @@ class _HeaderState extends State<_Header> {
                   final tag = await promptText(context, title: 'Add tag', hint: 'e.g. combat');
                   final clean = tag?.trim().replaceAll(RegExp(r'^#|\s+'), '');
                   if (clean == null || clean.isEmpty || a.tags.contains(clean)) return;
-                  ws.mutate((p) => p.updateArtifact(a.id, tags: [...a.tags, clean]));
+                  ws.mutate(label: 'Edit', (p) => p.updateArtifact(a.id, tags: [...a.tags, clean]));
                 },
               ),
               const SizedBox(width: 8),
@@ -417,7 +417,7 @@ class StatusButton extends StatelessWidget {
     final color = statusColor(artifact.status, scheme);
     return PopupMenuButton<ArtifactStatus>(
       tooltip: 'Status',
-      onSelected: (s) => ws.mutate((p) => p.updateArtifact(artifact.id, status: s)),
+      onSelected: (s) => ws.mutate(label: 'Edit', (p) => p.updateArtifact(artifact.id, status: s)),
       itemBuilder: (_) => [
         for (final s in ArtifactStatus.values)
           PopupMenuItem(
