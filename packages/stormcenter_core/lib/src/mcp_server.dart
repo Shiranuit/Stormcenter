@@ -1157,9 +1157,8 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
             'the title). Without x/y, nodes are laid out to the right of the '
             'existing content. A node placed in the area of a frame, or given '
             'frame, joins that frame. Without w and h, a document card is '
-            '320 wide and as tall as its whole title and its opening paragraph '
-            'need (the rest is read by double-clicking it; fit in '
-            'update_board_nodes sizes it to all its text), and a Kanban card '
+            'sized to show its whole text (320 wide, wider for a long one, up '
+            'to 640x900; double-clicking it reads the rest), and a Kanban card '
             'shows all its columns: cards draw their content at board '
             'scale, so a bigger card shows more of it. To frame '
             'nodes already placed, use '
@@ -1465,7 +1464,7 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
                   ),
                   'fit': Schema.bool(description: 'Size a document card or a shape to its text, a Kanban card to all its columns.'),
                   'lead': Schema.bool(
-                    description: 'With fit, a document card keeps its width and shows only its whole title and opening paragraph.',
+                    description: 'With fit, a compact document card: it keeps its width and shows only its title and opening paragraph.',
                   ),
                   'show': _orNull(
                     Schema.list(items: Schema.num()),
@@ -1782,14 +1781,12 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
 
   /// Says when a shape's text likely needs more room than it has, at its
   /// width: the app would clip it. Estimated, as fit sizes it.
-  /// A note when document card [n] is too small to show [a]'s whole title
-  /// and opening paragraph.
+  /// A note when document card [n] hides text it would show at its
+  /// default size.
   static String _cut(BoardNode n, Artifact a) {
     if (a.kind != ArtifactKind.document) return '';
-    final needs = estimateLeadHeight(a, width: n.w);
-    return needs > n.h + 12
-        ? ' (cut: its title and opening need about ${n.w.round()}x${needs.round()}; fit with lead sizes it)'
-        : '';
+    final needs = cutCardNeeds(a, n.w, n.h);
+    return needs == null ? '' : ' (cut: about ${n.w.round()}x${needs.round()} shows its text; fit sizes it)';
   }
 
   static String _overflow(BoardNode n) {
@@ -2732,10 +2729,10 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
               // A Kanban card shows all its columns, at board scale.
               : kanban
               ? estimateKanbanCardSize(project.readKanban(s['artifact'] as String))
-              // A document card shows its whole title and its opening.
+              // A document card shows its whole text, up to 640x900.
               : doc == null
               ? null
-              : (cardWidth, estimateLeadHeight(doc));
+              : defaultCardSize(doc);
           return BoardNode(
             id: '',
             type: type,
@@ -2758,7 +2755,7 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
             w: (s['w'] as num?)?.toDouble() ?? fitted?.$1 ?? w,
             h: (s['h'] as num?)?.toDouble() ??
                 fitted?.$2 ??
-                (doc == null ? h : estimateLeadHeight(doc, width: (s['w'] as num).toDouble())),
+                (doc == null ? h : estimateCardHeight(doc, width: (s['w'] as num).toDouble())),
           );
         }(),
     ];

@@ -1219,7 +1219,7 @@ Text about beacons.
     expect(b.node(f2.id)!.x - (b.node(f1.id)!.x + b.node(f1.id)!.w), greaterThanOrEqualTo(40));
   });
 
-  test('a card fitted with lead shows its title and opening; smaller ones are reported cut', () {
+  test('a card hiding its text is reported cut; fit shows it all, fit with lead its opening', () {
     final long = List.filled(6, 'More text that a card on a map need not show at first.').join(' ');
     final a = project.createArtifact(
       title: 'A structure is Program × Layout × Parts × Style × Age × History, with typed sockets on every part',
@@ -1234,8 +1234,12 @@ Text about beacons.
     ]).single;
     expect(project.findProblems()['cut card']?.single.detail, contains(card.id));
     project.updateBoardNodes(board.id, [{'id': card.id, 'fit': true, 'lead': true}]);
-    final fitted = project.readBoard(board.id).node(card.id)!;
-    expect((fitted.w, fitted.h), (320, lead));
+    final compact = project.readBoard(board.id).node(card.id)!;
+    expect((compact.w, compact.h), (320, lead));
+    expect(project.findProblems()['cut card'], isNotNull, reason: 'compact on purpose, but it hides text');
+    project.updateBoardNodes(board.id, [{'id': card.id, 'fit': true}]);
+    final whole = project.readBoard(board.id).node(card.id)!;
+    expect((whole.w, whole.h), estimateCardSize(project.require(a.id)));
     expect(project.findProblems()['cut card'], isNull);
   });
 

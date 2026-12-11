@@ -1296,7 +1296,7 @@ class Project {
         final a = n.artifact == null ? null : artifact(n.artifact!);
         if (n.artifact != null && a == null) {
           add('missing card', b, 'node ${n.id} shows ${n.artifact}, which no longer exists');
-        } else if (a != null && a.kind == ArtifactKind.document && estimateLeadHeight(a, width: n.w) > n.h + 12) {
+        } else if (a != null && a.kind == ArtifactKind.document && cutCardNeeds(a, n.w, n.h) != null) {
           cut.add(n.id);
         }
       }
@@ -1305,8 +1305,8 @@ class Project {
         add(
           'cut card',
           b,
-          '${cut.length} document card(s) too small to show their whole title and opening (${cut.take(8).join(', ')}'
-          '${cut.length > 8 ? ', ...' : ''}): update_board_nodes with fit and lead, or scale_on_board',
+          '${cut.length} document card(s) hide text they would show at their usual size (${cut.take(8).join(', ')}'
+          '${cut.length > 8 ? ', ...' : ''}): update_board_nodes with fit, or scale_on_board',
         );
       }
     }
