@@ -16,6 +16,7 @@ import '../fields.dart';
 import '../style.dart';
 import 'board_canvas.dart';
 import 'board_painters.dart';
+import '../clipped_text.dart';
 
 const stickyColors = {
   'yellow': Color(0xFFFFF0A3),
@@ -483,10 +484,9 @@ class _ArtifactCard extends StatelessWidget {
               ),
               const SizedBox(width: 8),
               Expanded(
-                child: Text(
+                child: ClippedText(
                   a.title,
                   maxLines: titleLines,
-                  overflow: TextOverflow.ellipsis,
                   style: titleStyleFor(context, a,
                     TextStyle(
                       fontSize: titleSize,

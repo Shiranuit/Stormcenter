@@ -15,6 +15,7 @@ import '../fields.dart';
 import '../document/document_view.dart';
 import '../document/markdown_view.dart';
 import '../style.dart';
+import '../clipped_text.dart';
 
 const _columnWidth = kanbanColumnWidth;
 
@@ -1044,41 +1045,49 @@ class KanbanPreview extends StatelessWidget {
 /// to (a tag, a status's icon, a field's value) when its title doesn't say.
 Widget _columnTitle(BuildContext context, Project project, Kanban kanban, KanbanColumn column, {VoidCallback? onRename}) {
   final scheme = Theme.of(context).colorScheme;
-  final title = Text(
-    column.title,
-    overflow: TextOverflow.ellipsis,
-    style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
-  );
-  return Row(
+  // The title has the line to itself (two if it needs them), what the
+  // column is tied to goes under it: side by side, the tie squeezed the
+  // title to a few letters.
+  final title = ClippedText(column.title, maxLines: 2, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14));
+  final Widget? tie;
+  if (column.tag case final tag?) {
+    tie = Tooltip(
+      message: 'Shows every document tagged #$tag',
+      child: TagChip(tag: tag, color: tagColor(project, tag), dense: true),
+    );
+  } else if ((column.field == 'status' ? _statusOption(project, kanban, column.value!) : null) case final status?) {
+    // Titled after its status, the icon is enough, beside the title.
+    if (status.name == column.title) {
+      return Row(
+        children: [
+          Flexible(child: onRename == null ? title : InkWell(onDoubleTap: onRename, child: title)),
+          Padding(
+            padding: const EdgeInsets.only(left: 6),
+            child: Tooltip(
+              message: 'Shows every document whose status is ${status.name}',
+              child: Icon(statusIcon(status), size: 15, color: statusColor(status, scheme)),
+            ),
+          ),
+        ],
+      );
+    }
+    tie = StatusBadge(status: status);
+  } else if (column.isTied && !_namedAfterTie(project, column)) {
+    tie = Text(
+      tieLabel(project, kanban, column),
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: TextStyle(fontSize: 11.5, color: scheme.onSurfaceVariant),
+    );
+  } else {
+    tie = null;
+  }
+  return Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    mainAxisSize: MainAxisSize.min,
     children: [
-      Flexible(child: onRename == null ? title : InkWell(onDoubleTap: onRename, child: title)),
-      if (column.tag case final tag?)
-        Padding(
-          padding: const EdgeInsets.only(left: 6),
-          child: Tooltip(
-            message: 'Shows every document tagged #$tag',
-            child: TagChip(tag: tag, color: tagColor(project, tag), dense: true),
-          ),
-        )
-      else if ((column.field == 'status' ? _statusOption(project, kanban, column.value!) : null) case final status?)
-        Padding(
-          padding: const EdgeInsets.only(left: 6),
-          // Titled after its status, the icon is enough.
-          child: status.name == column.title
-              ? Tooltip(
-                  message: 'Shows every document whose status is ${status.name}',
-                  child: Icon(statusIcon(status), size: 15, color: statusColor(status, scheme)),
-                )
-              : StatusBadge(status: status),
-        )
-      else if (column.isTied && !_namedAfterTie(project, column))
-        Padding(
-          padding: const EdgeInsets.only(left: 6),
-          child: Text(
-            tieLabel(project, kanban, column),
-            style: TextStyle(fontSize: 11.5, color: scheme.onSurfaceVariant),
-          ),
-        ),
+      onRename == null ? title : InkWell(onDoubleTap: onRename, child: title),
+      if (tie != null) Padding(padding: const EdgeInsets.only(top: 2), child: tie),
     ],
   );
 }

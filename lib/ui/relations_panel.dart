@@ -7,6 +7,7 @@ import 'dialogs.dart';
 import 'document/markdown_view.dart';
 import 'style.dart';
 import 'toast.dart';
+import 'clipped_text.dart';
 
 /// Right-hand panel: typed relations, backlinks and details of the open
 /// artifact.
@@ -322,7 +323,7 @@ class _ArtifactLink extends StatelessWidget {
             artifactIcon(context, artifact, size: 14),
             const SizedBox(width: 8),
             Expanded(
-              child: Text(artifact.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13)),
+              child: ClippedText(artifact.title, style: const TextStyle(fontSize: 13)),
             ),
             if (detail case final d?)
               Text(d, style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.onSurfaceVariant)),
