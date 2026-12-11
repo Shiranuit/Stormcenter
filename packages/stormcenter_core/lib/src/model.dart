@@ -40,18 +40,6 @@ enum ArtifactKind {
   };
 }
 
-/// Tags the app gives a meaning to: their own sidebar views, icons and
-/// default colours. Questions are documents tagged [question].
-abstract final class BuiltInTag {
-  static const question = 'question';
-  static const answered = 'answered';
-  static const parked = 'parked';
-  static const decided = 'decided';
-  static const dropped = 'dropped';
-
-  static const all = [question, answered, parked, decided, dropped];
-}
-
 class Artifact {
   Artifact({
     required this.id,
@@ -60,11 +48,15 @@ class Artifact {
     this.parent,
     this.order = 0,
     List<String>? tags,
+    this.type,
+    this.status,
+    Map<String, Object?>? fields,
     this.file,
     required this.created,
     required this.updated,
     this.body = '',
-  }) : tags = tags ?? [];
+  }) : tags = tags ?? [],
+       fields = fields ?? {};
 
   final String id;
   String title;
@@ -72,6 +64,16 @@ class Artifact {
   String? parent;
   double order;
   List<String> tags;
+
+  /// What the document is (see [Schema.types]): `idea`, `question`, or a
+  /// type of the project's. Null: a plain document.
+  String? type;
+
+  /// Where it stands, one of its type's statuses.
+  String? status;
+
+  /// Values of the project's fields, by key.
+  Map<String, Object?> fields;
 
   /// Payload path relative to the project root (media and boards).
   String? file;
@@ -88,6 +90,11 @@ class Artifact {
     parent: parent,
     order: order,
     tags: [...tags],
+    type: type,
+    status: status,
+    fields: {
+      for (final e in fields.entries) e.key: e.value is List ? [...e.value as List] : e.value,
+    },
     file: file,
     created: created,
     updated: updated,
@@ -99,7 +106,10 @@ class Artifact {
     'title': title,
     'kind': kind.name,
     if (parent != null) 'parent': parent,
+    'type': ?type,
+    'status': ?status,
     if (tags.isNotEmpty) 'tags': tags,
+    if (fields.isNotEmpty) 'fields': fields,
   };
 }
 

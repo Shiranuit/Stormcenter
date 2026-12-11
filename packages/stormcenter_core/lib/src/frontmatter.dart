@@ -23,6 +23,7 @@ Artifact parseArtifact(String text) {
     throw ArtifactFormatException('frontmatter has no id');
   }
   final tags = yaml['tags'];
+  final fields = yaml['fields'];
   return Artifact(
     id: id,
     title: yaml['title']?.toString() ?? 'Untitled',
@@ -30,12 +31,24 @@ Artifact parseArtifact(String text) {
     parent: yaml['parent']?.toString(),
     order: (yaml['order'] as num?)?.toDouble() ?? 0,
     tags: tags is List ? [for (final t in tags) t.toString()] : [],
+    type: _text(yaml['type']),
+    status: _text(yaml['status']),
+    fields: fields is Map ? {for (final e in fields.entries) '${e.key}': _plain(e.value)} : {},
     file: yaml['file']?.toString(),
     created: yaml['created']?.toString() ?? '',
     updated: yaml['updated']?.toString() ?? '',
     body: text.substring(match.end),
   );
 }
+
+String? _text(Object? v) => v == null || '$v'.isEmpty ? null : '$v';
+
+/// A YAML value as plain Dart: lists and maps copied, scalars as they are.
+Object? _plain(Object? v) => switch (v) {
+  YamlList() || List() => [for (final x in v as List) _plain(x)],
+  YamlMap() || Map() => {for (final e in (v as Map).entries) '${e.key}': _plain(e.value)},
+  _ => v,
+};
 
 /// Strings are written JSON-encoded: every JSON string is a valid YAML
 /// double-quoted scalar, which avoids YAML's quoting edge cases in titles.
@@ -47,6 +60,9 @@ String serializeArtifact(Artifact a) {
     ..writeln('parent: ${a.parent == null ? 'null' : jsonEncode(a.parent)}')
     ..writeln('order: ${a.order}')
     ..writeln('tags: ${jsonEncode(a.tags)}');
+  if (a.type != null) b.writeln('type: ${jsonEncode(a.type)}');
+  if (a.status != null) b.writeln('status: ${jsonEncode(a.status)}');
+  if (a.fields.isNotEmpty) b.writeln('fields: ${jsonEncode(a.fields)}');
   if (a.file != null) b.writeln('file: ${jsonEncode(a.file)}');
   b
     ..writeln('created: ${jsonEncode(a.created)}')

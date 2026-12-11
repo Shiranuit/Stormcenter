@@ -94,6 +94,7 @@ String? _pinLabel(Project project, Artifact board, BoardPin? pin) {
     BoardNodeType.sticky => 'On the sticky “${short(n.text ?? '')}”',
     BoardNodeType.shape => 'On the ${n.shape ?? 'shape'} “${short(n.text ?? '')}”',
     BoardNodeType.text => 'On the text “${short(n.text ?? '')}”',
+    BoardNodeType.frame => 'On the frame “${short(n.text ?? '')}”',
     BoardNodeType.artifact => 'On the card “${project.artifact(n.artifact ?? '')?.title ?? '?'}”',
   };
 }

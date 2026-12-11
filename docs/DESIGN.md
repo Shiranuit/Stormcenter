@@ -34,7 +34,8 @@ docs/DESIGN.md                  this file
 ```
 my-project/
   project.yaml                          name, format version
-  tags.json                             colours chosen for tags (optional)
+  tags.json                             colours and descriptions of tags (optional)
+  fields.json                           the project's document types, statuses and fields (optional)
   items/<slug>--<id>.md                 one file per artifact (every kind, folders included)
   files/<id>.<ext>                      payload of image / pdf / video / audio / file artifacts
   boards/<id>.board.json                payload of whiteboard artifacts
@@ -61,7 +62,10 @@ title: "Culture regions"
 kind: document        # folder | document | board | kanban | image | pdf | video | audio | file
 parent: "a1b2c3d4"    # the folder holding it, null for top level
 order: 3.0            # sort key among siblings (fractional, so inserting never renumbers)
-tags: ["cultures", "question"]
+tags: ["cultures"]
+type: "question"      # idea | question | a type from fields.json; absent for a plain note
+status: "open"        # one of the type's statuses
+fields: {"priority":"P1","areas":["combat","ui"]}   # JSON, keys from fields.json
 file: "files/k3m9x2ab.png"   # only for media kinds
 created: "2026-12-10T12:00:00.000Z"
 updated: "2026-12-10T12:00:00.000Z"
@@ -73,17 +77,39 @@ The file name `<slug>--<id>.md` is just for readability. The frontmatter `id` is
 
 **Folders** (`kind: folder`) are the only containers: `parent` is a folder or null, and `Project` refuses anything else. Folders nest, and a folder's body is an optional description. Documents never contain documents; they relate through links and relations. New things go, unless you pick otherwise, into the folder you are looking at, else the folder holding what you are looking at (`Project.folderOf`), else the top level.
 
-**Built-in tags** make deferred thinking visible: `question` (an open question), `answered`, `parked` (explicitly delayed), `decided` and `dropped` (title struck through). They have icons and default colours, and the app and the agent can list any of them across the whole project.
+**Types, statuses and fields** say what a document is, where it stands, and what else the project tracks about it. They are checked on every write (`Project.setFields`, `createArtifact`, `updateArtifact`), so a document can't be in a status its type lacks, skip its type's transitions, or hold a value its field refuses.
 
-**Questions** are documents tagged `question`. Asked from a document, a question is created in that document's folder and linked to it with a `questions` relation (question → document), so the document's Links panel shows its open questions and the Questions list shows what each one is about. Parked ideas work the same way, tagged `parked`, with a `related` relation.
+- Two **types** are built in:
+  - `question`: `open` → `leaning` (a tentative answer under `## Leaning`; still open) → `answered`. Moving to `answered` requires an answer: an `## Answer` section in the body, or a document linked `answers`. `answered` can be reopened.
+  - `idea`: `proposal`, `favoured`, `decided`, `parked`, `dropped` (title struck through), any move allowed.
+- A document without a type is a plain note. A new type starts at its first status (or the type's `initial`); changing type starts over.
+- **Fields** have a kind: `text`, `number`, `date` (`YYYY-MM-DD`), `choice`, `choices`, `checkbox` or `link` (an artifact id). Choice fields list options (value, label, colour, description) and can be `open` to new values. A field can be limited to some types and shown on cards (`onCards`).
+- `fields.json` holds the project's types and fields. A built-in type written there replaces the default for this project; one left out keeps it:
 
-**Tags** are free text without `#`, spaces turned into `-`. Each tag has a colour: the one chosen in `tags.json`, else one picked from a fixed palette by hashing its name, so it never changes on its own:
+```json
+{"version": 1,
+ "types": {"lore-page": {"label": "Lore page",
+   "statuses": [{"value": "draft"}, {"value": "final", "description": "Canon"}],
+   "transitions": [{"from": ["draft"], "to": "final", "label": "Publish"}]}},
+ "fields": {"priority": {"type": "choice", "onCards": true,
+   "options": [{"value": "P1", "color": "#d9534f", "description": "This milestone"}, {"value": "P2"}]}}}
+```
+
+  `transitions` absent means any move between statuses; `requires: "answer"` is the only requirement so far. Keys are lowercase words joined by `-`; `title`, `tags`, `type`, `status` and the other frontmatter keys are reserved.
+- Schema edits (`defineType`, `removeType`, `defineField`, `removeField`) are journalled and undoable; `fields.json` is watched and in the agent's undo snapshot, like `tags.json`. Removing a field leaves documents' values in place, unshown.
+- Search filters by any of them: `type:question`, `status:open`, `priority:P1` (for `choices`, any of the values).
+
+**Questions** are documents of type `question`. Asked from a document, a question is created in that document's folder and linked to it with a `questions` relation (question → document), so the document's Links panel shows its open questions and the Questions list shows what each one is about. The Questions list puts questions with no answer at all before those with a leaning. Parked ideas are ideas with status `parked`, linked `related` to where they came from.
+
+**Tags** are free labels, without `#`, spaces turned into `-`. Anything with a fixed set of values belongs in a field instead. Each tag has a colour: the one chosen in `tags.json`, else one picked from a fixed palette by hashing its name, so it never changes on its own:
 
 ```json
 {"version": 1, "colors": {"combat": "#d9534f"}}
 ```
 
-Colour changes and tag renames are journalled like any other write (undoable), `tags.json` is watched like the data folders, and the agent's undo snapshot includes it.
+A tag can have a **description** (`"descriptions": {"combat": "Fights and weapons"}` in `tags.json`), shown when hovering the tag anywhere and under it in the Tags tab, and edited from the tag's menu or with the agent's `describe_tag`. Renaming a tag moves its description.
+
+Colour changes, descriptions and tag renames are journalled like any other write (undoable), `tags.json` is watched like the data folders, and the agent's undo snapshot includes it.
 
 ### Blocks and anchors
 
@@ -159,7 +185,12 @@ A whiteboard is an artifact with `kind: board`. Its payload is `boards/<id>.boar
 ```
 
 - An `artifact` node renders that artifact: a markdown card, an image, a PDF page, a player, or **another board** with its own `view` (pan and zoom inside the node). Nested boards are rendered with a depth limit and cycle detection.
-- **Connector policy (provisional):** an edge between two `artifact` nodes creates a real relation (`related` unless a type is given) and records its id in `relation`. Edges that touch free shapes or text are just drawing. Deleting the edge deletes the relation it created. Because `relation` is optional, this rule can change without a migration.
+- **Connector policy:** an edge between two `artifact` nodes stands for a relation and records its id in `relation`. Drawing one reuses the relation already joining the two artifacts (in its direction), and creates one (`related` unless a type is given) only when there is none; a relation is drawn at most once per board. `draw_relations` ties existing plain edges to their relations and draws the missing ones. Edges that touch free shapes, text or frames are just drawing. Deleting the edge deletes its relation; removing a card removes its edges but keeps the relations. Because `relation` is optional, this rule can change without a migration.
+- **Frames:** a `frame` node is a group with a title (`text`) and its `members` (node ids; frames among them hold their own). It is drawn under every other node and under the connectors. Every board write fits each frame that holds something around its members (40 units clear, an 80-unit title band on top), growing and shrinking as they move or resize; an empty frame keeps its own size. Moving a frame moves what it holds. Dropping a node (in the app, or moving it through `update_board_nodes` or `place_on_board`) makes it a member of the innermost frame its anchor (the middle of its top) lands on, judged on where frames were before the move, or takes it out of its frame when it lands outside; `frame` in those tools sets it outright. A board saved before frames had `members` gets them from where things lie. Removing a frame leaves its members, in the frame around it if any. A frame's colour is its own, else that of the topic tag most of its cards share, shown as a translucent wash and outline. The app picks a frame up by its title band or its edge, so a press inside it pans or starts a selection; a frame that holds something has no resize handle. Its title is drawn at screen size, inside the band or just above the frame when zoomed out; double-click it or right-click, Rename, to edit it.
+- **Arranging:** `arrangeNodes` lays nodes out in an even grid in reading order (a single frame: what it holds, then the frame fits around them). `tidyBoard` keeps the layout and only pushes right or down as far as needed: inside each frame its members are stacked in their columns (and the frame fits them), then frames and loose nodes keep their rows.
+- **Arranging by connections:** `arrangeByLinks` (app: right-click, "Arrange by connections", for the board or one group; MCP `arrange_by_connections`) reorders by the connectors. Inside each frame, innermost first: a short node (up to 700 units) whose only connector leads to another member goes right below it; the rest are ordered greedily so connected members sit side by side, then improved by swapping pairs while the cost (connector length, plus 400 per crossing, counting connectors that leave the frame) drops; the order fills columns split so the tallest is lowest. At the top level frames and loose nodes are ordered the same way in rows about the shape of a screen. A few rounds run until nothing moves, and the search also starts from the current order, so arranging an arranged board moves nothing. On the converted game board: crossings 287 to 80, connector length roughly halved.
+- **Card height:** a document card is as tall as its text; one that would be over 1000 units tall widens instead (480, 640, 800, 1040 or 1280: the narrowest at which it is no taller than 1.3 times its width), up to 2400 tall. A card shows a document's first 6000 characters; when its text does not all fit, it fades out above a "Continues: double-click to read it all" line, decided as the card lays out. The app measures it exactly by drawing the card unseen, when a document is dropped on a board and with "Fit to content" / "Fit every card to its text". The MCP server, which cannot draw, estimates it from the markdown (`estimateCardHeight`, within a few percent) when `place_on_board` gets no `h`.
+- **Rectangles to frames:** `shapesToFrames` turns rectangles into frames in place, taking a text node in the rectangle's top band as the title (boards made before frames grouped that way). In the app: right-click a rectangle, or empty space for every rectangle. Colours are names only (`yellow`... `gray`); anything else, such as a colour code, is no colour.
 
 ### Kanban boards
 
@@ -185,16 +216,30 @@ A stdio server. Before every call it reloads only the files whose mtime changed,
 
 | Area | Tools |
 |---|---|
-| Navigate | `project_overview`, `get_tree`, `search` (`tag:x` and `kind:x` filter; an empty query with `tag:question` lists every open question), `read_artifact` (images are returned as image content; embeds can be expanded) |
+| Navigate | `guide` (the manual, by topic), `project_overview`, `get_tree`, `search` (`kind:x`, `tag:x`, `type:x`, `status:x` and `<field>:x` filter; an empty query with `status:open` lists every open question), `read_artifact` (images are returned as image content; embeds can be expanded) |
 | Edit | `create_artifact` (folder, document, board or kanban), `update_artifact`, `edit_body` (exact-match replace), `move_artifact`, `delete_artifact` (to trash), `import_file` |
 | Structure | `promote` (leaves an embed, or a plain link with `as_link`), `anchor_block`, `link`, `update_relation` (type or note), `unlink`, `list_relations` |
 | Comments | `list_threads` (with where a thread is pinned), `comment` (on a whiteboard, `node` or `x`/`y` pins it), `resolve_thread` |
 | Questions | `ask_question` (about a document or block, in its folder), `answer_question` (write the answer, point at a document that answers it, or both), `reopen_question` |
-| Tags | `list_tags` (counts and colours), `set_tag_color`, `rename_tag` (with its colour and tied Kanban columns; onto a tag in use, it merges) |
-| Boards | `read_board`, `place_on_board`, `connect_on_board`, `update_board_nodes`, `remove_from_board` |
-| Kanban | `read_kanban`, `place_on_kanban` (add or move a card: column and position; into a tied column it swaps the tags), `remove_from_kanban`, `set_kanban_columns` (`"Open #question"` ties a column), `set_kanban_scope`; `create_artifact` takes a Kanban `template` |
+| Types and fields | `list_fields` (types, statuses, transitions, fields), `set_fields` (type, status, values; checked), `define_type`, `define_field`; `create_artifact` takes `type`, `status` and `fields` |
+| Tags | `list_tags` (counts and colours), `set_tag_color`, `rename_tag` (with its colour and tied Kanban columns; onto a tag in use, it merges), `tag_artifacts` (add and remove tags on many documents at once) |
+| Boards | `read_board`, `place_on_board`, `connect_on_board` (one or many; reuses existing relations), `draw_relations`, `frame_on_board`, `arrange_on_board`, `tidy_board`, `update_board_nodes` (a frame carries what it holds), `remove_from_board` |
+| Kanban | `read_kanban`, `place_on_kanban` (add or move a card: column and position; into a tied column it gives the column's value), `remove_from_kanban`, `set_kanban_columns` (`"Open #status:open"` ties a column), `set_kanban_scope` (folder, tag, type); `create_artifact` takes a Kanban `template` |
 
 Comments the agent writes are authored `claude`.
+
+The server's instructions (sent when a client connects, kept under 2,000 characters in case a client shortens them) describe how the project works: a graph where ideas are linked rather than duplicated, one idea per document, typed relations, questions asked with `about` their origin, answers written in the question's own document, types and statuses, tags as free labels, and what deleting does. They point the agent to the **guide**. They describe the tool, not how the agent should behave toward the user: that belongs in the user's own CLAUDE.md.
+
+`guide <topic>` is the manual, in `mcp_guide.dart`: *brainstorming* (how ideas are best structured: understand what exists, diverge, one idea per document, connect, converge through a question, lay out), *model*, *fields* (types, statuses, transitions and fields), *tags*, *links* (what each relation type means, read from → to), *questions*, *whiteboards* (node types, default sizes, layout), *kanbans*, *comments* and *code*.
+
+It also offers four **prompts**, which Claude Code shows as commands (`/mcp__stormcenter__<name>`):
+
+| Prompt | Does |
+|---|---|
+| `review [scope]` | Goes through open questions and comment threads, proposes answers, and applies only what the user approves. |
+| `brainstorm <topic>` | Builds on what the project already says: new linked documents, the questions they raise, and a whiteboard laying them out. |
+| `triage [scope]` | Proposes moves, tags, merges, splits and new questions, and applies only what the user approves. Never deletes. |
+| `from-code <feature>` | Compares a feature's code with its design documents and records each difference as a question; edits neither. |
 
 ### Agent runs from the app
 
@@ -220,10 +265,10 @@ The app is a Linux desktop build that runs under WSLg. Its layout:
 - **Toolbar:** project menu (open, new, recent, close), back/forward, undo/redo, search, New (folder, document, whiteboard, Kanban, question, parked idea), Import, and a toggle for the side panel.
 - **Creating:** one dialog for everything, with an **In** picker (top level or any folder) that defaults as described under Folders. Questions and parked ideas also take optional details and an **About** document, prefilled with what is open; they don't open once created, so you keep reading.
 - **Sidebar:**
-  - **Tree:** folders and what they hold, from `parent`/`order`. Questions (open or answered) that are about something are left out: they show on what they are about and in the Questions tab. A question about nothing stays. Drag a row above or below another to reorder, or onto a folder to put it inside. Right-click a folder for a new folder, document, whiteboard or Kanban inside, or the empty space below the rows for one at the top level (an empty tree shows those four as buttons); any row for a question about it, rename, add tag, toggling the built-in tags, *Move to…* (any folder or the top level), and delete. Rows also drag onto whiteboards.
-  - **Questions** and **Parked:** every document tagged `question` or `parked`, grouped by top-level folder, with what each is about (↳). *New question* / *Park an idea* at the top.
+  - **Tree:** folders and what they hold, from `parent`/`order`. Questions (open or answered) that are about something are left out: they show on what they are about and in the Questions tab. A question about nothing stays. Drag a row above or below another to reorder, or onto a folder to put it inside. Right-click a folder for a new folder, document, whiteboard or Kanban inside, or the empty space below the rows for one at the top level (an empty tree shows those four as buttons); any row for a question about it, rename, add tag, the status moves its type allows (or *Make it an idea* for a plain document), *Move to…* (any folder or the top level), and delete. Rows also drag onto whiteboards.
+  - **Questions** and **Parked:** every open question (open or leaning) and every idea with status `parked`, grouped by top-level folder, with what each is about (↳). *New question* / *Park an idea* at the top.
   - **Tags** (tag icon): every tag with its count and colour. Pick one to list what carries it; right-click to recolour, reset, or rename (renaming onto an existing tag merges them). Clicking a tag chip anywhere opens this tab on it.
-- **Document:** breadcrumb (its folders), editable title, coloured tag chips, and buttons for *Tag* (autocompletes existing and built-in tags), *Ask* (a question linked to this document), *Link* and *Source*. Under the header, a question shows a bar with what it is about, *Mark answered* (the answer is written in the question's own body, in the editor) and *Link an answer…* (another document already answers it), what answers it, and *Reopen*; any other page lists the questions asked about it, open ones first. A folder also has *Add* (folder, document, whiteboard or Kanban inside) and shows its contents as cards above its description. The body is a list of rendered blocks:
+- **Document:** breadcrumb (its folders), editable title, its status as a badge (click for the moves its type allows; questions use their bar instead), coloured tag chips, and buttons for *Tag* (autocompletes the tags in use), *Ask* (a question linked to this document), *Link* and *Source*. Under the header, a question shows a bar with what it is about, *Mark answered* (when the question holds no `## Answer` yet, it asks for the answer and writes it there) and *Link an answer…* (another document already answers it), what answers it, and *Reopen*; any other page lists the questions asked about it, open ones first. A folder also has *Add* (folder, document, whiteboard or Kanban inside) and shows its contents as cards above its description. The body is a list of rendered blocks:
   - Click a block to edit its markdown in place. Ctrl+Enter or clicking away saves, Esc cancels. The block's anchor is hidden while editing and put back on save.
   - Drag to select rendered text, within a block or across several (Ctrl+C copies). While a selection exists, a comment button takes the place of the ⋮⋮ handle in the margin of the block where the selection starts. It, *Comment* in the right-click menu, and Ctrl+Alt+M open a thread on that block quoting the selected words. Quoted words are highlighted in the document. Comments and chat replies are selectable too.
   - The hover menu (⋮⋮) has *Promote to document*, *Link this block to…*, *Copy link to block*, *Comment on this block*, *Ask a question about this block*, *Insert text below* and *Delete block*. Selected text can also be asked about (right-click → *Ask a question*): the question links to the block and quotes the words.
@@ -235,7 +280,14 @@ The app is a Linux desktop build that runs under WSLg. Its layout:
   - **Select:** shift-drag draws a selection rectangle, and Ctrl+A selects everything.
   - **Edit:** drag to move, use the corner handle to resize, and Del to remove from the board (the artifact itself stays).
   - **Right-click** a card for Open, *Ask a question about it* (the question lands beside it, connected by its `questions` relation), *Comment on it…* (a thread on that document), its comments, tags and *Remove*. Right-click a sticky, shape or text, or an empty spot, for *Comment here* (a thread pinned there), new document or sticky.
-  - **Cards** show their tag chips and a badge with their open threads. Their accent is the colour set on the card (selection bar swatches; stored as the node's `color`, this board only), else the colour of the first tag.
+  - **Double-click a card** to read and edit it in a window over the board; click outside or Esc to go back. A link to another document followed inside the window opens in it, with a back button (Alt+←) naming the previous one; links to anything else open as the page. The window can fill the app window, or become the page. Boards nest in place instead, and folders open as a page.
+  - **Zoomed out**, a card's title grows to stay readable (about 13 px on screen, a dozen characters a line) and the whole card takes its topic colour; further out (under 80 px wide) a card is a block in that colour. Hovering a card too small to read shows its title, and its connectors stand out.
+  - **Groups as tiles:** under 20% zoom, each outermost group that holds something is drawn as a tile in its colour with its name (as large as fits, spilling past a small tile rather than breaking a word) and a count of its cards, open questions and decisions; its cards are not drawn. The connectors between two tiles are one line, thicker the more it stands for and labelled "N links"; those inside a group are not drawn. A tile is picked up anywhere; double-click zooms to the group. The board zooms out to 3%.
+  - **Text nodes** starting with `#` or `##` read as headings, without the marks.
+  - **Fit to content** (selection bar) sizes document cards to their whole text, as last measured when drawn in full, then tidies the board. A card's text fades at the bottom only when it is cut off.
+  - **Connectors** that run between two frames are faint, and so is every connector when zoomed far out (under 30%). With a card hovered or a selection, every connector not touching it is faint, so each cluster reads on its own.
+  - **Frames:** Ctrl+G (or the selection bar) frames the selection; right-click empty space for "Frame here" and "Tidy up". With several nodes or one frame selected, "Arrange in a grid".
+  - **Cards** show their tag chips and a badge with their open threads. Their accent is the colour set on the card (selection bar swatches; stored as the node's `color`, this board only), else the colour of its first tag, else of its status. The status shows as a badge ahead of the tags, its meaning on hover. Zoomed far out, a card is a block in its topic colour, outlined in its status colour.
   - **Drag a block out:** a selected document card shows a ⋮⋮ handle beside each block. Dragging one out onto the board (`Project.promoteOntoBoard`) makes it a document in the source's folder, leaves a link in the source, and puts the new card where it was dropped, connected to its source by an `expands` relation. A heading takes its section. One undo step.
   - **Pinned comments** are bubbles that follow their node (or stay at their point); clicking one opens it in the Comments panel. A removed node leaves its threads pinned where it was.
   - **Tools:** new document (created in the board's folder), add an existing artifact, sticky, text, rectangle, ellipse and diamond. Double-clicking the background drops a sticky.
@@ -249,7 +301,7 @@ The app is a Linux desktop build that runs under WSLg. Its layout:
   - A column can be tied to a tag (column menu: *Tie to a tag…* / *Untie*). It then shows every document with that tag, and its tag chip sits next to its title. When a board has tied columns, a bar above them sets what they draw from: a folder (at any depth) and/or a tag.
   - New Kanbans start from a template: *Priorities* (Now / Next / Later), *Questions* (Open / Answered / Decided, tied, showing the folder it is created in) or *Empty*.
   - "Add card" creates a new document (in the folder the board shows, else the Kanban's own folder) or adds an existing artifact.
-  - Cards show their state tag, title, the first paragraph, folder, tags, and open threads. Right-click to toggle built-in tags or remove a card (from a tied column, that removes its tag).
+  - Cards show their status icon, title, the first paragraph, folder, tags, and open threads. Right-click for the status moves or to remove a card (from a tag or field column, that takes the value off; a status or type column has no remove). A tied column's header shows what it is tied to.
   - Kanbans embedded in documents or placed on whiteboards show a compact column summary.
 - **Editing markdown:** block editing and *Source* use re_editor, a code editor. It has markdown highlighting, line numbers (in Source), find/replace (Ctrl+F) and line moves (Alt+↑/↓), and it stays fast on long documents. Ctrl+Enter, Ctrl+S and Esc are reserved from its own bindings. When the `code` CLI is on PATH, a *VS Code* button opens the artifact's file in VS Code (through WSL remote), and saving there live-reloads in the app.
 - **Media:** PDFs open in a full viewer (pdfrx, PDFium bundled). Video and audio play inline (video_player through fvp/libmdk, software decoding, because hardware-decoder probing crashes under WSL).
@@ -257,9 +309,9 @@ The app is a Linux desktop build that runs under WSLg. Its layout:
 - **Search:** Ctrl+K (or Ctrl+P), with keyboard navigation. `#tag` words filter by tag (all must match) and the other words search as usual; results show their tags. Alt+←/→ moves through history.
 - **Import:** files go into the current artifact or the top level, and markdown can be split into a tree by headings.
 
-**Undo:** every app action is one transaction in `stormcenter_core`'s journal, which records the previous bytes of each file it touches (writes, renames, moves to trash, copied imports). Ctrl+Z, Ctrl+Shift+Z and Ctrl+Y act on the project unless a text field has focus. Claude works in another process, so the app snapshots the small data files (items, relations, comments, boards, tags.json) before each run and records whatever the run changed as one step, "Claude: <request>". Media files deleted by an agent aren't restored by undo; their artifacts still go to `.stormcenter/trash`. If a file in the step being undone has changed since, the undo is refused and history is cleared, so no one's later work is silently overwritten.
+**Undo:** every app action is one transaction in `stormcenter_core`'s journal, which records the previous bytes of each file it touches (writes, renames, moves to trash, copied imports). Ctrl+Z, Ctrl+Shift+Z and Ctrl+Y act on the project unless a text field has focus. Claude works in another process, so the app snapshots the small data files (items, relations, comments, boards, tags.json, fields.json) before each run and records whatever the run changed as one step, "Claude: <request>". Media files deleted by an agent aren't restored by undo; their artifacts still go to `.stormcenter/trash`. If a file in the step being undone has changed since, the undo is refused and history is cleared, so no one's later work is silently overwritten.
 
-**Live reload:** the app watches `items/`, `files/`, `boards/`, `relations/` and `comments/` one folder at a time, plus `tags.json` in the root, because Dart's recursive watch only reports the top level on Linux. Atomic writes arrive as moves from a temp file, so a move counts when its destination matters. An agent's edits appear within about 150 ms.
+**Live reload:** the app watches `items/`, `files/`, `boards/`, `relations/` and `comments/` one folder at a time, plus `tags.json` and `fields.json` in the root, because Dart's recursive watch only reports the top level on Linux. Atomic writes arrive as moves from a temp file, so a move counts when its destination matters. An agent's edits appear within about 150 ms.
 
 **Dev driver:** set `STORMCENTER_DRIVE=steps.json` to script the running app (open, tab, panel, palette (optionally with a query), showTag, link, tap on visible text, comment, chat, waitAgent, undo, wait, shot, exit; see `lib/dev/driver.dart`). Combined with `xvfb-run`, this gives headless screenshots for checking UI changes.
 
@@ -273,7 +325,9 @@ Target model, agreed on 2026-12-10. The sections above describe the app as it is
 |---|---|---|
 | **Folders** | Storage only | Where is this file? |
 | **Links** | Meaning | What is this about, what answers or depends on what? |
-| **Tags** | Cross-cutting categories, coloured | What kind of thing is this? (`#question`, `#combat`) |
+| **Types and statuses** | What a document is and where it stands, checked | Is this an open question, a decided idea? |
+| **Fields** | The project's own values, typed | Which priority, milestone, area? |
+| **Tags** | Free labels, coloured | Which themes does it touch? (`#combat`) |
 | **Whiteboards** | Thinking spatially | How do these ideas fit together? |
 | **Kanbans** | Order | What do I do first? |
 
@@ -285,49 +339,50 @@ A document lives in exactly one folder. It can sit on any number of whiteboards 
 - **Only folders contain.** `parent` is a folder id or null. `Project` refuses any other parent, so documents no longer have child documents: related documents are linked. The tree becomes a file browser and never shows relations.
 - A document created from a whiteboard or a Kanban goes into the board's folder.
 
-### Status becomes tags
+### Status becomes tags, then types and statuses
 
-- The `status` field goes away. A few tags are built in, with default colours and special views: `#question`, `#answered`, `#parked`, `#decided`, `#dropped` (titles struck through).
-- The Questions and Parked tabs become saved tag views. Any tag can be pinned to the sidebar the same way.
+- The `status` field went away first, replaced by built-in tags (`#question`, `#answered`, `#parked`, `#decided`, `#dropped`).
+- Tags couldn't say that a document is either open or answered, never both, nor which moves make sense, and the leftmost Kanban column decided when a document carried two. They were replaced by **types and statuses** with transitions, and by **fields** for the project's own values (see *Types, statuses and fields* above). Old projects aren't migrated.
 
 ### Ask and Answer
 
-- **Ask**, on a document or on a selected block, creates a document tagged `#question` in the source's folder. It is linked to the source with a `questions` relation (question → document or block).
+- **Ask**, on a document or on a selected block, creates a question (type `question`, status `open`) in the source's folder. It is linked to the source with a `questions` relation (question → document or block).
 - **Answer**, on a question:
-  - The answer is written in the question document itself, with the normal editor; *Mark answered* then swaps `#question` for `#answered`.
+  - The answer is written in the question document itself, with the normal editor; *Mark answered* then moves the question to `answered`.
   - *Link an answer…* picks an existing document that answers it, linked `answers` → the question, and marks it answered too.
-  - Reopening swaps the tags back.
+  - Reopening moves it back to `open`.
   - `Project.answer` can also write the text under an `## Answer` heading; Claude's `answer_question` uses that, the app does not.
 - A question's page lists what it is about and what answers it. A document's page lists its open questions.
 - Core: `Project.ask`, `answer`, `reopen`, `questionsAbout`, `answersTo`, `aboutOf`. **Done.**
 
-### Kanban columns tied to tags
+### Kanban columns tied to values
 
-- A column can optionally be tied to a tag:
-  - **Tied column:** shows every document with that tag. Dropping a card in adds the tag and removes the tags of the board's other tied columns. If a document carries two of the board's column tags, it shows in the leftmost one.
-  - **Plain column:** cards are added by hand, as today. Use these for priorities: "Now" means now for this board only, so it must not become a tag.
+- A column can optionally be **tied** to a value: a status (`status:open`), a type (`type:idea`), a choice field's option (`priority:P1`) or a tag (`combat`).
+  - **Tied column:** shows every document carrying that value. Dropping a card in gives it the value: a status by its type's transitions (a refused move leaves the card where it was), a field value in place of the old one, a tag in place of the board's other column tags. A document matching two columns shows in the leftmost.
+  - **Plain column:** cards are added by hand. Use these for an order that matters on this board only.
 - Order within any column is saved on the board.
-- A board can have a **scope** (a folder and/or a tag), so tied columns only pull in matching documents.
+- A board can have a **scope** (a folder, a tag and/or a type), so tied columns only pull in matching documents.
 - New Kanbans start from a template:
-  - **Questions:** `#question` / `#answered` / `#decided`, tied.
+  - **Questions:** the folder's questions by status: Open / Leaning / Answered.
   - **Priority:** Now / Next / Later, plain.
   - **Empty.**
 
 ```json
 { "version": 2,
-  "scope": { "folder": "f1...", "tag": "combat" },
+  "scope": { "folder": "f1...", "type": "question" },
   "columns": [
-    { "id": "c1", "title": "Open",     "tag": "question", "order": ["k3m9x2ab"] },
-    { "id": "c2", "title": "Answered", "tag": "answered", "order": [] },
-    { "id": "c3", "title": "Later",    "cards": ["zz11yy22"] } ] }
+    { "id": "c1", "title": "Open",   "field": "status", "value": "open", "order": ["k3m9x2ab"] },
+    { "id": "c2", "title": "Combat", "tag": "combat", "order": [] },
+    { "id": "c3", "title": "Later",  "cards": ["zz11yy22"] } ] }
 ```
 
-For a tied column, `order` only ranks cards: membership comes from the tag. A plain column lists its `cards`.
+For a tied column, `order` only ranks cards: membership comes from the value. A plain column lists its `cards`. `set_kanban_columns` writes a tie after `#` in the title: `"Open #status:open"`, `"Combat #combat"`.
 
 As built (`Project.readKanban` resolves the tied columns, so the app and the agent see the same cards):
-- A card placed by hand in a plain column stays there, even if it carries a column tag. Moving it to a plain column leaves its tags alone.
-- Newly tagged documents join the bottom of their tied column. A document outside the scope folder can't be dropped into a tied column, and a scope tag is added on drop.
-- Nothing disappears when columns change: tying a plain column tags its cards, untying keeps the current cards by hand, and deleting a plain column moves its cards to the first plain column left. Renaming a tag follows into columns and scope. **Done.**
+- A card placed by hand in a plain column stays there, even if it matches a tied column. Moving it to a plain column leaves its values alone.
+- Newly matching documents join the bottom of their tied column. A document outside the scope can't be dropped into a tied column; a scope tag is added on drop, and a plain document dropped on a board scoped to a type gets that type.
+- Removing a card from a tag or field column takes the value off; a status or type column refuses (a typed document always has a status).
+- Nothing disappears when columns change: tying a plain column gives its cards the value, untying keeps the current cards by hand, and deleting a plain column moves its cards to the first plain column left. Renaming a tag follows into columns and scope. **Done.**
 
 ### The whiteboard as the main surface
 
@@ -338,7 +393,7 @@ As built (`Project.readKanban` resolves the tied columns, so the app and the age
   2. The source keeps a link line `[[id|Title]]` where the block was.
   3. The new card lands where it was dropped, connected to its source by an `expands` relation.
 - **Tags and colours on cards:**
-  - Cards show their tag chips, and the card's accent is the colour of its first tag.
+  - Cards show their tag chips, and the card's accent is the colour of its first topic tag; the status is a badge.
   - A colour set on the card itself (stored as the node's `color`) overrides that, on this board only.
   - Right-click a card for tags, colour, Ask, and comments.
 - **Comments on the whiteboard:**

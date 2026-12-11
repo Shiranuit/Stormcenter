@@ -1,0 +1,249 @@
+/// The manual the MCP server's `guide` tool returns, one topic at a time.
+/// The server's instructions only carry the rules; this carries the how.
+library;
+
+const guideTopics = <String, String>{
+  'brainstorming': _brainstorming,
+  'model': _model,
+  'fields': _fields,
+  'tags': _tags,
+  'links': _links,
+  'questions': _questions,
+  'whiteboards': _whiteboards,
+  'kanbans': _kanbans,
+  'comments': _comments,
+  'code': _code,
+};
+
+const guideIndex = '''
+Stormcenter guide. Call guide with one of these topics (or "all"):
+
+- brainstorming: how to brainstorm well here. Read it before adding ideas.
+- model: folders, documents, media, what goes where.
+- fields: document types, their statuses and transitions, and the project's fields.
+- tags: free labels, colours, descriptions.
+- links: inline links, embeds, block anchors, typed relations and what each type means.
+- questions: asking, answering, parking and deciding. The answer lives in the question's own document.
+- whiteboards: cards, frames, connectors and relations, arranging and tidying, pinned comments.
+- kanbans: tied and plain columns, templates, scope.
+- comments: threads, replying, resolving.
+- code: working from a codebase alongside the design.''';
+
+const _brainstorming = '''
+# Brainstorming in Stormcenter
+
+A good Stormcenter project is one you can think with: distinct ideas, each in its own document, connected by meaningful relations, with every open point recorded as a question. Quality matters far more than volume: a few sharp, concrete, well-linked ideas are worth more than a page of generic suggestions.
+
+## 1. Understand before writing
+- Call project_overview, then search the topic with several wordings (synonyms, the user's own terms). Read the closest documents in full, with their relations (list_relations) and their open questions (search type:question status:open, and status:leaning).
+- Look for what is already settled (status:decided) and what was rejected (status:dropped): decided documents are the fixed points new ideas build on, and dropped ones record what was tried and why it was set aside. An idea that conflicts with a decided document, or resembles a dropped one, says so and links it (contradicts, alternative-to).
+- Read the parked ideas on the topic (status:parked): they were deferred on purpose and may be what the topic needs now.
+- Reuse the project's vocabulary: the names of things, its types and fields (list_fields) and the existing tags. Search and links only connect ideas that use the same words.
+
+## 2. Diverge: several genuinely different ideas
+- Produce distinct alternatives, not variations of one idea. If two ideas differ only in a number, they are one idea with an open question.
+- Push past the obvious first answer: consider the opposite approach, a constraint taken to the extreme, how another genre or medium solves it, what would make it simpler.
+- Every idea must be concrete: a specific mechanic, rule, place, character or scene, with an example of how it plays or reads. Avoid filler such as "balance it carefully", "add more variety", "consider the player experience": these are not ideas.
+
+## 3. One idea per document
+- Title: the idea itself, short and specific ("Parry refunds stamina on a perfect timing"), never a container ("Ideas about parrying", "Misc thoughts").
+- Body, in this order and in few words:
+  1. The idea in one or two sentences.
+  2. Why: the goal or problem it serves, linked to the document that states it.
+  3. How it works or plays: a concrete example or scenario, with numbers when they matter.
+  4. Consequences and costs: what it changes elsewhere, what it makes harder.
+  5. Open points: each becomes a question with ask_question, not a bullet left in the text.
+- Put it in the folder of its topic. If the user's document already holds the idea in a section, promote that section rather than copying it.
+
+## 4. Connect everything
+- Every new document gets at least one typed relation to what it comes from (see guide links): expands, alternative-to, depends-on, contradicts, example-of. Use related only when nothing more precise is true.
+- Mark rival ideas alternative-to each other, so the choice is visible.
+- When an idea conflicts with an existing document, link it contradicts and ask a question about the conflict.
+
+## 5. Converge through a question
+- A choice between alternatives is a question: ask it ("Which parry model fits the stamina economy?") about the source idea, and put the comparison in its details: what each alternative is best at, what it costs, what it depends on, linking each one. The comparison then lives in one place, not inside one of the rivals.
+- The choice is recorded by answering that question and setting the chosen idea's status to decided and the others' to dropped (or parked), with set_fields.
+
+## 6. Make it visible
+- Lay the result out on the topic's whiteboard (see guide whiteboards): the source in the middle or on the left, alternatives side by side, questions next to what they are about, connectors for the relations.
+''';
+
+const _model = '''
+# The model
+
+Five structures, one job each:
+| Structure | Job | Answers |
+|---|---|---|
+| Folders | Storage only | Where is this file? |
+| Links and relations | Meaning | What is this about, what depends on or answers what? |
+| Tags | Cross-cutting categories, coloured | What kind of thing is this? |
+| Whiteboards | Thinking spatially | How do these ideas fit together? |
+| Kanbans | Order | What comes first? |
+
+- Every artifact has an id, a title, a kind, a folder (parent, null at the top level), tags and a markdown body. A document also has a type (idea, question, or one of the project's), a status from its type, and field values: see guide fields.
+- Kinds: folder, document (markdown), board (whiteboard), kanban, and media: image, pdf, video, audio, file. A media artifact's body is its description: write there what it shows, so it can be found and reasoned about. read_artifact returns images as images.
+- Only folders hold other items. A document never contains documents; related documents are linked. A document lives in exactly one folder but can sit on any number of whiteboards and Kanbans.
+- Folders are for storage by topic (Combat, World, Characters...). Do not use folders to express status or priority: that is what statuses, fields and Kanbans are for. A folder's body is an optional description of what belongs in it.
+- New things go in the folder of their topic. Something created from a whiteboard or a Kanban goes in that board's folder.
+- Long markdown can be split: promote turns a heading section or a block into its own document and leaves an embed (or, with as_link, a link) in its place. Relations and comments on the moved blocks follow it.
+- delete_artifact moves an artifact (and, recursive, a folder's contents) to the project's trash, with its relations, comments and board placements; links to it elsewhere then show as broken. A rejected idea is usually better tagged dropped: it stays visible as history and keeps its links.
+- edit_body changes an exact passage and leaves the rest of the document, its anchors and the comments on it untouched; update_artifact with body replaces everything.''';
+
+const _tags = '''
+# Tags
+
+- Tags are free labels: a theme a document touches across folders (combat, lore, ui, boss...). Anything with a fixed set of values (a status, a priority, a milestone, a category) is a field instead: see guide fields.
+- Tags are lowercase words without #; spaces become hyphens ("core loop" becomes core-loop). Shown as #tag in the app.
+- list_tags gives the tags in use, with counts, colours and descriptions. Two tags that mean the same thing (enemy and enemies) split the project in two; rename_tag onto an existing tag merges them, carrying the colour and the Kanban columns tied to it.
+- Each tag can have a description (describe_tag), shown when the user hovers the tag. It says what belongs under it.
+- Each tag has a colour (set_tag_color, else a stable colour from its name). A card on a whiteboard takes the colour of its first tag, so put the most telling one first; its status shows as a separate badge.
+- tag_artifacts adds and removes tags on many documents in one call, keeping their other tags.
+- search tag:x lists everything with a tag; combine with words, kind:x, type:x, status:x or a field (priority:P1).''';
+
+const _fields = '''
+# Types, statuses and fields
+
+Every document can say what it is (its type), where it stands (its status) and anything else the project tracks (its fields). They are checked: a document can't be in a status its type doesn't have, jump between statuses its type doesn't connect, or hold a value its field doesn't accept. list_fields shows the whole schema.
+
+## Types and statuses
+- Built-in types:
+  - question: open, leaning (a tentative answer, written under ## Leaning; still open), answered (the answer is written under ## Answer). Made by ask_question; answered by answer_question.
+  - idea: proposal, favoured (preferred so far), decided (settled by the user), parked (deferred on purpose), dropped (rejected, kept as history; its title is struck through, and a line in it says why).
+- A document without a type is a plain note. Give ideas the type idea; a document that only lists candidates or holds source material suits a type the project defines for it.
+- A status changes only by its type's transitions: set_fields with status. The reply lists the moves open next. A question can't become answered before its answer is written (or a linked document answers it).
+- define_type adds a type (lore-page, catalogue, source...) with its own statuses and transitions, or changes a built-in one for this project. Keep statuses few, each with a description saying when it applies.
+
+## Fields
+- define_field adds a field: text, number, date (YYYY-MM-DD), choice (one option), choices (several), checkbox, or link (another artifact's id). Choice fields list their options, each with a description; open: true accepts new values too.
+- A field can apply to some types only, and can show on cards (on_cards).
+- Set values with set_fields (fields: {"priority": "P1"}; null removes one), or when creating a document (create_artifact fields).
+- Fields are for what the project sorts, groups or filters by: priority, milestone, owner, area. Kanban columns can be tied to a choice field's values, and search filters by them (priority:P1).
+- Don't define a field for something one document needs: that belongs in its text.''';
+
+const _links = '''
+# Links, anchors and relations
+
+Three kinds of connection, each for its own purpose.
+
+## Inline links (in the text)
+- [[id]], [[id|label]] and [[id#^anchor|label]] inside a body. Use them where the prose refers to another document, as in a wiki. They are indexed as backlinks: the target lists who links to it.
+- A line holding only ![[id|Title]] embeds another document (transclusion); promote leaves these behind. read_artifact with expand_embeds reads them inline.
+- The app renders [[id|Title]] as a link wherever it appears: in documents, comments and the agent's replies in its Claude panel.
+
+## Block anchors
+- A block (paragraph, list item, heading section) can carry an anchor ^abc123 at the end of its last line. anchor_block returns a block's anchor, adding one if needed.
+- Point relations, questions and comments at an anchor when they are about one sentence or section rather than the whole document.
+
+## Typed relations (the graph)
+- link creates a relation from one artifact (or block) to another, with a type and an optional note. update_relation changes its type or note; unlink removes it. list_relations shows a document's relations and backlinks.
+- Relations are the structure of the brainstorm: they show on the document, and as connectors on whiteboards. Prefer a precise type, and read the direction as a sentence, from → to:
+  - A expands B: A develops B in more detail (a sub-idea, a mechanic of a system).
+  - A depends-on B: A only works if B exists or holds.
+  - A contradicts B: A and B cannot both be true; there should be a question about it.
+  - A alternative-to B: A and B are rival answers to the same need.
+  - A example-of B: A is a concrete instance of the general idea B.
+  - A highlights B: A draws attention to something in B (often a block).
+  - A questions B: A is a question about B. Created by ask_question; do not create it by hand.
+  - A answers B: A is a document that answers question B. Created by answer_question with answered_by.
+  - A related B: a connection with no more precise meaning. Use it last.
+- Add a note when the reason for the relation is not obvious.''';
+
+const _questions = '''
+# Questions, answers, parked and decided ideas
+
+Open points are first-class: never leave a question buried in prose or a "TODO" bullet. Each becomes its own document so it can be listed, answered, placed on boards and tracked.
+
+## Asking
+- Use ask_question, always:
+  - question: the title, phrased as a real question ending with "?". Make it specific and decision-shaped: "Should a perfect parry refund stamina?", not "Stamina?" or "Thoughts on parrying".
+  - about: the id of the document the question was raised from or is about, and about_anchor when it concerns one block. This is essential: the question is linked to its origin (relation question --questions--> document), shows on that document's page under QUESTIONS, and is filed in that document's folder. A question without about is only right when it truly concerns nothing in particular.
+  - details: why it matters, the options considered so far, and what would settle it. This is the start of the question's own document.
+- Never create a question by giving an ordinary document the type question, or by writing a document titled with a question: it would have no link to its origin.
+- One question per document. If a question has parts, ask them separately and link them depends-on where one needs the other.
+
+## Answering
+- The answer belongs in the question's own document, below its details. The question document is the record of the discussion and its outcome; do not create a separate "answer" document.
+- answer_question with answer writes the answer into the question document (under ## Answer) and moves it to status answered. If you already wrote the answer into its body with edit_body, call answer_question without answer to mark it.
+- Only when a document that already exists answers the question, use answered_by: it links that document (answers) and marks the question answered.
+- A tentative answer goes in the question's document under ## Leaning, and the question moves to status leaning (set_fields): it stays open, and lists show it apart from questions with no answer at all. A passing suggestion fits in a comment instead.
+- When an answer changes another document, that document is updated and linked to the question, so the reason for the change can be traced.
+- reopen_question puts an answered question back to open.
+- On a Kanban with status columns, moving a card follows the same transitions: a question can't move to Answered before its answer is written.
+
+## Parked, decided, dropped
+These are statuses of ideas (type idea), set with set_fields.
+- Parked: an idea worth keeping but not now, in its topic's folder, linked related to where it came from. The app lists all of them in its Parked tab.
+- Decided: the idea is the chosen option and is settled.
+- Dropped: the idea was rejected; it stays, with a line saying why, so it is not proposed again.''';
+
+const _whiteboards = '''
+# Whiteboards
+
+A whiteboard is for thinking spatially: how ideas fit together. It is a view: removing a card removes it from the board, never the document.
+
+## Nodes
+- artifact: a card showing a document (its title, tags and text), an image, a PDF page, a player, or another board (boards nest, each with its own pan and zoom). Default size 320x220.
+- sticky: a short note in colour, for quick thoughts that do not deserve a document yet. Default 180x180.
+- frame: a titled group of nodes, its members (frame_on_board makes one around nodes already placed; read_board lists each frame's members). It is drawn under everything, its title stays readable at any zoom, and it always fits around its members, growing and shrinking as they move or resize; a size or place given to a frame that holds something is replaced by that fit. Moving it moves its members. A node placed or moved into a frame's area joins it, and one moved out of it leaves; frame in place_on_board and update_board_nodes sets it outright. Its colour is the topic most of its cards share unless one is set. An empty frame is 800x600 by default.
+- text: a free label. Default 240x60. A leading # or ## makes it a heading; other markdown shows as typed.
+- shape: rect, ellipse or diamond, with optional text, for flow diagrams. Default 160x100. A shape does not hold anything: group with a frame, not a rectangle (a rectangle drawn over cards hides their connectors).
+- Coordinates are in board units: x to the right, y downward. read_board gives every node's position and size.
+
+## Connectors
+- A connector between two artifact cards stands for a typed relation (see guide links), so the board and the documents stay in sync. connect_on_board reuses the relation already joining the two documents (of relation_type, when given) and follows its direction; only when there is none does it create one (relation_type, default related). Pick the type deliberately. A relation is drawn once per board.
+- draw_relations draws every relation between the cards already on a board, in one call: plain connectors between two cards are tied to their relation, and missing ones are added.
+- connect_on_board takes many connectors at once (connections).
+- Deleting a connector deletes its relation; taking a card off the board keeps its relations.
+- Between stickies, text, shapes or frames a connector is only a drawing. A label can say what the arrow means.
+- The app draws connectors that cross from one frame to another faintly, and highlights those of the selected cards.
+
+## Colour
+- A card takes the colour of its first tag; its status shows as a badge (and as the outline when zoomed far out), and fields marked on_cards show as small badges too. A colour set on the node (update_board_nodes color: yellow, orange, pink, purple, blue, green or gray; nothing else shows) overrides it on this board only; use that sparingly, for emphasis.
+
+## Layout
+- Read the board first (read_board) and work with its existing arrangement: place new cards near what they relate to, in free space, never on top of other nodes.
+- Leave about 40 to 60 units between cards. Group by theme into frames (frame_on_board), one per cluster.
+- arrange_on_board lays nodes out in an even grid; given a single frame, it lays out what the frame holds and fits the frame around it. tidy_board spreads apart whatever overlaps on the whole board (inside frames first, growing them). Use them instead of computing coordinates by hand. tidy_board keeps the layout: inside a frame, nodes stay in their columns; frames keep their rows.
+- fold_answered_questions lets a whiteboard leave answered questions out: the decision or idea that answers one stands for it on the board (and says so in an "Answers:" line), and the question stays in the project and the Questions Kanban. A board about the current state of a design reads better folded; one about how the choices were reached reads better with the questions shown.
+- arrange_by_connections lays a board (or one frame) out by its connectors: a question or note with a single link sits right below what it is about, connected cards end up side by side, frames with many links between them end up near each other, and connectors cross less. It reorders things, so it suits a board that grew messy; tidy_board keeps the layout as it is.
+- Put the source idea at the centre or on the left, the ideas that expand it around or to its right, rival alternatives side by side at the same height, and each question right next to the card it is about.
+- Without x/y, place_on_board lays the new nodes out in rows to the right of the existing content: fine for a quick drop, then frame and arrange them.
+- Without w and h, a document card is sized to its text (estimated): 320 wide and as tall as it needs, or, for a long document, wider (up to 1280) so it is not a tall ribbon. Give w and h only to override that.
+- A card's text is cut off (faded) when it is longer than the card; the user can fit cards to their content in the app, or open them by double-clicking. Keep cards to the point.
+- Keep a board to one topic. For a large topic, nest smaller boards inside a main one.
+
+## Comments on a board
+- A thread on a document card is that document's thread. A thread can also be pinned to a node (comment with node) or to a point (x, y) on the board.''';
+
+const _kanbans = '''
+# Kanbans
+
+A Kanban is for order: what comes first. Columns left to right, cards top to bottom by priority. Several Kanbans can order the same documents differently.
+
+- Templates when creating one (create_artifact kind kanban, template): priority (Now / Next / Later, plain columns), questions (Open / Leaning / Answered: the folder's questions by status), or empty.
+- Two kinds of column:
+  - Tied: shows every document carrying a value (within the board's scope): a status (#status:open), a type (#type:idea), a choice field's value (#priority:P1) or a tag (#combat). Moving a card into it gives it that value: a status by its type's transitions, a tag in place of the board's other column tags. A document matching two columns shows in the leftmost.
+  - Plain: cards added by hand, for an order that matters on this board only.
+- Scope (set_kanban_scope): a folder, a tag and/or a type, so tied columns only pull in matching documents.
+- set_kanban_columns takes titles left to right; end a title with #tie to tie it ("Open #status:open", "P1 #priority:P1"). Existing titles keep their cards; nothing is lost when columns change.
+- place_on_kanban adds or moves a card (column and position); remove_from_kanban takes it off. read_kanban shows the columns and their cards.
+- For questions, answer with answer_question rather than by moving cards: a move doesn't write the answer.''';
+
+const _comments = '''
+# Comments
+
+- A thread hangs on a document, on one of its blocks (anchor), on a few words within a block (quote), or on a whiteboard (pinned to a node or a point). On a document page it shows beside the block; on a board, as a bubble on its node.
+- Threads hold notes and requests about the content, separate from the content itself: a remark on a document's text lives in a thread on that block, not in the text.
+- list_threads shows the open threads, for one artifact or the whole project (include_resolved for the rest).
+- comment with thread set replies inside an existing thread; without it, it starts a new one.
+- resolve_thread closes a thread: it disappears from the open threads and the badges on cards.
+- In the app, a comment mentioning @claude starts the app's own agent on that thread; such a thread may already carry its reply.
+- Comments written through these tools are attributed to claude.''';
+
+const _code = '''
+# Design and code
+
+When Stormcenter holds the design of a codebase (for example, a game):
+- The design of a feature is found by searching for it, then reading its documents with their relations, open questions and decided ideas. Decided ideas are the settled design.
+- A gap or a conflict between the code and the design is a question about the design document (or block) concerned, made with ask_question, stating what the code does or needs and what the design says. It then shows on that document and in the Questions list until it is answered.
+- What was built for a decided idea fits in a comment on its document, linking the design to its implementation without mixing code details into the design text.''';

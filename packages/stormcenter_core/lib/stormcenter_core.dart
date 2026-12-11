@@ -2,6 +2,7 @@
 library;
 
 export 'src/board.dart';
+export 'src/card_size.dart';
 export 'src/frontmatter.dart'
     show parseArtifact, serializeArtifact, ArtifactFormatException;
 export 'src/ids.dart' show newId, slugify;
@@ -10,3 +11,4 @@ export 'src/kanban.dart';
 export 'src/markdown.dart';
 export 'src/model.dart';
 export 'src/project.dart';
+export 'src/schema.dart';

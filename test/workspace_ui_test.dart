@@ -164,7 +164,7 @@ void main() {
     project.createArtifact(
       title: 'How big is a region?',
       parent: root.id,
-      tags: [BuiltInTag.question],
+      type: ProjectSchema.question,
     );
     await pumpApp(tester);
     await tester.tap(find.text('Questions'));
@@ -198,10 +198,10 @@ void main() {
     expect(find.text('How big is it?'), findsWidgets);
     await tester.tap(find.text('Questions'));
     await tester.pumpAndSettle();
-    expect(find.descendant(of: find.byType(TaggedList), matching: find.text('Who lives here?')), findsOneWidget);
+    expect(find.descendant(of: find.byType(IdeaList), matching: find.text('Who lives here?')), findsOneWidget);
   });
 
-  Finder inDialog(Finder f) => find.descendant(of: find.byType(AlertDialog), matching: f);
+  Finder inDialog(Finder f) => find.descendant(of: find.byType(Dialog), matching: f);
 
   testWidgets('right-clicking empty space in the tree creates at the top level', variant: _linux, (tester) async {
     final folder = project.createArtifact(title: 'Places', kind: ArtifactKind.folder);
@@ -303,7 +303,7 @@ void main() {
     await tester.pumpAndSettle();
 
     final q = project.artifacts.singleWhere((a) => a.title == 'Can you parry arrows?');
-    expect(q.tags, [BuiltInTag.question]);
+    expect((q.type, q.status), (ProjectSchema.question, ProjectSchema.open));
     expect(q.parent, folder.id, reason: 'in the folder of the document');
     expect(q.body.trim(), 'Only with a shield?');
     final r = project.relationsOf(q.id).single;
@@ -339,18 +339,22 @@ void main() {
     final doc = project.createArtifact(title: 'Parry rules');
     final other = project.createArtifact(title: 'Ranged defence');
     final q = project.ask('Can you parry arrows?', about: Endpoint(doc.id));
-    project.updateArtifact(q.id, body: 'Only with a shield.\n');
+    project.updateArtifact(q.id, body: 'Context.\n');
     await pumpApp(tester);
     ws.open(q.id);
     await tester.pumpAndSettle();
     expect(find.text('Open question'), findsOneWidget);
     expect(find.widgetWithText(ActionChip, 'Parry rules'), findsOneWidget, reason: 'what it is about');
-    expect(find.text('Write the answer in this document, then mark it answered.'), findsOneWidget);
+    expect(find.text('Write the answer under an "## Answer" heading, or mark it answered and type it.'), findsOneWidget);
 
+    // With no answer written yet, it asks for one.
     await tester.tap(find.text('Mark answered'));
     await tester.pumpAndSettle();
-    expect(project.require(q.id).tags, [BuiltInTag.answered]);
-    expect(project.require(q.id).body, 'Only with a shield.\n', reason: 'what was written stays as it is');
+    await tester.enterText(inDialog(find.byType(TextField)), 'Only with a shield.');
+    await tester.tap(inDialog(find.text('Mark answered')));
+    await tester.pumpAndSettle();
+    expect(project.require(q.id).status, ProjectSchema.answered);
+    expect(project.require(q.id).body, 'Context.\n\n## Answer\n\nOnly with a shield.\n');
     expect(find.text('Answered'), findsOneWidget);
     expect(find.text('Mark answered'), findsNothing);
     expect(ws.undoLabel, 'Mark answered');
@@ -374,8 +378,14 @@ void main() {
 
     await tester.tap(find.text('Reopen'));
     await tester.pumpAndSettle();
-    expect(project.require(q.id).tags, [BuiltInTag.question]);
+    expect(project.require(q.id).status, ProjectSchema.open);
     expect(find.text('Open question'), findsOneWidget);
+
+    // An answer already written: marking needs nothing more.
+    await tester.tap(find.text('Mark answered'));
+    await tester.pumpAndSettle();
+    expect(find.byType(Dialog), findsNothing);
+    expect(project.require(q.id).status, ProjectSchema.answered);
     expect(errors, isEmpty);
   });
 
@@ -439,6 +449,47 @@ void main() {
     expect(find.descendant(of: palette, matching: find.text('Shield wall')), findsNothing);
     expect(find.descendant(of: palette, matching: find.text('Sword')), findsOneWidget);
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await drain(tester);
+    expect(errors, isEmpty);
+  });
+
+  testWidgets('questions with a leaning say so and come after those with no answer', variant: _linux, (tester) async {
+    project.createArtifact(title: 'Leaning one?', type: ProjectSchema.question, status: ProjectSchema.leaning);
+    project.createArtifact(title: 'Unanswered one?', type: ProjectSchema.question);
+    await pumpApp(tester);
+    await tester.tap(find.text('Questions'));
+    await tester.pumpAndSettle();
+    expect(find.text('Leaning: has a tentative answer'), findsOneWidget);
+    expect(
+      tester.getTopLeft(find.text('Unanswered one?')).dy,
+      lessThan(tester.getTopLeft(find.text('Leaning one?')).dy),
+    );
+  });
+
+  testWidgets('a tag shows its description on hover, and the tag menu edits it', variant: _linux, (tester) async {
+    final a = project.createArtifact(title: 'Sword', tags: ['combat'], type: ProjectSchema.idea, status: ProjectSchema.decided);
+    project.setTagDescription('combat', 'Fights and weapons.');
+    await pumpApp(tester);
+    ws.open(a.id);
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('#combat: Fights and weapons.'), findsOneWidget);
+    expect(
+      find.byTooltip('Decided: ${ProjectSchema.builtInTypes[ProjectSchema.idea]!.status(ProjectSchema.decided)!.description}'),
+      findsWidgets,
+      reason: 'a status explains itself too',
+    );
+
+    ws.showTag('combat');
+    await tester.pumpAndSettle();
+    expect(find.text('Fights and weapons.'), findsOneWidget, reason: 'under the picked tag');
+    await tester.tap(find.byTooltip('Colour, description, rename…'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Description…'));
+    await tester.pumpAndSettle();
+    await tester.enterText(inDialog(find.byType(TextField)), 'Anything about fighting.');
+    await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+    await tester.pumpAndSettle();
+    expect(project.tagDescription('combat'), 'Anything about fighting.');
     await drain(tester);
     expect(errors, isEmpty);
   });

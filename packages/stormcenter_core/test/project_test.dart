@@ -19,7 +19,8 @@ void main() {
     final a = project.createArtifact(
       title: 'Hello: "world"',
       body: 'Body\n',
-      tags: ['x', BuiltInTag.question],
+      tags: ['x'],
+      type: ProjectSchema.question,
     );
     final first = project.pathOf(a.id)!;
     expect(p.basename(first), 'hello-world--${a.id}.md');
@@ -31,8 +32,8 @@ void main() {
     final b = reopened.require(a.id);
     expect(b.title, 'Renamed');
     expect(b.body, 'Body\n');
-    expect(b.tags, ['x', 'question']);
-    expect(b.hasTag(BuiltInTag.question), isTrue);
+    expect(b.tags, ['x']);
+    expect((b.type, b.status), (ProjectSchema.question, ProjectSchema.open));
   });
 
   test('refresh picks up external edits, additions and deletions', () {
@@ -118,6 +119,23 @@ void main() {
       expect(reopened.tagColors, {'map': '#d9534f'});
     });
 
+    test('descriptions: saved beside colours, moved by a rename', () {
+      project.createArtifact(title: 'A', tags: ['combat']);
+      expect(project.tagDescription('combat'), isNull);
+
+      project.transaction('Describe', () => project.setTagDescription('combat', ' Fights and weapons. '));
+      project.setTagColor('combat', '#d9534f');
+      final reopened = Project.open(project.root);
+      expect(reopened.tagDescription('combat'), 'Fights and weapons.');
+      expect(reopened.tagColors, {'combat': '#d9534f'}, reason: 'colours kept beside descriptions');
+
+      reopened.renameTag('combat', 'fight');
+      expect(reopened.tagDescription('fight'), 'Fights and weapons.');
+      expect(reopened.tagDescription('combat'), isNull);
+      reopened.setTagDescription('fight', '');
+      expect(reopened.tagDescriptions.containsKey('fight'), isFalse);
+    });
+
     test('external edits to tags.json are picked up, bad ones reported', () {
       final file = File(p.join(project.root, Project.tagsFile));
       file.writeAsStringSync('{"version": 1, "colors": {"lore": "#123456", "bad": "blue"}}');
@@ -145,7 +163,7 @@ void main() {
         details: '  With a shield?  ',
         parent: folder.id,
       );
-      expect(q.tags, [BuiltInTag.question]);
+      expect((q.type, q.status), (ProjectSchema.question, ProjectSchema.open));
       expect(q.body, 'With a shield?\n');
       expect(q.parent, folder.id);
       expect(project.aboutOf(q.id).single.anchor, 'st01');
@@ -156,14 +174,14 @@ void main() {
       );
     });
 
-    test('answer writes or links the answer, swaps the tag; reopen swaps back', () {
+    test('answer writes or links the answer and moves the status; reopen moves it back', () {
       final doc = project.createArtifact(title: 'Parry');
       final q = project.ask('Can you parry arrows?', about: Endpoint(doc.id), details: 'Context.');
       final ans = project.createArtifact(title: 'Ranged defence');
 
       project.answer(q.id, text: 'Only with a shield.', by: ans.id);
       var now = project.require(q.id);
-      expect(now.tags, [BuiltInTag.answered]);
+      expect(now.status, ProjectSchema.answered);
       expect(now.body, 'Context.\n\n## Answer\n\nOnly with a shield.\n');
       expect(project.answersTo(q.id).map((a) => a.id), [ans.id]);
       expect(project.questionsAbout(doc.id).map((a) => a.id), [q.id], reason: 'answered ones still listed');
@@ -175,7 +193,21 @@ void main() {
       expect(project.relations.where((r) => r.type == Project.answersRelation), hasLength(1));
 
       project.reopen(q.id);
-      expect(project.require(q.id).tags, [BuiltInTag.question]);
+      expect(project.require(q.id).status, ProjectSchema.open);
+
+      // A leaning question is still open; answering it settles the leaning.
+      project.setStatus(q.id, ProjectSchema.leaning);
+      expect(project.require(q.id).isOpenQuestion, isTrue);
+      project.answer(q.id);
+      expect(project.require(q.id).status, ProjectSchema.answered);
+      project.reopen(q.id);
+
+      // Without an answer written or linked, it can't be marked answered.
+      final bare = project.ask('Bare?');
+      expect(() => project.answer(bare.id), throwsA(isA<ProjectException>()));
+      expect(() => project.setStatus(bare.id, ProjectSchema.answered), throwsA(isA<ProjectException>()));
+      expect(project.require(bare.id).status, ProjectSchema.open);
+      expect(() => project.answer(doc.id, text: 'x'), throwsA(isA<ProjectException>()), reason: 'not a question');
       expect(project.answersTo(q.id), hasLength(1));
       expect(() => project.answer(q.id, by: q.id), throwsA(isA<ProjectException>()));
     });
@@ -432,8 +464,18 @@ Text about beacons.
       expect(project.relation(edge.relation!)!.type, 'expands');
       expect(drawing.relation, isNull);
 
+      // Taking a card off the board keeps its relations; deleting the
+      // connector itself deletes the relation.
+      final again = project.connectOnBoard(board.id, nodes[0].id, nodes[1].id, relationType: 'expands');
+      expect(again.id, edge.id);
       project.removeFromBoard(board.id, [nodes[1].id]);
+      expect(project.relations, hasLength(1));
+      final b2 = project.placeOnBoard(board.id, [BoardNode(id: '', type: BoardNodeType.artifact, artifact: b.id)]).single;
+      final redrawn = project.connectOnBoard(board.id, nodes[0].id, b2.id);
+      expect(redrawn.relation, edge.relation);
+      project.removeFromBoard(board.id, [redrawn.id]);
       expect(project.relations, isEmpty);
+      project.removeFromBoard(board.id, [b2.id]);
       final data = project.readBoard(board.id);
       expect(data.nodes.length, 2);
       expect(data.edges.single.id, drawing.id);
@@ -554,6 +596,338 @@ Text about beacons.
       expect(edge.relation, r.id);
       expect(project.relations, hasLength(1));
     });
+
+    test('connecting two cards reuses the relation between them, in its direction', () {
+      final board = project.createArtifact(title: 'Board', kind: ArtifactKind.board);
+      final a = project.createArtifact(title: 'A');
+      final b = project.createArtifact(title: 'B');
+      final r = project.link(Endpoint(a.id), Endpoint(b.id), type: 'expands');
+      final nodes = project.placeOnBoard(board.id, [
+        BoardNode(id: '', type: BoardNodeType.artifact, artifact: a.id),
+        BoardNode(id: '', type: BoardNodeType.artifact, artifact: b.id),
+      ]);
+      // Drawn backwards: it still stands for A expands B, pointing A -> B.
+      final edge = project.connectOnBoard(board.id, nodes[1].id, nodes[0].id);
+      expect((edge.relation, edge.from, edge.to), (r.id, nodes[0].id, nodes[1].id));
+      expect(project.relations, hasLength(1));
+      // The same relation again: the same connector, not a second one.
+      expect(project.connectOnBoard(board.id, nodes[0].id, nodes[1].id).id, edge.id);
+      expect(project.readBoard(board.id).edges, hasLength(1));
+      // Another type is another relation.
+      project.connectOnBoard(board.id, nodes[0].id, nodes[1].id, relationType: 'contradicts');
+      expect(project.relations, hasLength(2));
+    });
+
+    test('a board can fold answered questions into the card that answers them', () {
+      final board = project.createArtifact(title: 'Board', kind: ArtifactKind.board);
+      final d = project.createArtifact(title: 'Decision');
+      final q = project.ask('Which one?');
+      final open = project.ask('Still open?');
+      project.answer(q.id, by: d.id);
+      project.placeOnBoard(board.id, [
+        for (final x in [d, q, open]) BoardNode(id: '', type: BoardNodeType.artifact, artifact: x.id),
+      ]);
+      List<String?> shown() => [for (final n in project.readBoard(board.id).nodes) n.artifact];
+
+      expect(project.foldAnswered(board.id, true), 1);
+      expect(shown(), [d.id, open.id]);
+      expect(Project.open(project.root).readBoard(board.id).foldAnswered, isTrue);
+
+      // Answered later, by something on the board: it leaves too.
+      project.answer(open.id, by: d.id);
+      expect(shown(), [d.id]);
+
+      // Unfolded, both come back under the decision, connected to it.
+      expect(project.foldAnswered(board.id, false), 2);
+      final b = project.readBoard(board.id);
+      final dn = b.nodes.firstWhere((n) => n.artifact == d.id);
+      expect(shown().toSet(), {d.id, q.id, open.id});
+      for (final n in b.nodes.where((n) => n.artifact != d.id)) {
+        expect(n.y, greaterThan(dn.y + dn.h - 1), reason: 'below what answers it');
+      }
+      expect(b.edges, hasLength(2));
+      expect(project.foldAnswered(board.id, false), 0, reason: 'already unfolded');
+    });
+
+    test('drawing relations ties plain connectors and adds the missing ones', () {
+      final board = project.createArtifact(title: 'Board', kind: ArtifactKind.board);
+      final a = project.createArtifact(title: 'A');
+      final b = project.createArtifact(title: 'B');
+      final c = project.createArtifact(title: 'C');
+      final off = project.createArtifact(title: 'Not on the board');
+      final ab = project.link(Endpoint(a.id), Endpoint(b.id), type: 'expands');
+      final cb = project.link(Endpoint(c.id), Endpoint(b.id), type: 'contradicts');
+      project.link(Endpoint(a.id), Endpoint(off.id), type: 'related');
+      final nodes = project.placeOnBoard(board.id, [
+        for (final x in [a, b, c]) BoardNode(id: '', type: BoardNodeType.artifact, artifact: x.id),
+      ]);
+      final plain = project.connectOnBoard(board.id, nodes[1].id, nodes[0].id, asRelation: false, label: 'see');
+      // A label that only names a type would hide the relation's own.
+      final typed = project.connectOnBoard(board.id, nodes[2].id, nodes[1].id, asRelation: false, label: 'Related');
+
+      expect(project.drawRelations(board.id), (tied: 2, added: 0));
+      final edges = project.readBoard(board.id).edges;
+      expect(edges, hasLength(2));
+      expect(edges.singleWhere((e) => e.id == typed.id).label, isNull);
+      final tied = edges.singleWhere((e) => e.id == plain.id);
+      expect((tied.relation, tied.from, tied.to, tied.label), (ab.id, nodes[0].id, nodes[1].id, 'see'));
+      expect(edges.singleWhere((e) => e.id != plain.id).relation, cb.id);
+      expect(project.relations, hasLength(3), reason: 'no relation created');
+      expect(project.drawRelations(board.id), (tied: 0, added: 0), reason: 'nothing left to draw');
+    });
+
+    test('a frame holds what lies in it, and moving it moves them', () {
+      final board = project.createArtifact(title: 'Board', kind: ArtifactKind.board);
+      final placed = project.placeOnBoard(board.id, [
+        BoardNode(id: '', type: BoardNodeType.sticky, x: 0, y: 0, w: 100, h: 100),
+        BoardNode(id: '', type: BoardNodeType.sticky, x: 200, y: 50, w: 100, h: 100),
+        BoardNode(id: '', type: BoardNodeType.sticky, x: 2000, y: 0, w: 100, h: 100),
+      ]);
+      final frame = project.frameNodes(board.id, [placed[0].id, placed[1].id], title: 'Group');
+      expect((frame.x, frame.y, frame.w, frame.h), (-40.0, -120.0, 380.0, 310.0));
+      final data = project.readBoard(board.id);
+      expect(data.nodes.first.id, frame.id, reason: 'drawn under the rest');
+      expect(data.inside(data.node(frame.id)!).map((n) => n.id), [placed[0].id, placed[1].id]);
+
+      project.updateBoardNodes(board.id, [
+        {'id': frame.id, 'x': 960, 'y': -120},
+      ]);
+      final moved = project.readBoard(board.id);
+      expect(moved.node(placed[0].id)!.x, 1000);
+      expect(moved.node(placed[1].id)!.x, 1200);
+      expect(moved.node(placed[2].id)!.x, 2000, reason: 'outside the frame');
+    });
+
+    test('arranging by connections puts a lone question under its card, links side by side, and is stable', () {
+      final board = project.createArtifact(title: 'Board', kind: ArtifactKind.board);
+      final docs = [for (var i = 0; i < 7; i++) project.createArtifact(title: 'D$i')];
+      final nodes = project.placeOnBoard(board.id, [
+        for (final (i, d) in docs.indexed)
+          BoardNode(id: '', type: BoardNodeType.artifact, artifact: d.id, x: (i % 4) * 400.0, y: (i ~/ 4) * 300.0, w: 320, h: 200),
+      ]);
+      final frame = project.frameNodes(board.id, [for (final n in nodes) n.id], title: 'F');
+      // A chain D0-D5-D1-D4 laid out apart, and D6 (a question) about D3.
+      for (final (a, b) in [(0, 5), (5, 1), (1, 4), (6, 3)]) {
+        project.connectOnBoard(board.id, nodes[a].id, nodes[b].id, relationType: 'related');
+      }
+
+      expect(project.arrangeByLinks(board.id, frameId: frame.id), greaterThan(0));
+      final data = project.readBoard(board.id);
+      BoardNode at(int i) => data.node(nodes[i].id)!;
+      expect((at(6).x, at(6).y), (at(3).x, at(3).y + at(3).h + 40), reason: 'the question right below its card');
+      for (final (a, b) in [(0, 5), (5, 1), (1, 4)]) {
+        final d = (at(a).x - at(b).x).abs() + (at(a).y - at(b).y).abs();
+        expect(d, lessThanOrEqualTo(600), reason: 'D$a and D$b side by side');
+      }
+      final f = data.node(frame.id)!;
+      expect(f.members, hasLength(7));
+      for (var i = 0; i < 7; i++) {
+        expect(at(i).x >= f.x && at(i).y >= f.y && at(i).x + at(i).w <= f.x + f.w && at(i).y + at(i).h <= f.y + f.h, isTrue);
+        for (var j = i + 1; j < 7; j++) {
+          expect(Rect(at(i)).overlaps(Rect(at(j)), 0), isFalse, reason: '$i/$j');
+        }
+      }
+      expect(project.arrangeByLinks(board.id), 0, reason: 'again, nothing moves');
+    });
+
+    test('arranging lays nodes out in a grid, and fits a frame around its own', () {
+      final board = project.createArtifact(title: 'Board', kind: ArtifactKind.board);
+      final placed = project.placeOnBoard(board.id, [
+        for (var i = 0; i < 4; i++) BoardNode(id: '', type: BoardNodeType.sticky, x: i * 37.0, y: 500 - i * 3.0, w: 100, h: 100),
+      ]);
+      project.arrangeNodes(board.id, [for (final n in placed) n.id], gap: 20);
+      final grid = project.readBoard(board.id);
+      final at = [for (final n in placed) (grid.node(n.id)!.x, grid.node(n.id)!.y)];
+      expect(at, [(0.0, 491.0), (120.0, 491.0), (0.0, 611.0), (120.0, 611.0)]);
+
+      final frame = project.frameNodes(board.id, [for (final n in placed) n.id], title: 'F');
+      project.arrangeNodes(board.id, [frame.id], columns: 4, gap: 10);
+      final row = project.readBoard(board.id);
+      expect({for (final n in placed) row.node(n.id)!.y}, {frame.y + Project.frameTitleBand + 40});
+      final f = row.node(frame.id)!;
+      expect((f.w, f.h), (4 * 100 + 3 * 10 + 80.0, Project.frameTitleBand + 100 + 80));
+    });
+
+    test('tidying spreads overlapping nodes apart, frames with their contents', () {
+      final board = project.createArtifact(title: 'Board', kind: ArtifactKind.board);
+      final placed = project.placeOnBoard(board.id, [
+        BoardNode(id: '', type: BoardNodeType.sticky, x: 0, y: 0, w: 100, h: 100),
+        BoardNode(id: '', type: BoardNodeType.sticky, x: 30, y: 10, w: 100, h: 100),
+        BoardNode(id: '', type: BoardNodeType.sticky, x: 500, y: 0, w: 100, h: 100),
+      ]);
+      final frame = project.frameNodes(board.id, [placed[0].id, placed[1].id], title: 'F');
+      // A loose card dropped on the frame's edge, and nothing else touching.
+      final stray = project.placeOnBoard(board.id, [
+        BoardNode(id: '', type: BoardNodeType.sticky, x: frame.x + frame.w - 20, y: 300, w: 100, h: 100),
+      ]).single;
+      expect(project.tidyBoard(board.id), greaterThan(0));
+      final b = project.readBoard(board.id);
+      Rect r(String id) => Rect(b.node(id)!);
+      expect(r(placed[0].id).overlaps(r(placed[1].id), 40), isFalse);
+      final f = b.node(frame.id)!;
+      expect(b.inside(f).map((n) => n.id).toSet(), {placed[0].id, placed[1].id});
+      expect(r(frame.id).overlaps(r(stray.id), 80), isFalse);
+      expect(r(frame.id).overlaps(r(placed[2].id), 80), isFalse);
+      expect(project.tidyBoard(board.id), 0, reason: 'already tidy');
+    });
+
+    test('tidying a grid of frames after cards grew keeps the layout and stays compact', () {
+      final board = project.createArtifact(title: 'Board', kind: ArtifactKind.board);
+      final frames = <BoardNode>[];
+      final cards = <String, List<String>>{};
+      for (var fy = 0; fy < 2; fy++) {
+        for (var fx = 0; fx < 2; fx++) {
+          final ox = fx * 1320.0, oy = fy * 1000.0;
+          final placed = project.placeOnBoard(board.id, [
+            for (var i = 0; i < 6; i++)
+              BoardNode(id: '', type: BoardNodeType.sticky, x: ox + 20 + (i % 3) * 360, y: oy + 90 + (i ~/ 3) * 280, w: 320, h: 220),
+          ]);
+          final f = project.frameNodes(board.id, [for (final n in placed) n.id], title: 'F$fx$fy');
+          frames.add(f);
+          cards[f.id] = [for (final n in placed) n.id];
+        }
+      }
+      // Every card grows to three times its height, past its frame.
+      project.updateBoardNodes(board.id, [
+        for (final ids in cards.values)
+          for (final id in ids) {'id': id, 'h': 660},
+      ]);
+      project.tidyBoard(board.id);
+      final b = project.readBoard(board.id);
+      final all = [for (final ids in cards.values) ...ids];
+      for (var i = 0; i < all.length; i++) {
+        for (var j = i + 1; j < all.length; j++) {
+          expect(Rect(b.node(all[i])!).overlaps(Rect(b.node(all[j])!), 39), isFalse, reason: '${all[i]} ${all[j]}');
+        }
+      }
+      for (final f in frames) {
+        final fr = b.node(f.id)!;
+        for (final id in cards[f.id]!) {
+          final n = b.node(id)!;
+          expect(n.x >= fr.x && n.y >= fr.y && n.x + n.w <= fr.x + fr.w && n.y + n.h <= fr.y + fr.h, isTrue,
+              reason: 'card $id stays in its frame');
+        }
+        for (final g in frames) {
+          if (g != f) expect(Rect(fr).overlaps(Rect(b.node(g.id)!), 79), isFalse);
+        }
+        // Still a 2x2 grid of frames, about where it was.
+        expect(fr.x, lessThan(3000));
+      }
+      expect(b.node(frames[1].id)!.x, greaterThan(b.node(frames[0].id)!.x));
+      expect(b.node(frames[2].id)!.y, greaterThan(b.node(frames[0].id)!.y));
+      expect(project.tidyBoard(board.id), 0, reason: 'already tidy');
+    });
+
+    test('a frame wraps its members: it follows them, takes in what is dropped on it, lets go of what leaves', () {
+      final board = project.createArtifact(title: 'Board', kind: ArtifactKind.board);
+      final placed = project.placeOnBoard(board.id, [
+        BoardNode(id: '', type: BoardNodeType.sticky, x: 0, y: 0, w: 100, h: 100),
+        BoardNode(id: '', type: BoardNodeType.sticky, x: 200, y: 0, w: 100, h: 100),
+        BoardNode(id: '', type: BoardNodeType.sticky, x: 2000, y: 0, w: 100, h: 100),
+      ]);
+      final [a, b, c] = [for (final n in placed) n.id];
+      final frame = project.frameNodes(board.id, [a, b], title: 'Group');
+      (double, double, double, double) box() {
+        final f = project.readBoard(board.id).node(frame.id)!;
+        return (f.x, f.y, f.w, f.h);
+      }
+
+      // A member moved within the frame, further out: the frame grows to
+      // keep wrapping it.
+      project.updateBoardNodes(board.id, [
+        {'id': b, 'x': 220, 'y': 60},
+      ]);
+      expect(box(), (-40.0, -120.0, 400.0, 320.0));
+      expect(project.readBoard(board.id).node(frame.id)!.members, [a, b]);
+
+      // Dropped on the frame, c joins it; the frame fits around it.
+      project.updateBoardNodes(board.id, [
+        {'id': c, 'x': 150, 'y': 150},
+      ]);
+      expect(project.readBoard(board.id).node(frame.id)!.members, [a, b, c]);
+
+      // Moved out of the frame's area, b leaves, and the frame shrinks.
+      project.updateBoardNodes(board.id, [
+        {'id': b, 'x': 3000, 'y': 0},
+      ]);
+      expect(project.readBoard(board.id).node(frame.id)!.members, [a, c]);
+      expect(box(), (-40.0, -120.0, 330.0, 410.0));
+
+      // Or set outright, wherever the node is.
+      project.updateBoardNodes(board.id, [
+        {'id': b, 'frame': frame.id},
+      ]);
+      expect(project.readBoard(board.id).node(frame.id)!.members, [a, c, b]);
+      project.updateBoardNodes(board.id, [
+        {'id': b, 'frame': null},
+      ]);
+      expect(project.readBoard(board.id).node(frame.id)!.members, [a, c]);
+
+      // Removing the frame keeps what it held.
+      project.removeFromBoard(board.id, [frame.id]);
+      expect(project.readBoard(board.id).nodes.map((n) => n.id).toSet(), {a, b, c});
+    });
+
+    test('nested frames: the inner one is a member of the outer one, both fit', () {
+      final board = project.createArtifact(title: 'Board', kind: ArtifactKind.board);
+      final placed = project.placeOnBoard(board.id, [
+        BoardNode(id: '', type: BoardNodeType.sticky, x: 0, y: 0, w: 100, h: 100),
+        BoardNode(id: '', type: BoardNodeType.sticky, x: 400, y: 0, w: 100, h: 100),
+      ]);
+      final outer = project.frameNodes(board.id, [for (final n in placed) n.id], title: 'Outer');
+      final inner = project.frameNodes(board.id, [placed[0].id], title: 'Inner');
+      var b = project.readBoard(board.id);
+      expect(b.node(outer.id)!.members, [placed[1].id, inner.id]);
+      expect(b.framesOf(b.node(placed[0].id)!).map((f) => f.id), [inner.id, outer.id]);
+      final o = b.node(outer.id)!, i = b.node(inner.id)!;
+      expect(o.x <= i.x - 40 && o.y <= i.y - 120, isTrue, reason: 'outer wraps inner, title band included');
+
+      // Removing the inner frame hands its card to the outer one.
+      project.removeFromBoard(board.id, [inner.id]);
+      b = project.readBoard(board.id);
+      expect(b.node(outer.id)!.members!.toSet(), {placed[0].id, placed[1].id});
+    });
+
+    test('frames saved before they recorded members hold what lies in them', () {
+      final board = project.createArtifact(title: 'Board', kind: ArtifactKind.board);
+      final placed = project.placeOnBoard(board.id, [
+        BoardNode(id: '', type: BoardNodeType.sticky, x: 0, y: 0, w: 100, h: 100),
+        BoardNode(id: '', type: BoardNodeType.sticky, x: 900, y: 0, w: 100, h: 100),
+      ]);
+      final file = File(p.join(project.root, project.require(board.id).file!));
+      final json = jsonDecode(file.readAsStringSync()) as Map<String, Object?>;
+      (json['nodes'] as List).insert(0, {'id': 'old', 'type': 'frame', 'text': 'Old', 'x': -50, 'y': -100, 'w': 400, 'h': 400});
+      file.writeAsStringSync(jsonEncode(json));
+      expect(project.readBoard(board.id).node('old')!.members, [placed[0].id]);
+    });
+
+    test('rectangles become frames that hold what lies in them, titled by their label', () {
+      final board = project.createArtifact(title: 'Board', kind: ArtifactKind.board);
+      final placed = project.placeOnBoard(board.id, [
+        BoardNode(id: '', type: BoardNodeType.shape, shape: 'rect', color: '#f4f4f4', x: 0, y: 0, w: 800, h: 500),
+        BoardNode(id: '', type: BoardNodeType.text, text: '## Cultures', x: 20, y: 15, w: 700, h: 60),
+        BoardNode(id: '', type: BoardNodeType.sticky, x: 40, y: 100, w: 100, h: 100),
+        BoardNode(id: '', type: BoardNodeType.sticky, x: 1000, y: 100, w: 100, h: 100),
+      ]);
+      final frames = project.shapesToFrames(board.id, [placed[0].id]);
+      final b = project.readBoard(board.id);
+      final f = b.node(frames.single.id)!;
+      expect((f.type, f.text, f.color), (BoardNodeType.frame, 'Cultures', null));
+      expect(f.members, [placed[2].id]);
+      expect(b.node(placed[1].id), isNull, reason: 'the label became the title');
+      expect(b.nodes.first.id, f.id, reason: 'drawn under the rest');
+    });
+
+    test('tags are added to and removed from many artifacts at once', () {
+      final a = project.createArtifact(title: 'A', tags: ['lore', 'old']);
+      final b = project.createArtifact(title: 'B', tags: ['map']);
+      final c = project.createArtifact(title: 'C', tags: ['world-shape']);
+      expect(project.tagArtifacts([a.id, b.id, c.id], add: ['world shape'], remove: ['old']), 2);
+      expect(project.require(a.id).tags, ['lore', 'world-shape']);
+      expect(project.require(b.id).tags, ['map', 'world-shape']);
+      expect(project.require(c.id).tags, ['world-shape'], reason: 'already had it');
+      expect(() => project.tagArtifacts(['nope'], add: ['x']), throwsA(isA<ProjectException>()));
+    });
   });
 
   test('comments open threads, reply, resolve and reopen', () {
@@ -574,22 +948,25 @@ Text about beacons.
     expect(reopened.comments.map((c) => c.author), ['user', 'claude', 'user']);
   });
 
-  test('search ranks title hits and filters by status', () {
+  test('search ranks title hits and filters by tag, type, status and field', () {
     project.createArtifact(title: 'Dragons', body: 'big\n');
     project.createArtifact(
       title: 'Caves',
       body: 'a dragon sleeps here\n',
-      tags: [BuiltInTag.question],
+      tags: ['lore'],
+      type: ProjectSchema.question,
     );
     final hits = project.search('dragon');
     expect(hits.map((h) => h.artifact.title), ['Dragons', 'Caves']);
     expect(hits[1].snippet, 'a dragon sleeps here');
     expect(
       project
-          .search('', tag: BuiltInTag.question)
+          .search('', tag: 'lore')
           .map((h) => h.artifact.title),
       ['Caves'],
     );
+    expect(project.search('', where: {'status': 'open'}).map((h) => h.artifact.title), ['Caves']);
+    expect(project.search('', where: {'type': 'idea'}), isEmpty);
   });
 
   test('importFile copies media into files/', () {
@@ -706,7 +1083,7 @@ Intro to places.
       // A new change drops the redo history.
       project.transaction(
         'again',
-        () => project.updateArtifact(a.id, tags: [BuiltInTag.parked]),
+        () => project.updateArtifact(a.id, tags: ['later']),
       );
       expect(project.redoLabel, isNull);
     });
@@ -752,7 +1129,7 @@ Intro to places.
       final before = project.snapshot();
       final agent = Project.open(project.root);
       agent.updateArtifact(a.id, body: 'v2\n');
-      final q = agent.createArtifact(title: 'A question', tags: [BuiltInTag.question]);
+      final q = agent.createArtifact(title: 'A question', type: ProjectSchema.question);
       project.refresh();
       expect(project.recordSince('Claude: tidy up', before), 2);
       expect(project.undoLabel, 'Claude: tidy up');
@@ -928,7 +1305,7 @@ Intro to places.
       expect(project.readKanban(k.id).columns.first.cards, isEmpty);
     });
 
-    test('tied columns show tagged documents, within the scope', () {
+    test('the questions template shows the folder\'s questions by status', () {
       final combat = project.createArtifact(title: 'Combat', kind: ArtifactKind.folder);
       final inner = project.createArtifact(title: 'Weapons', kind: ArtifactKind.folder, parent: combat.id);
       final lore = project.createArtifact(title: 'Lore', kind: ArtifactKind.folder);
@@ -938,41 +1315,63 @@ Intro to places.
         parent: combat.id,
         kanbanTemplate: KanbanTemplate.questions,
       );
-      final q1 = project.ask('Parry arrows?', parent: combat.id);
+      final q1 = project.ask('Parry arrows?', parent: combat.id, details: 'Context.');
       final q2 = project.ask('Two-handed parry?', parent: inner.id);
       project.ask('Who drowned the coast?', parent: lore.id);
-      final done = project.createArtifact(title: 'Stamina cost', parent: combat.id, tags: ['decided']);
+      project.createArtifact(title: 'Stamina cost', parent: combat.id, type: ProjectSchema.idea);
 
       var kb = project.readKanban(k.id);
-      expect(kb.scope.folder, combat.id);
-      expect(kb.columns.map((c) => (c.title, c.tag)), [
-        ('Open', 'question'),
-        ('Answered', 'answered'),
-        ('Decided', 'decided'),
+      expect((kb.scope.folder, kb.scope.type), (combat.id, ProjectSchema.question));
+      expect(kb.columns.map((c) => (c.title, c.tie)), [
+        ('Open', 'status:open'),
+        ('Leaning', 'status:leaning'),
+        ('Answered', 'status:answered'),
       ]);
-      expect(kb.column('Open')!.cards, [q1.id, q2.id], reason: 'any depth, other folders left out');
-      expect(kb.column('Decided')!.cards, [done.id]);
+      expect(kb.column('Open')!.cards, [q1.id, q2.id], reason: 'any depth; other folders and ideas left out');
 
       // Answering elsewhere moves the card.
-      project.answer(q1.id);
+      project.answer(q1.id, text: 'Yes.');
       kb = project.readKanban(k.id);
       expect(kb.column('Open')!.cards, [q2.id]);
       expect(kb.column('Answered')!.cards, [q1.id]);
 
-      // Dropping swaps the board's column tags and keeps the order.
+      // Moving a card follows the transitions: leaning is fine, answered
+      // needs the answer first.
+      project.placeOnKanban(k.id, q2.id, column: 'Leaning');
+      expect(project.require(q2.id).status, ProjectSchema.leaning);
+      expect(() => project.placeOnKanban(k.id, q2.id, column: 'Answered'), throwsA(isA<ProjectException>()));
+      project.updateArtifact(q2.id, body: '## Answer\n\nNo.\n');
       project.placeOnKanban(k.id, q2.id, column: 'Answered', index: 0);
-      expect(project.require(q2.id).tags, ['answered']);
       expect(project.readKanban(k.id).column('Answered')!.cards, [q2.id, q1.id]);
 
-      // Out of scope is refused; removing a tied card removes its tag.
+      // Out of scope is refused; a status card can't just leave.
       final outside = project.createArtifact(title: 'Outside', parent: lore.id);
+      expect(() => project.placeOnKanban(k.id, outside.id, column: 'Open'), throwsA(isA<ProjectException>()));
+      expect(() => project.removeFromKanban(k.id, q1.id), throwsA(isA<ProjectException>()));
+    });
+
+    test('columns tied to a field give and take its value', () {
+      project.defineField(
+        const FieldDef(key: 'priority', kind: FieldKind.choice, options: [FieldOption('P1'), FieldOption('P2')]),
+      );
+      final k = project.createArtifact(title: 'K', kind: ArtifactKind.kanban);
+      final a = project.createArtifact(title: 'A', fields: {'priority': 'P1'});
+      final b = project.createArtifact(title: 'B');
+      project.setKanbanColumns(k.id, [
+        (id: null, title: 'P1', tag: 'priority:P1'),
+        (id: null, title: 'P2', tag: 'priority:P2'),
+      ]);
+      expect(project.readKanban(k.id).column('P1')!.cards, [a.id]);
+      project.placeOnKanban(k.id, b.id, column: 'P2');
+      project.placeOnKanban(k.id, a.id, column: 'P2');
+      expect(project.require(a.id).fields['priority'], 'P2');
+      expect(project.readKanban(k.id).column('P2')!.cards, [b.id, a.id]);
+      project.removeFromKanban(k.id, b.id);
+      expect(project.require(b.id).fields.containsKey('priority'), isFalse);
       expect(
-        () => project.placeOnKanban(k.id, outside.id, column: 'Open'),
+        () => project.setKanbanColumns(k.id, [(id: null, title: 'X', tag: 'priority:')]),
         throwsA(isA<ProjectException>()),
       );
-      project.removeFromKanban(k.id, done.id);
-      expect(project.require(done.id).tags, isEmpty);
-      expect(project.readKanban(k.id).column('Decided')!.cards, isEmpty);
     });
 
     test('hand-placed cards win; tying and untying keep the cards', () {
@@ -1010,4 +1409,95 @@ Intro to places.
       expect(project.readKanban(k.id).columns.single.cards, [a.id, b.id]);
     });
   });
+
+  group('types, statuses and fields', () {
+    test('a type sets the first status; moves follow its transitions', () {
+      final idea = project.createArtifact(title: 'Parry', type: ProjectSchema.idea);
+      expect(idea.status, ProjectSchema.proposal);
+      // Ideas allow any move.
+      project.setStatus(idea.id, ProjectSchema.decided);
+      project.setStatus(idea.id, ProjectSchema.dropped);
+      expect(() => project.setStatus(idea.id, 'answered'), throwsA(isA<ProjectException>()));
+
+      final q = project.ask('Why?');
+      expect(() => project.setStatus(q.id, ProjectSchema.answered), throwsA(isA<ProjectException>()), reason: 'no answer');
+      project.setStatus(q.id, ProjectSchema.leaning);
+      expect(
+        ProjectSchema.builtInTypes[ProjectSchema.question]!.movesFrom(ProjectSchema.leaning).map((m) => m.to),
+        [ProjectSchema.open, ProjectSchema.answered],
+      );
+
+      // Changing type starts over in the new type's first status.
+      project.setFields(q.id, type: ProjectSchema.idea);
+      expect((project.require(q.id).type, project.require(q.id).status), (ProjectSchema.idea, ProjectSchema.proposal));
+      project.setFields(q.id, clearType: true);
+      expect((project.require(q.id).type, project.require(q.id).status), (null, null));
+      expect(() => project.createArtifact(title: 'X', type: 'nope'), throwsA(isA<ProjectException>()));
+      expect(project.artifacts.where((a) => a.title == 'X'), isEmpty, reason: 'nothing written');
+    });
+
+    test('fields are defined, checked, saved and read back', () {
+      project.transaction('Schema', () {
+        project.defineField(
+          const FieldDef(
+            key: 'priority',
+            kind: FieldKind.choice,
+            options: [FieldOption('P1', description: 'Now'), FieldOption('P2')],
+            onCards: true,
+          ),
+        );
+        project.defineField(const FieldDef(key: 'due', kind: FieldKind.date, types: [ProjectSchema.idea]));
+        project.defineField(const FieldDef(key: 'areas', kind: FieldKind.choices, open: true));
+      });
+      final a = project.createArtifact(title: 'A', type: ProjectSchema.idea, fields: {'priority': 'P1', 'areas': ['combat', 'ui']});
+      project.setFields(a.id, values: {'due': '2027-01-31'});
+      expect(() => project.setFields(a.id, values: {'priority': 'P7'}), throwsA(isA<ProjectException>()));
+      expect(() => project.setFields(a.id, values: {'due': 'soon'}), throwsA(isA<ProjectException>()));
+      expect(() => project.setFields(a.id, values: {'size': 3}), throwsA(isA<ProjectException>()));
+      final q = project.ask('Q?');
+      expect(() => project.setFields(q.id, values: {'due': '2027-01-31'}), throwsA(isA<ProjectException>()), reason: 'ideas only');
+      expect(() => project.defineField(const FieldDef(key: 'title', kind: FieldKind.text)), throwsA(isA<ProjectException>()));
+
+      final reopened = Project.open(project.root);
+      final b = reopened.require(a.id);
+      expect(b.fields, {'priority': 'P1', 'areas': ['combat', 'ui'], 'due': '2027-01-31'});
+      expect(reopened.schema.fields['priority']!.option('P1')!.description, 'Now');
+      expect(reopened.schema.fields['priority']!.onCards, isTrue);
+      expect(reopened.search('', where: {'areas': 'ui'}).single.artifact.id, a.id);
+      reopened.setFields(a.id, values: {'areas': null});
+      expect(reopened.require(a.id).fields.containsKey('areas'), isFalse);
+
+      // A project's own type, and changing a built-in one.
+      reopened.defineType(
+        const TypeDef(
+          key: 'lore-page',
+          statuses: [FieldOption('draft'), FieldOption('final')],
+          transitions: [Transition(from: ['draft'], to: 'final', label: 'Publish')],
+        ),
+      );
+      final lore = reopened.createArtifact(title: 'The coast', type: 'lore-page');
+      reopened.setStatus(lore.id, 'final');
+      expect(() => reopened.setStatus(lore.id, 'draft'), throwsA(isA<ProjectException>()));
+      expect(
+        () => reopened.defineType(const TypeDef(key: 'bad', statuses: [FieldOption('a')], initial: 'b')),
+        throwsA(isA<ProjectException>()),
+      );
+      expect(Project.open(project.root).schema.types.keys, containsAll(['idea', 'question', 'lore-page']));
+      reopened.transaction('Type', () => reopened.defineType(const TypeDef(key: 'source', statuses: [])));
+      expect(Project.open(project.root).schema.types.containsKey('source'), isTrue);
+      reopened.undo();
+      expect(Project.open(project.root).schema.types.containsKey('source'), isFalse, reason: 'schema edits undo');
+      expect(Project.open(project.root).schema.types.containsKey('lore-page'), isTrue);
+    });
+  });
+}
+
+/// A node's rectangle, for overlap checks.
+class Rect {
+  Rect(BoardNode n) : left = n.x, top = n.y, right = n.x + n.w, bottom = n.y + n.h;
+  final double left, top, right, bottom;
+
+  /// Closer than [gap] on both axes.
+  bool overlaps(Rect o, double gap) =>
+      left < o.right + gap - 0.5 && o.left < right + gap - 0.5 && top < o.bottom + gap - 0.5 && o.top < bottom + gap - 0.5;
 }

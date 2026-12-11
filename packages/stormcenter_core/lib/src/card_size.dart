@@ -1,0 +1,98 @@
+import 'markdown.dart';
+import 'model.dart';
+
+/// Default size of an artifact card on a whiteboard.
+const cardWidth = 320.0;
+const cardHeight = 220.0;
+
+/// Widths a long document's card may grow to, to show it all.
+const fitWidths = [480.0, 640.0, 800.0, 1040.0, 1280.0];
+
+/// The size a card for document [a] needs to show it all: [cardWidth] wide
+/// and as tall as its text, or, when that would be over 1000 tall, the
+/// narrowest of [fitWidths] at which it is no taller than about 1.3 times
+/// its width (else the widest). Estimated, as [estimateCardHeight].
+(double, double) estimateCardSize(Artifact a) {
+  final h = estimateCardHeight(a, max: 2400);
+  if (h <= 1000) return (cardWidth, h);
+  (double, double)? last;
+  for (final w in fitWidths) {
+    last = (w, estimateCardHeight(a, width: w, max: 2400));
+    if (last.$2 <= w * 1.3) return last;
+  }
+  return last!;
+}
+
+/// The height a whiteboard card of [width] needs to show document [a]
+/// whole (as far as a card shows: its first 6000 characters), estimated
+/// from its text without drawing it, between [min] and [max]. The app
+/// measures exactly when it can; this serves where it cannot, such as the
+/// MCP server.
+double estimateCardHeight(Artifact a, {double width = cardWidth, double min = 120, double max = 900}) {
+  // Card text: Inter 14 px, lines 21.7 px, about 7.1 px a character. The
+  // text column loses the card's padding and the block-handle gutter.
+  const line = 21.7, char = 7.1;
+  final column = width - 40;
+  int lines(String text, double w, {double charWidth = char}) {
+    final perLine = (w / charWidth).floor().clamp(8, 400);
+    var n = 0;
+    for (final l in text.split('\n')) {
+      n += l.isEmpty ? 0 : (l.length / perLine).ceil();
+    }
+    return n < 1 ? 1 : n;
+  }
+
+  // Header: title (15 px, up to two lines), tag chips, padding.
+  final titleLines = lines(a.title, width - 60, charWidth: 8.2).clamp(1, 2);
+  var height = 18 + titleLines * 19.0 + (a.tags.isEmpty ? 0 : 30);
+
+  final body = a.body.length > 6000 ? a.body.substring(0, 6000) : a.body;
+  final doc = MarkdownDoc(body);
+  for (final b in doc.blocks) {
+    final text = _plain(doc.blockText(b));
+    height += 8 +
+        switch (b.type) {
+          BlockType.heading => lines(text, column, charWidth: b.level <= 2 ? 11 : 8.6) * (b.level <= 2 ? 27.0 : 22.0) + 4,
+          BlockType.listItem => lines(text, column - 18) * line,
+          BlockType.quote => lines(text, column - 16) * line,
+          BlockType.code => text.split('\n').length * 18.75 + 24,
+          BlockType.table => _tableHeight(text, column),
+          BlockType.rule => 17,
+          BlockType.embed => line,
+          BlockType.paragraph => lines(text, column) * line,
+        };
+  }
+  // The body's bottom padding.
+  height += 22;
+  return height.clamp(min, max).roundToDouble();
+}
+
+/// Rows of a markdown table, each as tall as its fullest cell.
+double _tableHeight(String text, double width) {
+  final rows = [
+    for (final l in text.split('\n'))
+      if (!RegExp(r'^\s*\|?\s*:?-+').hasMatch(l) && l.trim().isNotEmpty) l,
+  ];
+  if (rows.isEmpty) return 0;
+  final columns = rows.first.split('|').where((c) => c.trim().isNotEmpty).length.clamp(1, 12);
+  final cellWidth = width / columns - 16;
+  final perLine = (cellWidth / 7.1).floor().clamp(4, 200);
+  var height = 0.0;
+  for (final r in rows) {
+    var tallest = 1;
+    for (final c in r.split('|')) {
+      final n = (_plain(c).trim().length / perLine).ceil();
+      if (n > tallest) tallest = n;
+    }
+    height += tallest * 20 + 10;
+  }
+  return height;
+}
+
+/// Markdown reduced to the characters it shows.
+String _plain(String md) => md
+    .replaceAll(RegExp(r'^\s*(#{1,6}|[-*+]|\d+[.)]|>)\s+', multiLine: true), '')
+    .replaceAllMapped(RegExp(r'\[\[[a-z0-9]+(?:#[^|\]]*)?\|([^\]]*)\]\]'), (m) => m[1]!)
+    .replaceAllMapped(RegExp(r'\[([^\]]*)\]\([^)]*\)'), (m) => m[1]!)
+    .replaceAll(RegExp(r'\^[a-z0-9]{6}\b'), '')
+    .replaceAll(RegExp(r'[*_`]'), '');

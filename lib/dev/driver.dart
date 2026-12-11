@@ -6,10 +6,12 @@ import 'package:stormcenter_core/stormcenter_core.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../app/app_state.dart';
 import '../state/workspace.dart';
+import '../ui/board/board_canvas.dart';
 import '../ui/dialogs.dart';
 
 final screenshotKey = GlobalKey();
@@ -27,6 +29,19 @@ final screenshotKey = GlobalKey();
 /// `{"profileOpen": 40}` (opens that many artifacts and prints timings), `{"exit": true}`.
 Future<void> runDriver(String scriptPath, AppState app) async {
   final steps = (jsonDecode(File(scriptPath).readAsStringSync()) as List).cast<Map>();
+  // Framework errors (layout overflows, failed builds) and uncaught ones go
+  // to stderr too, where a driven run can see them.
+  final previous = FlutterError.onError;
+  String top(StackTrace? stack) => (stack?.toString() ?? '').split('\n').take(12).join('\n');
+  FlutterError.onError = (details) {
+    final context = details.context == null ? '' : ' (${details.context})';
+    stderr.writeln('driver: flutter error: ${details.exceptionAsString().split('\n').first}$context\n${top(details.stack)}');
+    previous?.call(details);
+  };
+  ui.PlatformDispatcher.instance.onError = (error, stack) {
+    stderr.writeln('driver: uncaught error: $error\n${top(stack)}');
+    return false;
+  };
   await Future<void>.delayed(const Duration(milliseconds: 800));
   for (final step in steps) {
     try {
@@ -82,6 +97,15 @@ Future<void> _run(Map<String, Object?> step, AppState app) async {
       if (what.startsWith('tag:')) {
         final a = ws.current!;
         ws.mutate(label: 'Tag', (p) => p.updateArtifact(id, tags: [...a.tags, what.substring(4)]));
+      } else if (what.startsWith('place:')) {
+        // Puts the artifact titled after "place:" on the open board.
+        final target = ws.project.artifacts.firstWhere((a) => a.title == what.substring(6));
+        ws.mutate(
+          label: 'Add to board',
+          (p) => p.placeOnBoard(id, [
+            BoardNode(id: '', type: BoardNodeType.artifact, artifact: target.id, x: 0, y: 450, w: 420, h: 300),
+          ]),
+        );
       }
     case {'panel': final String tab}:
       _ws(app).panelTab = PanelTab.values.byName(tab);
@@ -108,6 +132,27 @@ Future<void> _run(Map<String, Object?> step, AppState app) async {
       }
     case {'tap': final String text}:
       _tapText(text, index: (step['index'] as int?) ?? 0);
+    case {'tapTooltip': final String text}:
+      _tapText(text, index: (step['index'] as int?) ?? 0, byTooltip: true);
+    case {'shiftDragFrom': [final num x0, final num y0], 'to': [final num x1, final num y1]}:
+      // A shift-drag (marquee selection) between two window positions.
+      HardwareKeyboard.instance.handleKeyEvent(
+        const KeyDownEvent(physicalKey: PhysicalKeyboardKey.shiftLeft, logicalKey: LogicalKeyboardKey.shiftLeft, timeStamp: Duration.zero),
+      );
+      final binding = GestureBinding.instance;
+      final from = Offset(x0.toDouble(), y0.toDouble());
+      final to = Offset(x1.toDouble(), y1.toDouble());
+      binding.handlePointerEvent(PointerDownEvent(position: from, pointer: 9002, kind: PointerDeviceKind.mouse));
+      for (var i = 1; i <= 8; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 16));
+        binding.handlePointerEvent(
+          PointerMoveEvent(position: Offset.lerp(from, to, i / 8)!, delta: (to - from) / 8, pointer: 9002, kind: PointerDeviceKind.mouse, buttons: kPrimaryButton),
+        );
+      }
+      binding.handlePointerEvent(PointerUpEvent(position: to, pointer: 9002, kind: PointerDeviceKind.mouse));
+      HardwareKeyboard.instance.handleKeyEvent(
+        const KeyUpEvent(physicalKey: PhysicalKeyboardKey.shiftLeft, logicalKey: LogicalKeyboardKey.shiftLeft, timeStamp: Duration.zero),
+      );
     case {'dragFrom': [final num x0, final num y0], 'to': [final num x1, final num y1]}:
       // A mouse drag between two window positions, in small steps.
       final binding = GestureBinding.instance;
@@ -122,6 +167,65 @@ Future<void> _run(Map<String, Object?> step, AppState app) async {
         );
       }
       binding.handlePointerEvent(PointerUpEvent(position: to, pointer: 9001, kind: PointerDeviceKind.mouse));
+    case {'showCard': final String title}:
+      // Centres the open board on the card of the document titled so.
+      final ws = _ws(app);
+      BoardCanvasState? canvas;
+      void visit(Element e) {
+        if (e is StatefulElement && e.state is BoardCanvasState && (e.state as BoardCanvasState).widget.depth == 0) {
+          canvas = e.state as BoardCanvasState;
+        }
+        e.visitChildren(visit);
+      }
+      WidgetsBinding.instance.rootElement!.visitChildren(visit);
+      final c = canvas ?? (throw StateError('No board open'));
+      final board = ws.project.readBoard(c.widget.boardId);
+      final node = board.nodes.firstWhere(
+        (n) => ws.project.artifact(n.artifact ?? '')?.title.startsWith(title) ?? false,
+        orElse: () => throw StateError('No card "$title"'),
+      );
+      c.showNode(node.id, zoom: (step['zoom'] as num?)?.toDouble() ?? 1);
+    case {'tapAt': [final num x, final num y]}:
+      await _clickAt(Offset(x.toDouble(), y.toDouble()));
+    case {'doubleTapAt': [final num x, final num y]}:
+      final at = Offset(x.toDouble(), y.toDouble());
+      await _clickAt(at);
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      await _clickAt(at);
+    case {'scrollAt': [final num x, final num y], 'dy': final num dy}:
+      // A mouse wheel turn (negative dy zooms in on the boards).
+      GestureBinding.instance.handlePointerEvent(
+        PointerScrollEvent(position: Offset(x.toDouble(), y.toDouble()), scrollDelta: Offset(0, dy.toDouble())),
+      );
+    case {'zoomBench': [final num x, final num y], 'turns': final int turns}:
+      // Wheel turns in, then out, one per frame; reports frame times.
+      final timings = <ui.FrameTiming>[];
+      void collect(List<ui.FrameTiming> t) => timings.addAll(t);
+      SchedulerBinding.instance.addTimingsCallback(collect);
+      final at = Offset(x.toDouble(), y.toDouble());
+      for (var i = 0; i < turns * 2; i++) {
+        GestureBinding.instance.handlePointerEvent(
+          PointerScrollEvent(position: at, scrollDelta: Offset(0, i < turns ? -60 : 60)),
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 16));
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+      SchedulerBinding.instance.removeTimingsCallback(collect);
+      String stats(Iterable<Duration> ds) {
+        final ms = ds.map((d) => d.inMicroseconds / 1000).toList()..sort();
+        if (ms.isEmpty) return 'none';
+        final avg = ms.reduce((a, b) => a + b) / ms.length;
+        return 'avg ${avg.toStringAsFixed(1)} p90 ${ms[(ms.length * 0.9).floor().clamp(0, ms.length - 1)].toStringAsFixed(1)} '
+            'max ${ms.last.toStringAsFixed(1)} ms';
+      }
+      stderr.writeln('driver: zoomBench ${timings.length} frames; build ${stats(timings.map((t) => t.buildDuration))}; '
+          'raster ${stats(timings.map((t) => t.rasterDuration))}; total ${stats(timings.map((t) => t.totalSpan))}');
+    case {'hoverAt': [final num x, final num y]}:
+      GestureBinding.instance.handlePointerEvent(
+        PointerHoverEvent(position: Offset(x.toDouble(), y.toDouble()), kind: PointerDeviceKind.mouse),
+      );
+    case {'rightClickAt': [final num x, final num y]}:
+      await _clickAt(Offset(x.toDouble(), y.toDouble()), buttons: kSecondaryMouseButton);
     case {'rightClick': final String text}:
       _tapText(text, index: (step['index'] as int?) ?? 0, secondary: true);
     case {'profileOpen': final int count}:
@@ -157,15 +261,26 @@ BuildContext _innerContext(BuildContext navigatorContext) {
 
 /// Taps (or, with [secondary], right-clicks) the centre of the [index]th
 /// visible text containing [query].
-void _tapText(String query, {int index = 0, bool secondary = false}) {
+/// A primary mouse click at a window position.
+Future<void> _clickAt(Offset at, {int buttons = kPrimaryButton}) async {
+  final binding = GestureBinding.instance;
+  binding.handlePointerEvent(
+    PointerDownEvent(position: at, pointer: 9002, kind: PointerDeviceKind.mouse, buttons: buttons),
+  );
+  await Future<void>.delayed(const Duration(milliseconds: 30));
+  binding.handlePointerEvent(PointerUpEvent(position: at, pointer: 9002, kind: PointerDeviceKind.mouse));
+}
+
+void _tapText(String query, {int index = 0, bool secondary = false, bool byTooltip = false}) {
   final hits = <RenderBox>[];
   void visit(Element e) {
     final w = e.widget;
     final text = switch (w) {
       RichText() => w.text.toPlainText(),
+      Tooltip(:final message?) when byTooltip => message,
       _ => null,
     };
-    if (text != null && text.contains(query)) {
+    if (text != null && (byTooltip ? text == query : text.contains(query))) {
       final box = e.renderObject;
       if (box is RenderBox && box.hasSize && box.attached) hits.add(box);
     }

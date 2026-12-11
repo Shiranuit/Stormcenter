@@ -1,30 +1,50 @@
 /// A column of a Kanban board.
 ///
-/// A **plain** column lists its cards by hand. A **tied** column ([tag] set)
-/// shows every document carrying that tag; its [cards] only rank them, and
+/// A **plain** column lists its cards by hand. A **tied** column shows every
+/// document carrying a value: a tag ([field] `tags`), a status, a type, or
+/// a value of one of the project's fields. Its [cards] only rank them, and
 /// [Project.readKanban] fills in the actual members.
 class KanbanColumn {
-  KanbanColumn({required this.id, required this.title, this.tag, List<String>? cards})
-    : cards = cards ?? [];
+  KanbanColumn({required this.id, required this.title, String? tag, String? field, String? value, List<String>? cards})
+    : field = tag != null ? 'tags' : field,
+      value = tag ?? value,
+      cards = cards ?? [];
 
   final String id;
   String title;
 
-  /// The tag this column is tied to, or null for a plain column.
-  String? tag;
+  /// What the column is tied to: `tags`, `status`, `type` or a field's
+  /// key, with [value]; both null for a plain column.
+  String? field;
+  String? value;
+
+  /// The tag this column is tied to, if it is tied to a tag.
+  String? get tag => field == 'tags' ? value : null;
+  set tag(String? t) {
+    field = t == null ? null : 'tags';
+    value = t;
+  }
+
+  /// The tie written as in [KanbanColumnSpec]: `combat` for a tag,
+  /// `status:open` for anything else.
+  String? get tie => field == null ? null : (field == 'tags' ? value : '$field:$value');
 
   /// Plain: the cards. Tied: as read, the members in order; as stored, the
   /// ranking.
   final List<String> cards;
 
-  bool get isTied => tag != null;
+  bool get isTied => field != null && value != null;
 
   factory KanbanColumn.fromJson(Map<String, Object?> json) {
     final tag = json['tag'];
+    final field = json['field'];
+    final value = json['value'];
     return KanbanColumn(
       id: json['id'] as String,
       title: json['title'] as String? ?? '',
       tag: tag is String && tag.isNotEmpty ? tag : null,
+      field: field is String && field.isNotEmpty && value != null ? field : null,
+      value: field is String && value != null ? '$value' : null,
       cards: [
         for (final c in (json['cards'] as List? ?? json['order'] as List? ?? const [])) '$c',
       ],
@@ -34,34 +54,37 @@ class KanbanColumn {
   Map<String, Object?> toJson() => {
     'id': id,
     'title': title,
-    if (tag != null) ...{'tag': tag, 'order': cards} else 'cards': cards,
+    if (isTied) ...{
+      if (field == 'tags') 'tag': value else ...{'field': field, 'value': value},
+      'order': cards,
+    } else
+      'cards': cards,
   };
 }
 
 /// What a Kanban's tied columns draw from: documents in [folder] (at any
-/// depth) and/or carrying [tag]. Both null means the whole project.
+/// depth), carrying [tag], and of [type]. All null means the whole project.
 class KanbanScope {
-  const KanbanScope({this.folder, this.tag});
+  const KanbanScope({this.folder, this.tag, this.type});
   final String? folder;
   final String? tag;
+  final String? type;
 
-  bool get isEmpty => folder == null && tag == null;
+  bool get isEmpty => folder == null && tag == null && type == null;
 
   factory KanbanScope.fromJson(Object? json) {
     if (json is! Map) return const KanbanScope();
-    final folder = json['folder'];
-    final tag = json['tag'];
-    return KanbanScope(
-      folder: folder is String && folder.isNotEmpty ? folder : null,
-      tag: tag is String && tag.isNotEmpty ? tag : null,
-    );
+    String? text(Object? v) => v is String && v.isNotEmpty ? v : null;
+    return KanbanScope(folder: text(json['folder']), tag: text(json['tag']), type: text(json['type']));
   }
 
-  Map<String, Object?> toJson() => {'folder': ?folder, 'tag': ?tag};
+  Map<String, Object?> toJson() => {'folder': ?folder, 'tag': ?tag, 'type': ?type};
 }
 
 /// One column in [Project.setKanbanColumns]: an existing [id] (or title)
-/// keeps its cards; [tag] ties the column to a tag, null leaves it plain.
+/// keeps its cards; [tag] ties the column to a tag (`combat`), a status
+/// (`status:open`), a type (`type:idea`) or a field's value
+/// (`priority:P1`); null leaves it plain.
 typedef KanbanColumnSpec = ({String? id, String title, String? tag});
 
 /// How a new Kanban starts.
@@ -69,8 +92,8 @@ enum KanbanTemplate {
   /// Now / Next / Later, plain columns: priorities for this board only.
   priority,
 
-  /// Open / Answered / Decided, tied to the built-in tags, scoped to the
-  /// folder the Kanban is created in.
+  /// Open / Leaning / Answered: questions by status, scoped to the folder
+  /// the Kanban is created in.
   questions,
 
   /// A single plain column.

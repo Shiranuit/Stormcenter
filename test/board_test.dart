@@ -5,6 +5,7 @@ import 'package:stormcenter/app/settings.dart';
 import 'package:stormcenter/app/theme.dart';
 import 'package:stormcenter/state/workspace.dart';
 import 'package:stormcenter/ui/board/board_canvas.dart';
+import 'package:stormcenter/ui/document/document_view.dart';
 import 'package:stormcenter/ui/workspace_screen.dart';
 import 'package:stormcenter_core/stormcenter_core.dart';
 import 'package:flutter/gestures.dart';
@@ -39,7 +40,8 @@ void main() {
     tester.view.physicalSize = const Size(1600, 1000);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    ws = Workspace(project, onError: (m) => fail(m));
+    // Undo reports what it undid through onError: that is no failure.
+    ws = Workspace(project, onError: (m) => m.startsWith('Undid') ? null : fail(m));
     addTearDown(ws.dispose);
     // Identity view: world coordinates equal canvas coordinates.
     ws.boardViews[board.id] = const BoardViewport();
@@ -110,6 +112,200 @@ void main() {
     expect(find.text('related'), findsOneWidget, reason: 'relation type in the selection bar');
   });
 
+  testWidgets('Ctrl+G frames the selection; dragging the frame by its title moves what it holds', (tester) async {
+    final origin = await pumpBoard(tester);
+    await tester.tapAt(origin + const Offset(200, 150));
+    await tester.pumpAndSettle();
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.tapAt(origin + const Offset(600, 150));
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.pumpAndSettle();
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyG);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pumpAndSettle();
+
+    // The new frame's title is being edited.
+    await tester.enterText(find.byType(TextField).last, 'Pair');
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pumpAndSettle();
+    final frame = saved().nodes.singleWhere((n) => n.type == BoardNodeType.frame);
+    expect((frame.text, frame.x, frame.y, frame.w, frame.h), ('Pair', 60.0, -20.0, 720.0, 320.0));
+    expect(find.text('Pair'), findsOneWidget, reason: 'its title is drawn');
+
+    // Its title band (board y -20 to 60), clear of the tool palette.
+    await tester.dragFrom(origin + const Offset(700, 40), const Offset(0, 100));
+    await tester.pumpAndSettle();
+    expect([for (final n in saved().nodes) n.y], [80.0, 200.0, 200.0]);
+
+    ws.undo();
+    await tester.pumpAndSettle();
+    expect([for (final n in saved().nodes) n.y], [-20.0, 100.0, 100.0]);
+
+    // Inside the frame, away from its title, a drag pans instead.
+    await tester.dragFrom(origin + const Offset(400, 230), const Offset(0, 100));
+    await tester.pumpAndSettle();
+    expect([for (final n in saved().nodes) n.y], [-20.0, 100.0, 100.0]);
+  });
+
+  testWidgets('dragging a card out of a frame takes it out; dragging it back in puts it back', (tester) async {
+    final ids = [for (final n in saved().nodes) n.id];
+    final frame = project.frameNodes(board.id, ids, title: 'Pair');
+    final origin = await pumpBoard(tester);
+    BoardNode f() => saved().node(frame.id)!;
+    expect((f().x, f().w), (60.0, 720.0));
+
+    // Beta, dragged well below the frame, leaves it; the frame shrinks to Alpha.
+    await tester.dragFrom(origin + const Offset(600, 150), const Offset(0, 500));
+    await tester.pumpAndSettle();
+    expect(f().members, [ids[0]]);
+    expect((f().x, f().w), (60.0, 320.0));
+
+    // Dropped back on the frame, it joins again and the frame wraps both.
+    await tester.dragFrom(origin + const Offset(600, 650), const Offset(-380, -480));
+    await tester.pumpAndSettle();
+    expect(f().members, [ids[0], ids[1]]);
+    expect(f().h, greaterThan(320));
+  });
+
+  testWidgets('the group tool groups what it is dragged around, or drops an empty group', (tester) async {
+    final groupTool = find.byWidgetPredicate((w) => w is Tooltip && (w.message ?? '').startsWith('Group:'));
+    final origin = await pumpBoard(tester);
+    await tester.tap(groupTool);
+    await tester.pump();
+    final gesture = await tester.startGesture(origin + const Offset(80, 80), kind: PointerDeviceKind.mouse);
+    await gesture.moveTo(origin + const Offset(400, 200));
+    await gesture.moveTo(origin + const Offset(780, 320));
+    await gesture.up();
+    await tester.pumpAndSettle();
+    final frame = saved().nodes.singleWhere((n) => n.type == BoardNodeType.frame);
+    expect(frame.members, hasLength(2));
+    // Its title is being edited.
+    await tester.enterText(find.byType(TextField).last, 'Both');
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pumpAndSettle();
+    expect(saved().node(frame.id)!.text, 'Both');
+
+    // A click on empty space drops an empty group.
+    await tester.tap(groupTool);
+    await tester.pump();
+    await tester.tapAt(origin + const Offset(900, 700));
+    await tester.pumpAndSettle();
+    final frames = saved().nodes.where((n) => n.type == BoardNodeType.frame).toList();
+    expect(frames, hasLength(2));
+    final empty = frames.singleWhere((f) => f.id != frame.id);
+    expect(empty.members, isEmpty);
+    expect((empty.w, empty.h), (900.0, 600.0));
+  });
+
+  testWidgets('zoomed far out, a group is a tile with its name; double-click zooms back in', (tester) async {
+    final ids = [for (final n in saved().nodes) n.id];
+    project.frameNodes(board.id, ids, title: 'Pair');
+    await pumpBoard(tester);
+    final state = tester.state<BoardCanvasState>(find.byType(BoardCanvas).first);
+    final alpha = find.descendant(of: find.byType(BoardCanvas), matching: find.text('Alpha'));
+    expect(alpha, findsWidgets);
+
+    state.zoomBy(0.15);
+    await tester.pumpAndSettle();
+    expect(alpha, findsNothing, reason: 'its cards are not drawn');
+    expect(find.text('Pair'), findsOneWidget);
+    expect(find.text('2 cards'), findsOneWidget);
+
+    // A click anywhere on the tile picks the group; a double-click shows it.
+    final centre = tester.getCenter(find.text('Pair'));
+    await tester.tapAt(centre);
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.tapAt(centre);
+    await tester.pumpAndSettle();
+    expect(alpha, findsWidgets, reason: 'zoomed in on the group');
+  });
+
+  testWidgets('F follows a selected connector to the card it points to; Shift+F goes back', (tester) async {
+    final ids = [for (final n in saved().nodes) n.id];
+    project.connectOnBoard(board.id, ids[0], ids[1], relationType: 'expands');
+    final origin = await pumpBoard(tester);
+    final state = tester.state<BoardCanvasState>(find.byType(BoardCanvas).first);
+    // The connector runs between the cards' facing sides, at y 180.
+    await tester.tapAt(origin + const Offset(420, 180));
+    await tester.pump();
+    expect(find.textContaining('F: go to the card'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
+    await tester.pumpAndSettle();
+    expect(state.selection, {ids[1]});
+    // From a card with a single connector, F goes to its other end.
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
+    await tester.pumpAndSettle();
+    expect(state.selection, {ids[0]});
+  });
+
+  testWidgets('double-clicking a card opens it in a window over the board', (tester) async {
+    final origin = await pumpBoard(tester);
+    await tester.tapAt(origin + const Offset(200, 150));
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.tapAt(origin + const Offset(200, 150));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Open as the page'), findsOneWidget);
+    expect(ws.current?.id, board.id, reason: 'the board stays open beneath');
+
+    // A link followed inside the window opens there, with a way back.
+    ws.open(b.id);
+    await tester.pumpAndSettle();
+    expect(ws.current?.id, board.id);
+    expect(find.text('beta body', findRichText: true), findsNWidgets(2), reason: 'on its card and in the window');
+    await tester.tap(find.widgetWithText(TextButton, 'Alpha'));
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(TextButton, 'Alpha'), findsNothing);
+
+    // It can fill the window.
+    final small = tester.getSize(find.byType(DocumentView).last).width;
+    await tester.tap(find.byTooltip('Fill the window'));
+    await tester.pumpAndSettle();
+    expect(tester.getSize(find.byType(DocumentView).last).width, greaterThan(small));
+
+    // Clicking outside the window closes it.
+    await tester.tapAt(const Offset(5, 995));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Open as the page'), findsNothing);
+    expect(ws.current?.id, board.id);
+  });
+
+  testWidgets('a window can become the page', (tester) async {
+    final origin = await pumpBoard(tester);
+    await tester.tapAt(origin + const Offset(200, 150));
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.tapAt(origin + const Offset(200, 150));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Open as the page'));
+    await tester.pumpAndSettle();
+    expect(ws.current?.id, a.id);
+    expect(find.byTooltip('Open as the page'), findsNothing);
+    expect(ws.openInWindow, isNull);
+  });
+
+  testWidgets('hovering a tag on a card shows what it means; clicking it selects the card', (tester) async {
+    project.updateArtifact(a.id, tags: ['combat']);
+    project.setTagDescription('combat', 'Fights and weapons.');
+    await pumpBoard(tester);
+    final tag = find.descendant(of: find.byType(BoardCanvas).first, matching: find.text('#combat'));
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: Offset.zero);
+    addTearDown(mouse.removePointer);
+    await mouse.moveTo(tester.getCenter(tag));
+    await tester.pump(const Duration(milliseconds: 600));
+    await tester.pumpAndSettle();
+    expect(find.text('#combat: Fights and weapons.'), findsOneWidget);
+
+    await tester.tapAt(tester.getCenter(tag));
+    await tester.pumpAndSettle();
+    final state = tester.state<BoardCanvasState>(find.byType(BoardCanvas).first);
+    expect(state.selection, {saved().nodes.firstWhere((n) => n.artifact == a.id).id});
+  });
+
   testWidgets('delete removes the selected node, not the artifact', (tester) async {
     final origin = await pumpBoard(tester);
     await tester.tapAt(origin + const Offset(600, 150));
@@ -137,27 +333,36 @@ void main() {
   }
 
   testWidgets('cards show tags, a colour and their open threads', (tester) async {
+    // A status shows as a badge and leaves the colour to the topic.
     project.updateArtifact(a.id, tags: ['combat']);
+    project.setFields(a.id, type: ProjectSchema.idea, status: ProjectSchema.decided);
     project.comment(artifactId: a.id, author: 'user', body: 'Hmm');
     await pumpBoard(tester);
     expect(find.text('#combat'), findsOneWidget);
+    expect(find.text('Decided'), findsOneWidget);
+    expect(find.text('#decided'), findsNothing);
     expect(find.byTooltip('1 open comment thread'), findsOneWidget);
 
     // A colour set on the card overrides the tag's, and can be reset.
     final origin = tester.getTopLeft(find.byType(BoardCanvas).first);
     await tester.tapAt(origin + const Offset(200, 150));
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Colour from the first tag'));
+    await tester.tap(find.byTooltip('Colour from its tags'));
     await tester.pumpAndSettle();
     expect(saved().nodes.firstWhere((n) => n.artifact == a.id).color, isNull);
   });
 
-  testWidgets('right-click a card to tag it, ask about it, or comment on it', (tester) async {
+  testWidgets('right-click a card to set its status, ask about it, or comment on it', (tester) async {
     final origin = await pumpBoard(tester);
     await rightClick(tester, origin + const Offset(200, 150));
-    await tester.tap(find.text('Tag #parked'));
+    await tester.tap(find.text('Make it an idea'));
     await tester.pumpAndSettle();
-    expect(project.require(a.id).tags, ['parked']);
+    expect(project.require(a.id).status, ProjectSchema.proposal);
+    await rightClick(tester, origin + const Offset(200, 150));
+    expect(find.text('Mark as proposal'), findsNothing, reason: 'only moves away from where it is');
+    await tester.tap(find.text('Mark as parked'));
+    await tester.pumpAndSettle();
+    expect(project.require(a.id).status, ProjectSchema.parked);
 
     await rightClick(tester, origin + const Offset(200, 150));
     await tester.tap(find.text('Ask a question about it'));
