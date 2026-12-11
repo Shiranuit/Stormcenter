@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 import 'package:re_editor/re_editor.dart';
 
+import '../../app/app_state.dart';
 import '../board/board_screen.dart';
 import '../editor/markdown_editor.dart';
 import '../kanban/kanban_screen.dart';
@@ -84,7 +85,7 @@ class _DocumentViewState extends State<DocumentView> {
         padding: const EdgeInsets.fromLTRB(16, 0, 24, 16),
         child: Center(
           child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 820),
+            constraints: BoxConstraints(maxWidth: AppScope.pageLayout(context).full ? double.infinity : 820),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -426,6 +427,7 @@ class _HeaderState extends State<_Header> {
                 label: widget.sourceMode ? 'Done' : 'Source',
                 onPressed: widget.onToggleSource,
               ),
+              if (a.kind == ArtifactKind.document) const PageLayoutButton(),
               FutureBuilder<String?>(
                 future: vsCodeCommand,
                 builder: (context, snap) {
@@ -441,10 +443,57 @@ class _HeaderState extends State<_Header> {
               ),
             ],
           ),
-          if (FieldsPanel.shows(ws.project.schema, a)) FieldsPanel(artifact: a),
+          if (FieldsPanel.shows(ws.project.schema, a) && !AppScope.pageLayout(context).panel) FieldsPanel(artifact: a),
           const SizedBox(height: 10),
           const Divider(),
         ],
+      ),
+    );
+  }
+}
+
+/// A document page's layout: its properties in the page or in the side
+/// panel, and a reading column or the page's whole width. For every
+/// document, kept between sessions.
+class PageLayoutButton extends StatelessWidget {
+  const PageLayoutButton({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final layout = AppScope.pageLayout(context);
+    final scheme = Theme.of(context).colorScheme;
+    PopupMenuItem<String> item(String value, String label, bool on) => CheckedPopupMenuItem(
+      value: value,
+      checked: on,
+      height: 34,
+      child: Text(label),
+    );
+    return PopupMenuButton<String>(
+      tooltip: 'Page layout',
+      position: PopupMenuPosition.under,
+      onSelected: (v) {
+        final app = AppScope.read(context);
+        switch (v) {
+          case 'panel':
+            app.setPageLayout(propertiesInPanel: !layout.panel);
+          case 'full':
+            app.setPageLayout(fullWidth: !layout.full);
+        }
+      },
+      itemBuilder: (_) => [
+        item('panel', 'Properties in the side panel', layout.panel),
+        item('full', 'Full width', layout.full),
+      ],
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.view_sidebar_outlined, size: 16, color: scheme.onSurfaceVariant),
+            const SizedBox(width: 6),
+            Text('Layout', style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant)),
+          ],
+        ),
       ),
     );
   }

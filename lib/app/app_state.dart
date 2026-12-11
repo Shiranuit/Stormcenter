@@ -48,6 +48,13 @@ class AppState extends ChangeNotifier {
 
   void close() => _replace(null);
 
+  /// Where documents show their properties, and how wide they are (see
+  /// [Settings.propertiesInPanel], [Settings.fullWidth]).
+  void setPageLayout({bool? propertiesInPanel, bool? fullWidth}) {
+    settings.setLayout(propertiesInPanel: propertiesInPanel, fullWidth: fullWidth);
+    notifyListeners();
+  }
+
   void _replace(Workspace? next) {
     final old = _workspace;
     _workspace = next;
@@ -65,6 +72,14 @@ class AppScope extends InheritedNotifier<AppState> {
 
   static AppState read(BuildContext context) =>
       context.getInheritedWidgetOfExactType<AppScope>()!.notifier!;
+
+  /// Where documents show their properties and how wide they are (the
+  /// defaults outside an app, as in tests); rebuilds [context] when they
+  /// change.
+  static ({bool panel, bool full}) pageLayout(BuildContext context) {
+    final app = context.dependOnInheritedWidgetOfExactType<AppScope>()?.notifier;
+    return (panel: app?.settings.propertiesInPanel ?? false, full: app?.settings.fullWidth ?? false);
+  }
 }
 
 Future<void> openProjectFlow(BuildContext context) async {

@@ -2,7 +2,9 @@ import 'package:stormcenter_core/stormcenter_core.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../app/app_state.dart';
 import '../state/workspace.dart';
+import 'fields.dart';
 import 'dialogs.dart';
 import 'document/markdown_view.dart';
 import 'style.dart';
@@ -41,6 +43,22 @@ class RelationsPanel extends StatelessWidget {
       child: ListView(
         padding: const EdgeInsets.fromLTRB(12, 10, 12, 24),
         children: [
+          // The document's type, status and fields, when the page layout
+          // puts them here rather than at the top of the page.
+          if (AppScope.pageLayout(context).panel && FieldsPanel.shows(ws.project.schema, a)) ...[
+            _SectionTitle(
+              'Properties',
+              action: IconButton(
+                tooltip: 'Show them at the top of the page',
+                iconSize: 18,
+                visualDensity: VisualDensity.compact,
+                icon: const Icon(Icons.vertical_align_top_rounded),
+                onPressed: () => AppScope.read(context).setPageLayout(propertiesInPanel: false),
+              ),
+            ),
+            FieldsPanel(artifact: a),
+            const SizedBox(height: 18),
+          ],
           _SectionTitle(
             'Relations',
             count: relations.length,
