@@ -17,6 +17,8 @@ import '../document/markdown_view.dart';
 import '../style.dart';
 import '../clipped_text.dart';
 
+part 'kanban_views_ui.dart';
+
 const _columnWidth = kanbanColumnWidth;
 
 /// A Kanban board: columns of cards, each card an artifact. Order within a
@@ -33,7 +35,7 @@ double kanbanFitScale(Kanban kanban, double width) {
   return natural <= 0 || !width.isFinite ? 1.0 : math.min(1.0, width / natural);
 }
 
-class KanbanScreen extends StatelessWidget {
+class KanbanScreen extends StatefulWidget {
   const KanbanScreen({super.key, required this.kanbanId, this.inPlace = false});
   final String kanbanId;
 
@@ -42,14 +44,65 @@ class KanbanScreen extends StatelessWidget {
   final bool inPlace;
 
   @override
+  State<KanbanScreen> createState() => _KanbanScreenState();
+}
+
+class _KanbanScreenState extends State<KanbanScreen> {
+  String get kanbanId => widget.kanbanId;
+  bool get inPlace => widget.inPlace;
+
+  @override
   Widget build(BuildContext context) {
     final ws = WorkspaceScope.of(context);
     final scheme = Theme.of(context).colorScheme;
     final Kanban kanban;
+    final KanbanView view;
+    final ViewGroups resolved;
     try {
       kanban = ws.project.readKanban(kanbanId);
+      view = kanban.view(ws.kanbanViews[kanbanId] ?? '') ?? kanban.views.firstOrNull ?? KanbanViews.columnsView();
+      resolved = ws.project.resolveViewOf(kanbanId, kanban, view);
     } on ProjectException catch (e) {
       return Center(child: Text(e.message));
+    }
+    // The Kanban's own columns, as they are (filtered, sorted): the full
+    // column tools (rename, tie, add a card). Otherwise groups of a view.
+    final plain = view.layout == KanbanLayout.board && view.group == null && view.subgroup == null && view.source == KanbanSource.board;
+    final Widget body;
+    if (!plain) {
+      body = view.layout == KanbanLayout.board
+          ? _ViewBoard(kanbanId: kanbanId, kanban: kanban, resolved: resolved)
+          : _ViewRows(kanbanId: kanbanId, kanban: kanban, resolved: resolved);
+    } else {
+      final shown = {for (final g in resolved.groups) g.key: g.cards};
+      final filtered = view.filter.trim().isNotEmpty || view.sort.isNotEmpty;
+      body = _ColumnsScroll(
+        pan: !inPlace,
+        padding: inPlace ? 10 : 14,
+        children: [
+          for (final column in kanban.columns)
+            if (shown[column.id] case final cards?)
+              _Column(
+                key: ValueKey(column.id),
+                kanbanId: kanbanId,
+                kanban: kanban,
+                column: column,
+                shown: filtered ? cards : null,
+                properties: view.properties.isEmpty ? null : view.properties,
+              ),
+          Padding(
+            padding: const EdgeInsets.only(left: 4),
+            child: Align(
+              alignment: Alignment.topLeft,
+              child: OutlinedButton.icon(
+                onPressed: () => addColumn(context, kanbanId, kanban, after: kanban.columns.length),
+                icon: const Icon(Icons.add_rounded, size: 18),
+                label: const Text('Add column'),
+              ),
+            ),
+          ),
+        ],
+      );
     }
 
     return ColoredBox(
@@ -57,28 +110,20 @@ class KanbanScreen extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (!inPlace) _ScopeBar(kanbanId: kanbanId, kanban: kanban),
-          Expanded(
-            child: _ColumnsScroll(
-              pan: !inPlace,
-              padding: inPlace ? 10 : 14,
-              children: [
-                for (final column in kanban.columns)
-                  _Column(key: ValueKey(column.id), kanbanId: kanbanId, kanban: kanban, column: column),
-                Padding(
-                  padding: const EdgeInsets.only(left: 4),
-                  child: Align(
-                    alignment: Alignment.topLeft,
-                    child: OutlinedButton.icon(
-                      onPressed: () => addColumn(context, kanbanId, kanban, after: kanban.columns.length),
-                      icon: const Icon(Icons.add_rounded, size: 18),
-                      label: const Text('Add column'),
-                    ),
-                  ),
-                ),
-              ],
+          if (!inPlace) ...[
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 6, 16, 0),
+              child: _ViewTabs(
+                kanbanId: kanbanId,
+                kanban: kanban,
+                current: view,
+                onSelect: (id) => setState(() => ws.kanbanViews[kanbanId] = id),
+              ),
             ),
-          ),
+            _ScopeBar(kanbanId: kanbanId, kanban: kanban),
+            _ViewBar(kanbanId: kanbanId, kanban: kanban, view: view),
+          ],
+          Expanded(child: body),
         ],
       ),
     );
@@ -425,11 +470,18 @@ class _Pill extends StatelessWidget {
 }
 
 class _Column extends StatefulWidget {
-  const _Column({super.key, required this.kanbanId, required this.kanban, required this.column});
+  const _Column({super.key, required this.kanbanId, required this.kanban, required this.column, this.shown, this.properties});
 
   final String kanbanId;
   final Kanban kanban;
   final KanbanColumn column;
+
+  /// The cards a view shows of it (filtered, sorted); null for all, in
+  /// the column's order.
+  final List<String>? shown;
+
+  /// The properties a view's cards show; null for the usual badges.
+  final List<String>? properties;
 
   @override
   State<_Column> createState() => _ColumnState();
@@ -443,6 +495,12 @@ class _ColumnState extends State<_Column> {
 
   void _drop(String artifactId, int? index) {
     setState(() => _dropAt = null);
+    // Shown filtered or sorted: land before the card shown there.
+    if (widget.shown case final shown? when index != null) {
+      final before = index < shown.length ? shown[index] : null;
+      final at = before == null ? -1 : column.cards.indexOf(before);
+      index = at < 0 ? null : at;
+    }
     final ws = WorkspaceScope.read(context);
     final already = widget.kanban.columnOf(artifactId) != null;
     ws.mutate(
@@ -592,7 +650,7 @@ class _ColumnState extends State<_Column> {
   Widget build(BuildContext context) {
     final ws = WorkspaceScope.of(context);
     final scheme = Theme.of(context).colorScheme;
-    final cards = [for (final id in column.cards) ?ws.project.artifact(id)];
+    final cards = [for (final id in widget.shown ?? column.cards) ?ws.project.artifact(id)];
 
     return Container(
       width: _columnWidth,
@@ -658,7 +716,15 @@ class _ColumnState extends State<_Column> {
                   padding: const EdgeInsets.fromLTRB(8, 4, 8, 8),
                   children: [
                     for (var i = 0; i < cards.length; i++)
-                      _slot(i, _Card(kanbanId: widget.kanbanId, artifact: cards[i], column: column.isTied ? column : null)),
+                      _slot(
+                        i,
+                        _Card(
+                          kanbanId: widget.kanbanId,
+                          artifact: cards[i],
+                          column: column.isTied ? column : null,
+                          properties: widget.properties,
+                        ),
+                      ),
                     _slot(
                       cards.length,
                       Padding(
@@ -700,9 +766,24 @@ class _ColumnState extends State<_Column> {
 }
 
 class _Card extends StatelessWidget {
-  const _Card({required this.kanbanId, required this.artifact, this.column, this.interactive = true});
+  const _Card({
+    super.key,
+    required this.kanbanId,
+    required this.artifact,
+    this.column,
+    this.interactive = true,
+    this.properties,
+    this.dragData,
+  });
   final String kanbanId;
   final Artifact artifact;
+
+  /// The properties a view shows on its cards, in place of the usual
+  /// folder, tags and badges; null for those.
+  final List<String>? properties;
+
+  /// What a drag carries: the artifact's id, or where in a view it is.
+  final Object? dragData;
 
   /// False for a picture of the card (a Kanban drawn on a whiteboard):
   /// it can't be clicked or dragged.
@@ -875,7 +956,15 @@ class _Card extends StatelessWidget {
                     style: TextStyle(fontSize: 12, height: 1.35, color: scheme.onSurfaceVariant),
                   ),
                 ),
-              if (parent != null || tags.isNotEmpty || badges.isNotEmpty || children > 0 || threads > 0)
+              if (properties case final keys?)
+                if ([for (final k in keys) ?_propertyValue(context, ws.project, artifact, k)] case final shown when shown.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: Wrap(spacing: 8, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: shown),
+                  )
+                else
+                  const SizedBox.shrink()
+              else if (parent != null || tags.isNotEmpty || badges.isNotEmpty || children > 0 || threads > 0)
                 Padding(
                   padding: const EdgeInsets.only(top: 6),
                   child: Wrap(
@@ -905,8 +994,8 @@ class _Card extends StatelessWidget {
     if (!interactive) return Padding(padding: const EdgeInsets.only(bottom: 6), child: card);
     return Padding(
       padding: const EdgeInsets.only(bottom: 6),
-      child: Draggable<String>(
-        data: artifact.id,
+      child: Draggable<Object>(
+        data: dragData ?? artifact.id,
         feedback: SizedBox(
           width: _columnWidth - 16,
           child: Material(

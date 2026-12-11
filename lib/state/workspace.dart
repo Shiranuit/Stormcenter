@@ -121,6 +121,9 @@ class Workspace extends ChangeNotifier {
   /// Last viewport of each board this session (pan offset and zoom).
   final boardViews = <String, BoardViewport>{};
 
+  /// The view shown of each Kanban this session, by its id.
+  final kanbanViews = <String, String>{};
+
   /// The sides of the next polygon drawn on a board: the last chosen.
   int polygonSides = BoardNode.defaultSides;
 

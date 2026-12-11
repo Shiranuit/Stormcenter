@@ -372,15 +372,16 @@ extension KanbanViews on Project {
 
   /// Adds view [view] to Kanban [kanbanId], or replaces the one of its id.
   /// The first view added to a Kanban without views keeps its columns as a
-  /// view before it, so nothing is lost from sight.
-  KanbanView saveKanbanView(String kanbanId, KanbanView view) {
+  /// view before it, so nothing is lost from sight, unless [keepColumns] is
+  /// false (the columns themselves being changed into the view).
+  KanbanView saveKanbanView(String kanbanId, KanbanView view, {bool keepColumns = true}) {
     if (view.id.isEmpty) throw ProjectException('A view needs an id');
     final kanban = readKanban(kanbanId);
     final at = kanban.views.indexWhere((v) => v.id == view.id);
     if (at >= 0) {
       kanban.views[at] = view;
     } else {
-      if (kanban.views.isEmpty && view.group != null) kanban.views.add(KanbanView(id: 'v${newId(5)}', name: 'Columns'));
+      if (keepColumns && kanban.views.isEmpty && view.group != null) kanban.views.add(KanbanView(id: 'v${newId(5)}', name: 'Columns'));
       kanban.views.add(view);
     }
     writeKanban(kanbanId, kanban);
