@@ -27,8 +27,8 @@ How the project works:
 2. One idea per document, with a specific title. Folders are only storage by topic; documents never contain documents.
 3. Documents connect through typed relations (expands, depends-on, contradicts, alternative-to, example-of, related) and inline [[id|label]] links.
 4. A document has a type (idea, question, or one the project defines) and a status from its type: a question is open, leaning or answered; an idea is a proposal, favoured, decided, parked or dropped. Statuses change by the type's transitions (set_fields); fields hold the rest (priority, milestone...): list_fields. Templates (list_templates) are the skeletons documents start from.
-5. A question is its own document, made with ask_question, with about set to the document (and block) it came from: that links it, files it beside it and lists it there.
-6. A question's answer is written in the question's own document (answer_question with answer, or edit_body then answer_question). shapes links the decision or idea the answer shaped.
+5. A question is its own document, made with create_artifact and about set to the document (and block) it came from: that links it, files it beside it and lists it there.
+6. A question's answer is written in the question's own document under ## Answer (edit_body), then set_fields moves it to answered; a link of type shapes joins it to the decision or idea the answer shaped.
 7. Tags are free labels; anything with a fixed set of values belongs in a field. delete_artifact moves to the project's trash; status dropped keeps a rejected idea visible instead.
 8. The app renders [[id|Title]] as links, in replies too. Comments written through these tools are attributed to claude.''';
 
@@ -101,7 +101,7 @@ Brainstorm in the Stormcenter project about: ${arg('topic')}
 0. Read guide topics brainstorming, links, questions and whiteboards first, and follow them closely: quality matters more than quantity.
 1. First find what the project already says about it (search, read the closest documents and their relations), so you build on it instead of repeating it.
 2. Write a few new ideas, one per document, in the folder where the topic belongs (create a folder if there is none). Link each to what it expands, depends on or contradicts.
-3. Record the open questions this raises with ask_question, linked to what they are about.
+3. Record the open questions this raises as questions (create_artifact with about), linked to what they are about.
 4. Lay it out on a whiteboard (reuse the topic's board if it has one): the existing documents involved and the new ones, grouped and connected.
 5. End with a short summary: what you added, as [[id|Title]], and which questions need me.''',
     ),
@@ -146,7 +146,7 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
 0. Read guide topics code and questions first, and follow them.
 1. Find the design documents about it (search, then read them and their relations) and the code that implements it.
 2. List where they differ: behaviour the design describes that the code lacks, behaviour the code has that the design never mentions, and values or rules that disagree.
-3. For each difference, record a question with ask_question about the design document (or the block) concerned, saying what the code does and what the design says. Do not edit the design documents or the code.
+3. For each difference, record a question (create_artifact with about) about the design document (or the block) concerned, saying what the code does and what the design says. Do not edit the design documents or the code.
 4. Summarise what you found, with the questions as [[id|Title]].''',
     ),
   ];
@@ -328,7 +328,12 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
             'web page (kind web with url: shown live in the app on Windows, '
             'as a link card elsewhere; place it on boards and embed it like '
             'any document). '
-            'For an open question use ask_question instead. A document can '
+            'An open question is a document of type question with about set '
+            'to the document (about_anchor: the block) it was raised in: it '
+            'is linked to it (relation questions) and filed in its folder '
+            'unless parent says otherwise (parent "Questions" takes the '
+            'Questions folder nearest it). Always set about for a question '
+            '(see guide questions). A document can '
             'get a type (its status starts at the type\'s first unless given) '
             'and field values (see list_fields), and start from a template '
             '(list_templates): it fills in the type, status, tags, fields and '
@@ -345,7 +350,7 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
             ),
             'url': Schema.string(description: 'For kind web: the page address (http or https).'),
             'parent': Schema.string(
-              description: 'Folder id; omit for top level.',
+              description: 'Folder id, title or path of titles (World/Questions); omit for top level.',
             ),
             'after': Schema.string(
               description: 'Sibling id to place it after; default last.',
@@ -355,6 +360,8 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
             'type': Schema.string(description: 'idea, question, or a type of the project (list_fields).'),
             'status': Schema.string(description: 'One of the type\'s statuses; default its first.'),
             'fields': Schema.object(description: 'Field values by key, e.g. {"priority": "P1"}.'),
+            'about': Schema.string(description: 'A question: the artifact id it is about (type defaults to question).'),
+            'about_anchor': Schema.string(description: 'A question: the block anchor within about.'),
             'template': Schema.string(
               description:
                   'A document: a template key (list_templates). A Kanban: '
@@ -637,7 +644,7 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
         inputSchema: Schema.object(
           properties: {
             'id': Schema.string(),
-            'parent': Schema.string(description: 'Folder id.'),
+            'parent': Schema.string(description: 'Folder id, title or path of titles (World/Questions); omit for the top level.'),
             'after': Schema.string(),
             'first': Schema.bool(),
           },
@@ -706,7 +713,7 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
               description: 'Absolute path on this machine.',
             ),
             'svg': Schema.string(description: 'SVG source (<svg ...>...</svg>), instead of path.'),
-            'parent': Schema.string(description: 'Folder id.'),
+            'parent': Schema.string(description: 'Folder id, title or path of titles (World/Sources).'),
             'title': Schema.string(),
           },
         ),
@@ -732,7 +739,7 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
             'source': Schema.string(description: 'The Mermaid flowchart text.'),
             'board': Schema.string(description: 'Board id to draw on; omit for a new board.'),
             'title': Schema.string(),
-            'parent': Schema.string(description: 'Folder id, for a new board.'),
+            'parent': Schema.string(description: 'Folder id, title or path of titles, for a new board.'),
             'x': Schema.num(),
             'y': Schema.num(),
           },
@@ -880,70 +887,6 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
         annotations: ToolAnnotations(readOnlyHint: true),
       ),
       _listThreads,
-    ),
-    (
-      Tool(
-        name: 'ask_question',
-        description:
-            'Records an open question as its own document (type question, '
-            'status open), '
-            'linked (type questions) to the document or block it is about. '
-            'It goes in that document\'s folder unless parent says otherwise: '
-            'a folder id, or a folder\'s title, taken nearest the document '
-            '(parent "Questions" files it in the Questions folder of its own '
-            'section). '
-            'Always set about to where the question was raised. The only way '
-            'to create a question (see guide questions).',
-        inputSchema: Schema.object(
-          properties: {
-            'question': Schema.string(description: 'The question, as its title.'),
-            'about': Schema.string(description: 'Artifact id it is about.'),
-            'about_anchor': Schema.string(description: 'Block anchor within it.'),
-            'details': Schema.string(description: 'Markdown body.'),
-            'parent': Schema.string(
-              description: 'Folder id, or a folder title (the one nearest the document asked about); "" for the top level.',
-            ),
-          },
-          required: ['question'],
-        ),
-      ),
-      _ask,
-    ),
-    (
-      Tool(
-        name: 'answer_question',
-        description:
-            'Moves a question to status answered. The '
-            'answer belongs in the question\'s own document: pass it as answer '
-            '(written under "## Answer"), or write it with edit_body first and '
-            'omit answer. shapes links a document the answer shaped (the '
-            'decision it led to, or the idea it changed): question shapes '
-            'document. Without either, the question must already hold its '
-            'answer.',
-        inputSchema: Schema.object(
-          properties: {
-            'id': Schema.string(description: 'The question.'),
-            'answer': Schema.string(description: 'Markdown, added under "## Answer".'),
-            'shapes': Schema.combined(
-              anyOf: [Schema.string(), Schema.list(items: Schema.string())],
-              description: 'Id of a document the answer shaped, or a list of them.',
-            ),
-          },
-          required: ['id'],
-        ),
-      ),
-      _answer,
-    ),
-    (
-      Tool(
-        name: 'reopen_question',
-        description: 'Opens an answered question again; what it shaped stays linked.',
-        inputSchema: Schema.object(
-          properties: {'id': Schema.string()},
-          required: ['id'],
-        ),
-      ),
-      _reopen,
     ),
     (
       Tool(
@@ -1986,9 +1929,31 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
         'kind must be folder, document, board, kanban or web (use import_file for media)',
       );
     }
-    final parent = _optString(args, 'parent');
+    final aboutId = _optString(args, 'about');
+    final parent = aboutId != null && !args.containsKey('parent')
+        ? project.require(aboutId).parent
+        : _folderArg(args, near: aboutId);
     final kanban = kindName == 'kanban';
     final template = _optString(args, 'template');
+    if (aboutId != null) {
+      // A question about a document (or block): linked to it.
+      final type = _optString(args, 'type') ?? ProjectSchema.question;
+      if (kindName != 'document' || type != ProjectSchema.question) {
+        throw _ArgumentError('about is for a question: a document of type question');
+      }
+      var q = project.ask(
+        _string(args, 'title'),
+        about: Endpoint(aboutId, _optAnchor(args, 'about_anchor')),
+        details: _optString(args, 'body') ?? '',
+        parent: parent,
+        template: template,
+        tags: _optStrings(args, 'tags')?.map(Project.normalizeTag).toList(),
+        fields: _optMap(args, 'fields'),
+        status: _optString(args, 'status'),
+      );
+      if (_optString(args, 'after') case final after?) q = project.moveArtifact(q.id, parent: parent, after: after);
+      return _text('Created ${_line(q)}, a question about ${_line(project.require(aboutId)).substring(2)}${_brokenLinks(q)}');
+    }
     var a = project.createArtifact(
       title: _string(args, 'title'),
       kind: ArtifactKind.parse(kindName),
@@ -2268,7 +2233,7 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
   CallToolResult _move(Map<String, Object?> args) {
     final a = project.moveArtifact(
       _string(args, 'id'),
-      parent: _optString(args, 'parent'),
+      parent: _folderArg(args, near: _string(args, 'id')),
       after: _optString(args, 'after'),
       first: args['first'] == true,
     );
@@ -2320,7 +2285,7 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
       try {
         final name = title.replaceAll(RegExp(r'[^\w\- ]+'), '').trim();
         final file = File(p.join(dir.path, '${name.isEmpty ? 'drawing' : name}.svg'))..writeAsStringSync(svg);
-        final a = project.importFile(file.path, parent: _optString(args, 'parent'), title: title);
+        final a = project.importFile(file.path, parent: _folderArg(args), title: title);
         return _text('Imported ${_line(a)}');
       } finally {
         dir.deleteSync(recursive: true);
@@ -2328,7 +2293,7 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
     }
     final a = project.importFile(
       _string(args, 'path'),
-      parent: _optString(args, 'parent'),
+      parent: _folderArg(args),
       title: _optString(args, 'title'),
     );
     return _text('Imported ${_line(a)}');
@@ -2340,7 +2305,7 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
     final b = StringBuffer();
     List<String> skipped;
     if (boardId == null) {
-      final made = project.importMermaid(source, title: _optString(args, 'title'), parent: _optString(args, 'parent'));
+      final made = project.importMermaid(source, title: _optString(args, 'title'), parent: _folderArg(args));
       final board = project.readBoard(made.board.id);
       b.write('Made ${_line(made.board)}: ${board.nodes.length} nodes, ${board.edges.length} lines.');
       skipped = made.skipped;
@@ -2503,12 +2468,46 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
     return _text(b.toString());
   }
 
-  /// The folder [idOrTitle] names: an id, else the folder of that title
-  /// nearest artifact [near]: in its folder, else in the folders above it,
-  /// closest first; else the only one of that title.
+  /// The folder a `parent` argument names, near artifact [near] (see
+  /// [_nearestFolder]); null or "" for the top level.
+  String? _folderArg(Map<String, Object?> args, {String key = 'parent', String? near}) {
+    final v = _optString(args, key);
+    return v == null || v.trim().isEmpty ? null : _nearestFolder(v, near);
+  }
+
+  /// The folder [idOrTitle] names: an id; a path of titles from the top
+  /// level (`Voxel engine/Questions`), or from the folder its first title
+  /// names; else the folder of that title nearest artifact [near]: in its
+  /// folder, else in the folders above it, closest first; else the only
+  /// one of that title.
   String _nearestFolder(String idOrTitle, String? near) {
     if (project.artifact(idOrTitle) case final a? when a.kind == ArtifactKind.folder) return a.id;
     final low = idOrTitle.trim().toLowerCase();
+    final steps = idOrTitle.split(RegExp(r'\s*(?:/|>)\s*')).where((x) => x.trim().isNotEmpty).toList();
+    final exact = project.artifacts.any((a) => a.kind == ArtifactKind.folder && a.title.toLowerCase() == low);
+    if (steps.length > 1 && !exact) {
+      // The first step: at the top level if there is one, else as a title.
+      final first = steps.first.toLowerCase();
+      final top = project.artifacts
+          .where((a) => a.kind == ArtifactKind.folder && a.parent == null && a.title.toLowerCase() == first)
+          .firstOrNull;
+      var at = top?.id ?? _nearestFolder(steps.first, near);
+      for (final step in steps.skip(1)) {
+        final child = project.artifacts
+            .where((a) => a.kind == ArtifactKind.folder && a.parent == at && a.title.toLowerCase() == step.toLowerCase())
+            .firstOrNull;
+        if (child == null) {
+          final there = project.artifacts
+              .where((a) => a.kind == ArtifactKind.folder && a.parent == at)
+              .map((a) => a.title);
+          throw ProjectException(
+            'No folder "$step" in "${project.require(at).title}"${there.isEmpty ? '' : ' (it holds ${there.join(', ')})'}',
+          );
+        }
+        at = child.id;
+      }
+      return at;
+    }
     final named = [
       for (final a in project.artifacts)
         if (a.kind == ArtifactKind.folder && a.title.toLowerCase() == low) a,
@@ -2526,45 +2525,6 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
       named.isEmpty ? 'No folder "$idOrTitle"' : '${named.length} folders are titled "$idOrTitle": give its id, or about',
     );
   }
-
-  CallToolResult _ask(Map<String, Object?> args) {
-    final aboutId = _optString(args, 'about');
-    final about = aboutId == null
-        ? null
-        : Endpoint(aboutId, _optAnchor(args, 'about_anchor'));
-    final parentArg = args['parent'];
-    final parent = parentArg is String
-        ? (parentArg.isEmpty ? null : _nearestFolder(parentArg, aboutId))
-        : (aboutId == null ? null : project.require(aboutId).parent);
-    final q = project.ask(
-      _string(args, 'question'),
-      about: about,
-      details: _optString(args, 'details') ?? '',
-      parent: parent,
-    );
-    return _text('Asked ${_line(q)}');
-  }
-
-  CallToolResult _answer(Map<String, Object?> args) {
-    final shapes = switch (args['shapes']) {
-      final String one => [one],
-      final List many => many.whereType<String>().toList(),
-      _ => const <String>[],
-    };
-    final q = project.answer(
-      _string(args, 'id'),
-      text: _optString(args, 'answer'),
-      shapes: shapes.firstOrNull,
-    );
-    // The first is linked by answer; the others the same way.
-    for (final other in shapes.skip(1)) {
-      project.link(Endpoint(q.id), Endpoint(other), type: Project.shapesRelation);
-    }
-    return _text('Answered ${_line(q)}${shapes.length > 1 ? ' (shapes ${shapes.join(', ')})' : ''}');
-  }
-
-  CallToolResult _reopen(Map<String, Object?> args) =>
-      _text('Reopened ${_line(project.reopen(_string(args, 'id')))}');
 
   CallToolResult _listTags(Map<String, Object?> args) {
     final counts = project.tagCounts();
