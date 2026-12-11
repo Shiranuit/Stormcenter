@@ -22,8 +22,9 @@ The MCP `guide` tool explains each tool. This skill says how to use them well, a
 
 1. `project_overview` and `get_tree`: the sections, boards, Kanbans, and how many questions and ideas sit in each status.
 2. `list_fields`, `list_tags`, `list_templates`, and the Glossary document if there is one: the project's vocabulary. Reuse it, and never coin a second name for something that already has one.
-3. Before adding to a topic, `search` it with several wordings, then read the closest documents with `list_relations`. An idea already there is extended or linked, never written twice.
+3. Before adding to a topic, `search` it with several wordings, then read the closest documents with `list_relations`. An idea already there is extended or linked, never written twice. Search syntax: `"phrase"`, `title:x`, `in:<section>`, `priority:none`, and `-status:dropped` to exclude; `grep` finds exact lines.
 4. Before touching a board or a Kanban, `read_board` and `view_board`, or `read_kanban`.
+5. Run `find_problems` on a project you don't know, and report what it finds instead of fixing it silently.
 
 ## The target shape
 
@@ -62,6 +63,8 @@ When a project differs from this shape, propose the change, say what moves, and 
 - **Tags are themes, fields are values.** A priority, milestone or area is a field, never a tag.
 - **Folders are topics.** Never use folders for status ("Done", "To sort"), and avoid "Misc". Status lives in statuses, and order lives on Kanbans.
 - **Keep "now" short.** Give "now" to three to five items per section, and clear it when they are done.
+- **Edit in place:** use `edit_body` with exact passages, or with line ranges from `read_artifact` `line_numbers` (pass `if_updated`). Use `outline` and `section` for long documents. Rewrite a whole body (`update_artifact`) only for a new document, because it drops anchors.
+- **Use batches:** `link` with `links`, `set_fields` with `ids`, `read_artifact` with `ids`.
 - **Lay out with the tools, not coordinates:** `frame` plus `arrange_on_board`, `arrange_as_tree` and `tidy_board`. Look at `view_board` after every layout change.
 - **Quality over volume.** A few sharp, linked ideas and well-asked questions beat a page of generic ones.
 - **Every change goes through the stormcenter tools.** Never edit the project's files on disk.

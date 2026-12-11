@@ -1034,9 +1034,109 @@ Text about beacons.
     expect(project.search('', filters: [('type', 'idea')]), isEmpty);
 
     final q = project.parseQuery('kind:document dragon #Lore status:OPEN tag:x nope:y "quoted"');
-    expect(q.words, 'dragon nope:y "quoted"');
+    expect(q.words, 'dragon nope:y');
+    expect(q.phrases, ['quoted']);
     expect(q.kind, ArtifactKind.document);
     expect(q.filters, [('tags', 'lore'), ('status', 'open'), ('tags', 'x')]);
+  });
+
+  test('search by title, phrase, folder, missing value and exclusion, sorted', () {
+    project.defineField(
+      const FieldDef(key: 'priority', kind: FieldKind.choice, options: [FieldOption('now'), FieldOption('later')]),
+    );
+    final story = project.createArtifact(title: 'Story', kind: ArtifactKind.folder);
+    final sub = project.createArtifact(title: 'Seals', kind: ArtifactKind.folder, parent: story.id);
+    final a = project.createArtifact(
+      title: 'The corruption front',
+      body: 'It spreads like fire.\n',
+      parent: sub.id,
+      type: 'idea',
+      fields: {'priority': 'now'},
+    );
+    final b = project.createArtifact(title: 'Fire spirits', body: 'Born where the front passed.\n', type: 'idea');
+    final c = project.createArtifact(title: 'Old corruption notes', body: 'like fire spreads\n', parent: story.id);
+    List<String> titles(String text, {String sort = 'relevance'}) =>
+        [for (final h in project.find(project.parseQuery(text), sort: sort).hits) h.artifact.title];
+
+    expect(titles('title:fire'), ['Fire spirits']);
+    expect(titles('"spreads like fire"'), ['The corruption front']);
+    expect(titles('fire in:Story'), unorderedEquals(['The corruption front', 'Old corruption notes']));
+    expect(titles('fire in:${sub.id}'), ['The corruption front']);
+    expect(titles('in:nowhere'), isEmpty);
+    expect(titles('type:idea priority:none'), ['Fire spirits']);
+    expect(titles('type:none kind:document'), ['Old corruption notes']);
+    expect(titles('fire -corruption'), ['Fire spirits']);
+    expect(titles('fire -priority:now -"old corruption"'), ['Fire spirits']);
+    expect(titles('kind:document', sort: 'title'), ['Fire spirits', 'Old corruption notes', 'The corruption front']);
+    project.editBody(a.id, 'fire', 'flame');
+    expect(titles('kind:document', sort: 'updated').first, 'The corruption front');
+    final some = project.find(project.parseQuery('kind:document'), limit: 1);
+    expect((some.hits.length, some.total), (1, 3));
+    expect(b.id, isNotEmpty);
+    expect(c.id, isNotEmpty);
+  });
+
+  test('grep finds lines with their numbers, as text or a pattern', () {
+    final folder = project.createArtifact(title: 'F', kind: ArtifactKind.folder);
+    final a = project.createArtifact(title: 'A', body: 'one\nTwo seals\nthree\nseal four\n', parent: folder.id);
+    project.createArtifact(title: 'B', body: 'a seal here\n');
+    final all = project.grepLines('seal');
+    expect([for (final l in all.lines) '${l.artifact.title}:${l.line}'], unorderedEquals(['A:2', 'A:4', 'B:1']));
+    expect(project.grepLines('seal', within: folder.id).total, 2);
+    expect(project.grepLines('^seal', regex: true, only: a.id).lines.single.line, 4);
+    expect(project.grepLines('Two', caseSensitive: true).total, 1);
+    expect(project.grepLines('two', caseSensitive: true).total, 0);
+    expect(project.grepLines('a.c').total, 0, reason: 'plain text: the dot is a dot');
+    expect(() => project.grepLines('(', regex: true), throwsA(isA<ProjectException>()));
+    final few = project.grepLines('seal', limit: 1);
+    expect((few.lines.length, few.total), (1, 3));
+  });
+
+  test('edits: several at once, replace all, by lines, appended, and refused when stale', () {
+    final a = project.createArtifact(title: 'Doc', body: 'alpha\nbeta\ngamma\nbeta\n');
+    project.editBodyMany(a.id, [('alpha', 'ALPHA', false), ('beta', 'BETA', true)]);
+    expect(project.require(a.id).body, 'ALPHA\nBETA\ngamma\nBETA\n');
+    // All or nothing: the second edit fails, so the first is not kept.
+    expect(
+      () => project.editBodyMany(a.id, [('gamma', 'G', false), ('missing', 'x', false)]),
+      throwsA(isA<ProjectException>().having((e) => e.message, 'message', contains('Edit 2'))),
+    );
+    expect(project.require(a.id).body, contains('gamma'));
+    expect(() => project.editBody(a.id, 'BETA', 'b'), throwsA(isA<ProjectException>()));
+
+    project.replaceLines(a.id, 2, 3, 'two\nthree\nmore');
+    expect(project.require(a.id).body, 'ALPHA\ntwo\nthree\nmore\nBETA\n');
+    project.replaceLines(a.id, 1, 0, 'first');
+    expect(project.require(a.id).body.split('\n').take(2), ['first', 'ALPHA']);
+    project.replaceLines(a.id, 2, 2, '');
+    expect(project.require(a.id).body.split('\n').take(2), ['first', 'two']);
+    expect(() => project.replaceLines(a.id, 40, 40, 'x'), throwsA(isA<ProjectException>()));
+
+    project.appendBody(a.id, 'The end.');
+    expect(project.require(a.id).body, endsWith('BETA\n\nThe end.'));
+
+    final stamp = project.require(a.id).updated;
+    project.editBodyMany(a.id, [('first', '1st', false)], ifUpdated: stamp);
+    expect(
+      () => project.replaceLines(a.id, 1, 1, 'x', ifUpdated: stamp),
+      throwsA(isA<ProjectException>().having((e) => e.message, 'message', contains('read it again'))),
+    );
+  });
+
+  test('find_problems reports broken links, lone documents, stray questions, twins, empties', () {
+    final a = project.createArtifact(title: 'Seals', body: 'See [[nothere1|gone]] and [[x]].\n', type: 'idea');
+    final b = project.createArtifact(title: 'Seals', body: 'Twin.\n', type: 'idea');
+    final c = project.createArtifact(title: 'Linked', body: 'Points at [[${b.id}#^nope|a block]].\n', type: 'idea');
+    project.createArtifact(title: 'Blank', type: 'idea');
+    project.createArtifact(title: 'Stray?', body: 'Why?\n', type: ProjectSchema.question);
+    project.link(Endpoint(a.id), Endpoint(c.id), type: 'related');
+    final found = project.findProblems();
+    expect([for (final f in found['broken link']!) f.artifact.title], ['Seals', 'Seals', 'Linked']);
+    expect([for (final f in found['same title']!) f.artifact.id], [b.id]);
+    expect([for (final f in found['alone']!) f.artifact.title], unorderedEquals(['Blank', 'Stray?']));
+    expect([for (final f in found['question about nothing']!) f.artifact.title], ['Stray?']);
+    expect([for (final f in found['empty']!) f.artifact.title], ['Blank']);
+    expect(found['no type'], isNull);
   });
 
   test('importFile copies media into files/', () {

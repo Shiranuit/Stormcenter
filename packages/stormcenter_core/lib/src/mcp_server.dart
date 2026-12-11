@@ -207,11 +207,16 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
       Tool(
         name: 'search',
         description:
-            'Full-text search over titles, bodies and tags (all words must '
-            'match). Filter with the arguments or inline: `kind:board`, '
-            '`tag:x`, `type:question`, `status:open`, or a field '
-            '(`priority:P1`). With no words, lists everything matching the '
-            'filters, e.g. every open question with status:open.',
+            'Search over titles, bodies and tags: every word must match '
+            '(as part of a word). In the query: `"a phrase"` side by side, '
+            '`title:word` in the title only, `kind:board`, `tag:x` or `#x`, '
+            '`type:question`, `status:open`, a field (`priority:P1`), '
+            '`key:none` for a field (or type, status, tag) left empty, '
+            '`in:<folder id or title>` for what a folder holds at any depth, '
+            'and a leading - to exclude (`-status:dropped`, `-draft`). With '
+            'only filters, lists everything they match. sort: relevance '
+            '(default), updated, created or title. The reply says how many '
+            'match in all. For exact lines with line numbers, use grep.',
         inputSchema: Schema.object(
           properties: {
             'query': Schema.string(),
@@ -219,6 +224,8 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
             'tag': Schema.string(),
             'type': Schema.string(),
             'status': Schema.string(),
+            'folder': Schema.string(description: 'Only inside this folder (id or title), at any depth.'),
+            'sort': Schema.string(description: 'relevance (default), updated, created or title.'),
             'limit': Schema.int(description: 'Default 20.'),
           },
         ),
@@ -228,15 +235,69 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
     ),
     (
       Tool(
+        name: 'grep',
+        description:
+            'Finds the lines of document bodies that contain a text (or match '
+            'a regular expression with regex: true), with their line numbers, '
+            'across the project, a folder (any depth) or one artifact. Case is '
+            'ignored unless case_sensitive. Line numbers are those of '
+            'read_artifact with line_numbers, for edit_body start_line/end_line.',
+        inputSchema: Schema.object(
+          properties: {
+            'pattern': Schema.string(),
+            'regex': Schema.bool(),
+            'case_sensitive': Schema.bool(),
+            'folder': Schema.string(description: 'Folder id or title.'),
+            'id': Schema.string(description: 'Only this artifact.'),
+            'limit': Schema.int(description: 'Lines to show; default 100.'),
+          },
+          required: ['pattern'],
+        ),
+        annotations: ToolAnnotations(readOnlyHint: true),
+      ),
+      _grep,
+    ),
+    (
+      Tool(
+        name: 'find_problems',
+        description:
+            'A checkup of the whole project: broken links (a [[link]] or embed '
+            'to a missing artifact or anchor), documents alone (no relation, '
+            'no link either way), questions about nothing, artifacts sharing a '
+            'title, and empty documents. (Untyped documents are plain notes: '
+            'search type:none kind:document lists them.)',
+        inputSchema: Schema.object(
+          properties: {'limit': Schema.int(description: 'Findings shown per kind; default 30.')},
+        ),
+        annotations: ToolAnnotations(readOnlyHint: true),
+      ),
+      _findProblems,
+    ),
+    (
+      Tool(
         name: 'read_artifact',
         description:
             'An artifact with its metadata, place in the tree, relations, '
-            'backlinks and open comment count, then its body. Images are '
-            'returned as images. Set expand_embeds to inline embedded '
-            'documents (reads a promoted or imported document in full).',
+            'backlinks, the links in its text (broken ones marked), the boards '
+            'and Kanbans showing it, its updated stamp and open comment '
+            'count, then its body. Images are returned as images. ids reads '
+            'several at once. line_numbers numbers the lines (for edit_body '
+            'start_line/end_line); offset and limit read a range of lines; '
+            'section reads one heading section; outline lists the headings '
+            'with their line numbers instead of the body. expand_embeds '
+            'inlines embedded documents (reads a promoted or imported '
+            'document in full).',
         inputSchema: Schema.object(
-          properties: {'id': Schema.string(), 'expand_embeds': Schema.bool()},
-          required: ['id'],
+          properties: {
+            'id': Schema.string(),
+            'ids': Schema.list(items: Schema.string(), description: 'Several artifacts, read one after another.'),
+            'line_numbers': Schema.bool(),
+            'offset': Schema.int(description: 'First line to show, from 1.'),
+            'limit': Schema.int(description: 'Lines to show.'),
+            'section': Schema.string(description: 'A heading title: only that section.'),
+            'outline': Schema.bool(description: 'Only the headings, with their line numbers.'),
+            'expand_embeds': Schema.bool(),
+          },
         ),
         annotations: ToolAnnotations(readOnlyHint: true),
       ),
@@ -319,15 +380,16 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
             'only by one of its type\'s transitions (moving a question to '
             'answered needs its answer written first), and each value must '
             'suit its field. A new type starts at its first status unless '
-            'status is given. A field set to null is removed.',
+            'status is given. A field set to null is removed. ids sets the '
+            'same on many documents (the reply says which failed).',
         inputSchema: Schema.object(
           properties: {
             'id': Schema.string(),
+            'ids': Schema.list(items: Schema.string(), description: 'Several documents, set alike.'),
             'type': Schema.string(description: 'A type key; "" makes it a plain document again.'),
             'status': Schema.string(),
             'fields': Schema.object(description: 'Field values by key; null removes one.'),
           },
-          required: ['id'],
         ),
       ),
       _setFields,
@@ -497,15 +559,39 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
       Tool(
         name: 'edit_body',
         description:
-            'Replaces old_text with new_text in an artifact body. old_text '
-            'must occur exactly once.',
+            'Edits an artifact body in place, keeping the rest (its anchors '
+            'and the comments on it). Either: old_text and new_text (old_text '
+            'must occur exactly once, or replace_all: true for every '
+            'occurrence); or edits, a list of such replacements applied in '
+            'order, all or none; or start_line and end_line (1-based, '
+            'inclusive, as read_artifact line_numbers shows them) replaced by '
+            'new_text, where end_line = start_line - 1 inserts before '
+            'start_line and an empty new_text deletes; or append: true to '
+            'add new_text at the end. if_updated (the updated stamp '
+            'read_artifact gave) refuses the edit when the body changed since '
+            'it was read. The reply shows the edited lines, numbered.',
         inputSchema: Schema.object(
           properties: {
             'id': Schema.string(),
             'old_text': Schema.string(),
             'new_text': Schema.string(),
+            'replace_all': Schema.bool(),
+            'edits': Schema.list(
+              items: Schema.object(
+                properties: {
+                  'old_text': Schema.string(),
+                  'new_text': Schema.string(),
+                  'replace_all': Schema.bool(),
+                },
+                required: ['old_text', 'new_text'],
+              ),
+            ),
+            'start_line': Schema.int(),
+            'end_line': Schema.int(),
+            'append': Schema.bool(),
+            'if_updated': Schema.string(),
           },
-          required: ['id', 'old_text', 'new_text'],
+          required: ['id'],
         ),
       ),
       _editBody,
@@ -642,7 +728,9 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
         description:
             'Creates a typed relation between two artifacts or blocks. '
             'Suggested types: related, expands, questions, shapes, '
-            'contradicts, depends-on, alternative-to, example-of, highlights.',
+            'contradicts, depends-on, alternative-to, example-of, highlights. '
+            'links makes many at once (each with the same fields); the reply '
+            'says which failed.',
         inputSchema: Schema.object(
           properties: {
             'from': Schema.string(),
@@ -651,8 +739,20 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
             'from_anchor': Schema.string(),
             'to_anchor': Schema.string(),
             'note': Schema.string(),
+            'links': Schema.list(
+              items: Schema.object(
+                properties: {
+                  'from': Schema.string(),
+                  'to': Schema.string(),
+                  'type': Schema.string(),
+                  'from_anchor': Schema.string(),
+                  'to_anchor': Schema.string(),
+                  'note': Schema.string(),
+                },
+                required: ['from', 'to', 'type'],
+              ),
+            ),
           },
-          required: ['from', 'to', 'type'],
         ),
       ),
       _link,
@@ -1481,20 +1581,42 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
   CallToolResult _search(Map<String, Object?> args) {
     // The filters can be written inside the query too.
     final q = project.parseQuery(_optString(args, 'query') ?? '');
-    final hits = project.search(
-      q.words,
-      kind: _optKind(args) ?? q.kind,
-      tag: _optString(args, 'tag'),
-      filters: [
-        ...q.filters,
-        if (_optString(args, 'type') case final t?) ('type', t),
-        if (_optString(args, 'status') case final st?) ('status', st),
-      ],
+    final folder = _optString(args, 'folder') ?? q.folder;
+    if (folder != null && project.resolveFolder(folder) == null) {
+      throw ProjectException('No folder "$folder" (give its id or exact title)');
+    }
+    final sort = _optString(args, 'sort') ?? 'relevance';
+    if (!const ['relevance', 'updated', 'created', 'title'].contains(sort)) {
+      throw ProjectException('sort is relevance, updated, created or title, not "$sort"');
+    }
+    final found = project.find(
+      SearchQuery(
+        q.words,
+        kind: _optKind(args) ?? q.kind,
+        filters: [
+          ...q.filters,
+          if (_optString(args, 'tag') case final t?) ('tags', Project.normalizeTag(t)),
+          if (_optString(args, 'type') case final t?) ('type', t),
+          if (_optString(args, 'status') case final st?) ('status', st),
+        ],
+        phrases: q.phrases,
+        title: q.title,
+        exclude: q.exclude,
+        excludeFilters: q.excludeFilters,
+        folder: folder,
+        missing: q.missing,
+      ),
       limit: _optInt(args, 'limit') ?? 20,
+      sort: sort,
     );
+    final hits = found.hits;
     if (hits.isEmpty) return _text('No matches.');
     final b = StringBuffer();
+    if (found.total > hits.length) b.writeln('${hits.length} of ${found.total} matches (raise limit for more):');
     for (final h in hits) {
+      if (sort == 'updated' || sort == 'created') {
+        b.write('${(sort == 'updated' ? h.artifact.updated : h.artifact.created).split('.').first} ');
+      }
       b.writeln(_line(h.artifact));
       if (h.snippet != null) {
         final where = h.anchor == null ? '' : ' (^${h.anchor})';
@@ -1504,9 +1626,71 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
     return _text(b.toString());
   }
 
+  CallToolResult _grep(Map<String, Object?> args) {
+    final folderArg = _optString(args, 'folder');
+    final folder = folderArg == null ? null : project.resolveFolder(folderArg);
+    if (folderArg != null && folder == null) throw ProjectException('No folder "$folderArg"');
+    final only = _optString(args, 'id');
+    if (only != null) project.require(only);
+    final found = project.grepLines(
+      _string(args, 'pattern'),
+      regex: args['regex'] == true,
+      caseSensitive: args['case_sensitive'] == true,
+      within: folder?.id,
+      only: only,
+      limit: _optInt(args, 'limit') ?? 100,
+    );
+    if (found.lines.isEmpty) return _text('No lines match.');
+    final b = StringBuffer();
+    if (found.total > found.lines.length) {
+      b.writeln('${found.lines.length} of ${found.total} lines (raise limit, or narrow with folder or id):');
+    }
+    String? current;
+    for (final l in found.lines) {
+      if (l.artifact.id != current) {
+        current = l.artifact.id;
+        b.writeln('## ${l.artifact.title} [${l.artifact.id}]');
+      }
+      b.writeln('${l.line}: ${_clipLine(l.text)}');
+    }
+    return _text(b.toString());
+  }
+
+  static String _clipLine(String s) => s.length > 300 ? '${s.substring(0, 300)}…' : s;
+
+  CallToolResult _findProblems(Map<String, Object?> args) {
+    final found = project.findProblems();
+    if (found.isEmpty) return _text('No problems found.');
+    final limit = _optInt(args, 'limit') ?? 30;
+    final b = StringBuffer();
+    for (final MapEntry(key: kind, value: items) in found.entries) {
+      b.writeln('## $kind (${items.length})');
+      for (final f in items.take(limit)) {
+        b.writeln('- "${f.artifact.title}" [${f.artifact.id}]: ${f.detail}');
+      }
+      if (items.length > limit) b.writeln('- ... and ${items.length - limit} more');
+    }
+    return _text(b.toString());
+  }
+
   CallToolResult _read(Map<String, Object?> args) {
+    final many = _optStrings(args, 'ids');
+    if (many != null && many.isNotEmpty) {
+      // Several at once: their text, one after another.
+      return CallToolResult(
+        content: [
+          for (final id in many)
+            for (final c in _readOne({...args, 'id': id}).content)
+              if (c is TextContent) c,
+        ],
+      );
+    }
+    return _readOne(args);
+  }
+
+  CallToolResult _readOne(Map<String, Object?> args) {
     final a = project.require(_string(args, 'id'));
-    final b = StringBuffer()..write(_header(a));
+    final b = StringBuffer()..write(_header(a, full: true));
     final content = <Content>[];
     switch (a.kind) {
       case ArtifactKind.folder:
@@ -1541,11 +1725,40 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
           '(${a.kind.name} file ${a.file}: not readable as text or image)',
         );
     }
-    b
-      ..writeln('---')
-      ..write(
-        args['expand_embeds'] == true ? _expand(a.body, {a.id}, 0) : a.body,
+    b.writeln('---');
+    final text = args['expand_embeds'] == true ? _expand(a.body, {a.id}, 0) : a.body;
+    final lines = text.isEmpty ? <String>[] : text.split('\n');
+    if (args['outline'] == true) {
+      final doc = MarkdownDoc(a.body);
+      final headings = doc.blocks.where((x) => x.type == BlockType.heading).toList();
+      b.writeln(
+        headings.isEmpty
+            ? '(outline: ${lines.length} lines, no headings)'
+            : '(outline: ${lines.length} lines; headings with their line numbers)',
       );
+      for (final h in headings) {
+        final anchor = h.anchor == null ? '' : ' ^${h.anchor}';
+        b.writeln('${h.start + 1}: ${stripAnchor(doc.lines[h.start]).trim()}$anchor');
+      }
+    } else {
+      var from = 1, to = lines.length;
+      final section = _optString(args, 'section');
+      if (section != null) {
+        if (args['expand_embeds'] == true) throw ProjectException('section and expand_embeds go separately');
+        final range = _sectionLines(a, section);
+        (from, to) = range;
+      }
+      final offset = _optInt(args, 'offset'), limit = _optInt(args, 'limit');
+      if (offset != null) from = offset.clamp(1, lines.length + 1);
+      if (limit != null) to = (from + limit - 1).clamp(0, to);
+      final numbered = args['line_numbers'] == true;
+      if (numbered || section != null || offset != null || limit != null) {
+        b.writeln('(lines $from to $to of ${lines.length})');
+      }
+      for (var i = from; i <= to && i <= lines.length; i++) {
+        b.writeln(numbered ? '$i\t${lines[i - 1]}' : lines[i - 1]);
+      }
+    }
     return CallToolResult(
       content: [
         TextContent(text: b.toString()),
@@ -1603,6 +1816,19 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
   }
 
   CallToolResult _setFields(Map<String, Object?> args) {
+    final ids = _optStrings(args, 'ids');
+    if (ids != null && ids.isNotEmpty) {
+      final out = <String>[];
+      for (final id in ids) {
+        try {
+          final one = _setFields({...args, 'ids': null, 'id': id});
+          out.add(one.content.whereType<TextContent>().map((c) => c.text).join());
+        } on ProjectException catch (e) {
+          out.add('$id failed: ${e.message}');
+        }
+      }
+      return _text(out.join('\n'));
+    }
     final type = _optString(args, 'type');
     final a = project.setFields(
       _string(args, 'id'),
@@ -1742,12 +1968,47 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
   }
 
   CallToolResult _editBody(Map<String, Object?> args) {
-    final a = project.editBody(
-      _string(args, 'id'),
-      _string(args, 'old_text'),
-      args['new_text'] as String? ?? '',
-    );
-    return _text('Edited ${_line(a)}');
+    final id = _string(args, 'id');
+    final before = project.require(id).body;
+    final newText = args['new_text'] as String? ?? '';
+    final ifUpdated = _optString(args, 'if_updated');
+    final Artifact a;
+    if (args['start_line'] is num) {
+      final start = (args['start_line'] as num).toInt();
+      final end = args['end_line'] is num ? (args['end_line'] as num).toInt() : start;
+      a = project.replaceLines(id, start, end, newText, ifUpdated: ifUpdated);
+    } else if (args['append'] == true) {
+      if (ifUpdated != null) project.editBodyMany(id, const [], ifUpdated: ifUpdated);
+      a = project.appendBody(id, newText);
+    } else if (args['edits'] is List) {
+      a = project.editBodyMany(id, [
+        for (final e in (args['edits'] as List).cast<Map>())
+          (e['old_text'] as String? ?? '', e['new_text'] as String? ?? '', e['replace_all'] == true),
+      ], ifUpdated: ifUpdated);
+    } else {
+      a = project.editBodyMany(id, [
+        (_string(args, 'old_text'), newText, args['replace_all'] == true),
+      ], ifUpdated: ifUpdated);
+    }
+    return _text('Edited ${_line(a)} (updated ${a.updated})\n${_changedLines(before, a.body)}');
+  }
+
+  /// The lines of [after] that differ from [before], numbered, with a
+  /// line of context either side.
+  static String _changedLines(String before, String after) {
+    final a = before.split('\n'), b = after.split('\n');
+    var top = 0;
+    while (top < a.length && top < b.length && a[top] == b[top]) {
+      top++;
+    }
+    var tail = 0;
+    while (tail < a.length - top && tail < b.length - top && a[a.length - 1 - tail] == b[b.length - 1 - tail]) {
+      tail++;
+    }
+    final from = (top - 1).clamp(0, b.length), to = (b.length - tail + 1).clamp(0, b.length);
+    if (from >= to) return '(lines ${top + 1}: removed)';
+    final shown = [for (var i = from; i < to && i < from + 40; i++) '${i + 1}\t${b[i]}'];
+    return [...shown, if (to - from > 40) '... (${to - from - 40} more lines)'].join('\n');
   }
 
   CallToolResult _move(Map<String, Object?> args) {
@@ -1851,6 +2112,24 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
   }
 
   CallToolResult _link(Map<String, Object?> args) {
+    if (args['links'] is List) {
+      final out = <String>[];
+      for (final (i, raw) in (args['links'] as List).cast<Map>().indexed) {
+        final l = raw.cast<String, Object?>();
+        try {
+          final r = project.link(
+            Endpoint(_string(l, 'from'), _optAnchor(l, 'from_anchor')),
+            Endpoint(_string(l, 'to'), _optAnchor(l, 'to_anchor')),
+            type: _string(l, 'type'),
+            note: _optString(l, 'note'),
+          );
+          out.add('Linked ${_relationLine(r, null)}');
+        } on ProjectException catch (e) {
+          out.add('Link ${i + 1} failed: ${e.message}');
+        }
+      }
+      return _text(out.join('\n'));
+    }
     final r = project.link(
       Endpoint(_string(args, 'from'), _optAnchor(args, 'from_anchor')),
       Endpoint(_string(args, 'to'), _optAnchor(args, 'to_anchor')),
@@ -2468,7 +2747,32 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
     return b.toString();
   }
 
-  String _header(Artifact a) {
+  /// The lines (1-based, inclusive) of the section headed [heading] in
+  /// [a]: from its heading to the line before the next heading of the
+  /// same or a higher level.
+  (int, int) _sectionLines(Artifact a, String heading) {
+    final lines = a.body.split('\n');
+    final want = heading.trim().replaceFirst(RegExp(r'^#+\s*'), '').toLowerCase();
+    int level(String l) => RegExp(r'^(#{1,6})\s').firstMatch(l)?[1]!.length ?? 0;
+    for (var i = 0; i < lines.length; i++) {
+      final n = level(lines[i]);
+      if (n == 0) continue;
+      final title = stripAnchor(lines[i]).replaceFirst(RegExp(r'^#+\s*'), '').trim().toLowerCase();
+      if (title != want) continue;
+      var end = lines.length;
+      for (var j = i + 1; j < lines.length; j++) {
+        final m = level(lines[j]);
+        if (m > 0 && m <= n) {
+          end = j;
+          break;
+        }
+      }
+      return (i + 1, end);
+    }
+    throw ProjectException('No heading "$heading" in "${a.title}" (outline: true lists them)');
+  }
+
+  String _header(Artifact a, {bool full = false}) {
     final b = StringBuffer()
       ..writeln('# ${a.title}')
       ..writeln(
@@ -2499,6 +2803,28 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
     }
     final rel = _relationsBlock(a.id);
     if (rel.isNotEmpty) b.write(rel);
+    if (full) {
+      b.writeln('created: ${a.created.split('.').first} | updated: ${a.updated} (if_updated for edit_body)');
+      final out = <String>{};
+      for (final link in extractLinks(a.body)) {
+        final t = project.artifact(link.target);
+        final anchor = link.anchor == null ? '' : '#^${link.anchor}';
+        final missingBlock = t != null && link.anchor != null && MarkdownDoc(t.body).blockByAnchor(link.anchor!) == null;
+        out.add(
+          t == null
+              ? '  [[${link.target}$anchor]] BROKEN: no such artifact'
+              : '  ${link.embed ? 'embeds' : 'links'} "${t.title}" [${t.id}$anchor]'
+                    '${missingBlock ? ' BROKEN: no such block' : ''}',
+        );
+      }
+      if (out.isNotEmpty) b.writeln('links in the text:\n${out.join('\n')}');
+      final shown = project.shownOn(a.id);
+      if (shown.isNotEmpty) {
+        String where(({Artifact view, String? column}) s) =>
+            '${s.view.title} [${s.view.id}]${s.column == null ? '' : ' in "${s.column}"'}';
+        b.writeln('shown on: ${shown.map(where).join('; ')}');
+      }
+    }
     final threads = project.threadsFor(a.id);
     if (threads.isNotEmpty) {
       b.writeln('open comment threads: ${threads.length} (list_threads)');

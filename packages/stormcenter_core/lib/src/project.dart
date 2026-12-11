@@ -56,10 +56,43 @@ class ChangeSet {
 /// A search as typed (see [Project.parseQuery]): the words to find, and
 /// filters as `(key, value)`: `tags`, `type`, `status` or a field's key.
 class SearchQuery {
-  const SearchQuery(this.words, {this.kind, this.filters = const []});
+  const SearchQuery(
+    this.words, {
+    this.kind,
+    this.filters = const [],
+    this.phrases = const [],
+    this.title = const [],
+    this.exclude = const [],
+    this.excludeFilters = const [],
+    this.folder,
+    this.missing = const [],
+  });
+
+  /// Words found anywhere: title, body or tags.
   final String words;
   final ArtifactKind? kind;
+
+  /// `(key, value)`: a tag (key `tags`), type, status or field value.
   final List<(String, String)> filters;
+
+  /// Lowercase phrases, found as typed.
+  final List<String> phrases;
+
+  /// Lowercase words of the title.
+  final List<String> title;
+
+  /// Lowercase words and phrases that must not appear.
+  final List<String> exclude;
+  final List<(String, String)> excludeFilters;
+
+  /// A folder's id or title: only what it holds, at any depth.
+  final String? folder;
+
+  /// Fields (or type, status, tags) that must be empty.
+  final List<String> missing;
+
+  /// Nothing to match in the text: only filters.
+  bool get filtersOnly => words.trim().isEmpty && phrases.isEmpty && title.isEmpty;
 }
 
 class SearchHit {
@@ -967,13 +1000,23 @@ class Project {
 
   /// Reads a search as typed: `kind:board`, `#combat` or `tag:combat`,
   /// `type:idea`, `status:open` and a field's `key:value` filter (a value
-  /// with spaces goes in quotes: `milestone:"Vertical slice"`); every other
+  /// with spaces goes in quotes: `milestone:"Vertical slice"`); `key:none`
+  /// for a field (or type, status, tags) left empty; `title:word` for words
+  /// of the title only; `in:<folder id or title>` for what a folder holds,
+  /// at any depth; `"a phrase"` for words side by side; and a leading `-`
+  /// to exclude any of these (`-status:dropped`, `-draft`). Every other
   /// word is searched. Values are matched to the schema's spelling, so
   /// `priority:p1` finds P1.
   SearchQuery parseQuery(String text) {
     final words = <String>[];
+    final phrases = <String>[];
+    final title = <String>[];
+    final exclude = <String>[];
     final filters = <(String, String)>[];
+    final excludeFilters = <(String, String)>[];
+    final missing = <String>[];
     ArtifactKind? kind;
+    String? folder;
     String canonical(String key, String value) {
       final low = value.toLowerCase();
       final known = switch (key) {
@@ -985,28 +1028,57 @@ class Project {
       return known.where((k) => k.toLowerCase() == low).firstOrNull ?? value;
     }
 
-    for (final m in RegExp(r'([a-z][a-z0-9-]*):(?:"([^"]*)"|(\S+))|#(\S+)|(\S+)').allMatches(text)) {
-      if (m[4] != null) {
-        filters.add(('tags', canonical('tags', normalizeTag(m[4]!))));
-        continue;
-      }
+    final token = RegExp(r'(-?)(?:([a-z][a-z0-9-]*):(?:"([^"]*)"|(\S+))|#(\S+)|"([^"]+)"|(\S+))');
+    for (final m in token.allMatches(text)) {
+      final not = m[1] == '-';
+      void filter(String key, String value) => (not ? excludeFilters : filters).add((key, value));
       if (m[5] != null) {
-        words.add(m[5]!);
-        continue;
-      }
-      final key = m[1]!, value = m[2] ?? m[3]!;
-      final asKind = key == 'kind' ? ArtifactKind.values.where((k) => k.name == value).firstOrNull : null;
-      if (asKind != null) {
-        kind = asKind;
-      } else if (key == 'tag') {
-        filters.add(('tags', canonical('tags', normalizeTag(value))));
-      } else if (key == 'type' || key == 'status' || _schema.fields.containsKey(key)) {
-        filters.add((key, canonical(key, value)));
+        filter('tags', canonical('tags', normalizeTag(m[5]!)));
+      } else if (m[6] != null) {
+        (not ? exclude : phrases).add(m[6]!.toLowerCase());
+      } else if (m[7] != null) {
+        // A lone "-" is a word like any other.
+        if (not || m[7] != '-') (not ? exclude : words).add(not ? m[7]!.toLowerCase() : m[7]!);
       } else {
-        words.add(m[0]!);
+        final key = m[2]!, value = m[3] ?? m[4]!;
+        final asKind = key == 'kind' ? ArtifactKind.values.where((k) => k.name == value).firstOrNull : null;
+        final known = key == 'type' || key == 'status' || key == 'tags' || _schema.fields.containsKey(key);
+        if (asKind != null && !not) {
+          kind = asKind;
+        } else if (key == 'title' && !not) {
+          title.addAll(value.toLowerCase().split(RegExp(r'\s+')).where((w) => w.isNotEmpty));
+        } else if (key == 'in' && !not) {
+          folder = value;
+        } else if (value.toLowerCase() == 'none' && (known || key == 'tag') && !not) {
+          missing.add(key == 'tag' ? 'tags' : key);
+        } else if (key == 'tag') {
+          filter('tags', canonical('tags', normalizeTag(value)));
+        } else if (known && key != 'tags') {
+          filter(key, canonical(key, value));
+        } else {
+          (not ? exclude : words).add(not ? m[0]!.substring(1).toLowerCase() : m[0]!);
+        }
       }
     }
-    return SearchQuery(words.join(' '), kind: kind, filters: filters);
+    return SearchQuery(
+      words.join(' '),
+      kind: kind,
+      filters: filters,
+      phrases: phrases,
+      title: title,
+      exclude: exclude,
+      excludeFilters: excludeFilters,
+      folder: folder,
+      missing: missing,
+    );
+  }
+
+  /// The folder [idOrTitle] names: its id, else its title (case ignored).
+  Artifact? resolveFolder(String idOrTitle) {
+    final byId = artifact(idOrTitle);
+    if (byId != null && byId.kind == ArtifactKind.folder) return byId;
+    final low = idOrTitle.trim().toLowerCase();
+    return artifacts.where((a) => a.kind == ArtifactKind.folder && a.title.toLowerCase() == low).firstOrNull;
   }
 
   /// Artifacts matching every word of [query] (in the title, body or tags),
@@ -1018,30 +1090,52 @@ class Project {
     String? tag,
     Iterable<(String, String)> filters = const [],
     int limit = 20,
-  }) {
-    final terms = query
-        .toLowerCase()
-        .split(RegExp(r'\s+'))
-        .where((t) => t.isNotEmpty)
-        .toList();
+  }) => find(
+    SearchQuery(query, kind: kind, filters: [...filters, if (tag != null) ('tags', tag)]),
+    limit: limit,
+  ).hits;
+
+  /// Everything [q] matches (see [parseQuery]), sorted by [sort]:
+  /// `relevance` (title words first), `updated` or `created` (newest
+  /// first) or `title`; the first [limit] of them, and how many there are
+  /// in all. A folder [SearchQuery.folder] that doesn't exist matches
+  /// nothing.
+  ({List<SearchHit> hits, int total}) find(SearchQuery q, {int limit = 20, String sort = 'relevance'}) {
+    final terms = q.words.toLowerCase().split(RegExp(r'\s+')).where((t) => t.isNotEmpty).toList();
+    final wanted = [...terms, ...q.phrases, ...q.title];
+    String? within;
+    if (q.folder != null) {
+      within = resolveFolder(q.folder!)?.id;
+      if (within == null) return (hits: const [], total: 0);
+    }
+    bool empty(Artifact a, String key) {
+      final v = switch (key) {
+        'type' => a.type,
+        'status' => a.status,
+        'tags' => a.tags,
+        _ => a.fields[key],
+      };
+      return v == null || (v is List && v.isEmpty) || (v is String && v.isEmpty);
+    }
+
     final hits = <SearchHit>[];
     for (final a in artifacts) {
-      if (kind != null && a.kind != kind) continue;
-      if (tag != null && !a.tags.contains(tag)) continue;
-      if (!filters.every((f) => carries(a, f.$1, f.$2))) continue;
-      if (terms.isEmpty) {
+      if (q.kind != null && a.kind != q.kind) continue;
+      if (!q.filters.every((f) => carries(a, f.$1, f.$2))) continue;
+      if (q.excludeFilters.any((f) => carries(a, f.$1, f.$2))) continue;
+      if (!q.missing.every((k) => empty(a, k))) continue;
+      if (within != null && !ancestors(a.id).any((x) => x.id == within)) continue;
+      final title = a.title.toLowerCase();
+      final body = a.body.toLowerCase();
+      bool anywhere(String t) => title.contains(t) || body.contains(t) || a.tags.contains(t);
+      if (!terms.every(anywhere) || !q.phrases.every(anywhere) || !q.title.every(title.contains)) continue;
+      if (q.exclude.any(anywhere)) continue;
+      if (wanted.isEmpty) {
         hits.add(SearchHit(a, 0, null, null));
         continue;
       }
-      final title = a.title.toLowerCase();
-      final body = a.body.toLowerCase();
-      if (!terms.every(
-        (t) => title.contains(t) || body.contains(t) || a.tags.contains(t),
-      )) {
-        continue;
-      }
       var score = 0;
-      for (final t in terms) {
+      for (final t in wanted) {
         if (title.contains(t)) score += 10;
         score += t.allMatches(body).length.clamp(0, 5);
       }
@@ -1052,7 +1146,7 @@ class Project {
       for (final b in doc.blocks) {
         if (b.type == BlockType.embed) continue;
         final text = doc.blockText(b).toLowerCase();
-        final count = terms.where(text.contains).length;
+        final count = wanted.where(text.contains).length;
         if (count > best) {
           best = count;
           snippet = _clip(stripAnchor(doc.blockText(b)).trim(), 240);
@@ -1061,8 +1155,123 @@ class Project {
       }
       hits.add(SearchHit(a, score, snippet, anchor));
     }
-    hits.sort((x, y) => y.score.compareTo(x.score));
-    return hits.take(limit).toList();
+    switch (sort) {
+      case 'updated':
+        hits.sort((x, y) => y.artifact.updated.compareTo(x.artifact.updated));
+      case 'created':
+        hits.sort((x, y) => y.artifact.created.compareTo(x.artifact.created));
+      case 'title':
+        hits.sort((x, y) => x.artifact.title.toLowerCase().compareTo(y.artifact.title.toLowerCase()));
+      default:
+        hits.sort((x, y) => y.score.compareTo(x.score));
+    }
+    return (hits: hits.take(limit).toList(), total: hits.length);
+  }
+
+  /// The lines of document bodies matching [pattern] (a regular
+  /// expression when [regex], else plain text; case ignored unless
+  /// [caseSensitive]), each with its 1-based line number; within folder
+  /// [within] (any depth) or artifact [only] when given. At most [limit]
+  /// lines; `total` counts them all.
+  ({List<({Artifact artifact, int line, String text})> lines, int total}) grepLines(
+    String pattern, {
+    bool regex = false,
+    bool caseSensitive = false,
+    String? within,
+    String? only,
+    int limit = 100,
+  }) {
+    final RegExp re;
+    try {
+      re = RegExp(regex ? pattern : RegExp.escape(pattern), caseSensitive: caseSensitive);
+    } on FormatException catch (e) {
+      throw ProjectException('Not a regular expression: ${e.message}');
+    }
+    final out = <({Artifact artifact, int line, String text})>[];
+    var total = 0;
+    for (final a in artifacts) {
+      if (only != null && a.id != only) continue;
+      if (within != null && !ancestors(a.id).any((x) => x.id == within)) continue;
+      if (a.body.isEmpty) continue;
+      final lines = a.body.split('\n');
+      for (var i = 0; i < lines.length; i++) {
+        if (!re.hasMatch(lines[i])) continue;
+        total++;
+        if (out.length < limit) out.add((artifact: a, line: i + 1, text: lines[i]));
+      }
+    }
+    return (lines: out, total: total);
+  }
+
+  /// What looks wrong in the project, by kind: `broken link` (a [[link]]
+  /// or embed to a missing artifact or anchor), `alone` (a document with
+  /// no relation and no link either way), `question about nothing` (a
+  /// question that questions no document), `same title` (two artifacts of
+  /// one kind with one title) and `empty` (a document with no text). A
+  /// document without a type is a plain note, not a problem. Each finding
+  /// names the artifact and says what is wrong.
+  Map<String, List<({Artifact artifact, String detail})>> findProblems() {
+    final out = <String, List<({Artifact artifact, String detail})>>{};
+    void add(String kind, Artifact a, String detail) =>
+        out.putIfAbsent(kind, () => []).add((artifact: a, detail: detail));
+    final linked = <String>{};
+    for (final a in artifacts) {
+      for (final link in extractLinks(a.body)) {
+        final target = artifact(link.target);
+        if (target == null) {
+          add('broken link', a, 'links to [[${link.target}]], which does not exist (deleted?)');
+          continue;
+        }
+        if (link.anchor != null && MarkdownDoc(target.body).blockByAnchor(link.anchor!) == null) {
+          add(
+            'broken link',
+            a,
+            'links to ^${link.anchor} in "${target.title}" [${target.id}], which has no such block',
+          );
+        }
+        linked
+          ..add(a.id)
+          ..add(target.id);
+      }
+    }
+    final related = {for (final r in relations) ...[r.from.artifact, r.to.artifact]};
+    final titles = <String, Artifact>{};
+    for (final a in artifacts) {
+      final key = '${a.kind.name}:${a.title.trim().toLowerCase()}';
+      if (titles[key] case final first?) {
+        add('same title', a, 'has the same title as [${first.id}]');
+      } else {
+        titles[key] = a;
+      }
+      if (a.kind != ArtifactKind.document) continue;
+      if (!related.contains(a.id) && !linked.contains(a.id)) add('alone', a, 'no relation, no link to or from it');
+      // A question is about what it questions, or what its answer shaped.
+      if (a.type == 'question' &&
+          !relations.any((r) => (r.type == 'questions' || r.type == 'shapes') && r.from.artifact == a.id)) {
+        add('question about nothing', a, 'questions no document and shaped none (ask_question with about links one)');
+      }
+      if (a.body.trim().isEmpty) add('empty', a, 'has no text');
+    }
+    return out;
+  }
+
+  /// The whiteboards showing [id] as a card, and the Kanbans showing it,
+  /// with the column it is in.
+  List<({Artifact view, String? column})> shownOn(String id) {
+    final out = <({Artifact view, String? column})>[];
+    for (final v in artifacts) {
+      try {
+        if (v.kind == ArtifactKind.board) {
+          if (readBoard(v.id).nodes.any((n) => n.artifact == id)) out.add((view: v, column: null));
+        } else if (v.kind == ArtifactKind.kanban) {
+          final column = readKanban(v.id).columns.where((c) => c.cards.contains(id)).firstOrNull;
+          if (column != null) out.add((view: v, column: column.title));
+        }
+      } on Object {
+        // An unreadable board or Kanban shows nothing.
+      }
+    }
+    return out;
   }
 
   // ------------------------------------------------------------- artifacts
@@ -1292,19 +1501,68 @@ class Project {
 
   /// Replaces [oldText] with [newText] in the body; [oldText] must occur
   /// exactly once.
-  Artifact editBody(String id, String oldText, String newText) {
+  Artifact editBody(String id, String oldText, String newText, {bool all = false}) =>
+      editBodyMany(id, [(oldText, newText, all)]);
+
+  /// Applies [edits] to the body of [id] in order, each `(old, new, all)`:
+  /// `old` must occur exactly once, or at least once when `all` (then
+  /// every occurrence is replaced). All or nothing: when one fails,
+  /// nothing changes. [ifUpdated], when given, must be the document's
+  /// `updated` stamp, so a body changed since it was read is not edited.
+  Artifact editBodyMany(String id, List<(String, String, bool)> edits, {String? ifUpdated}) {
     final a = require(id);
-    final count = oldText.isEmpty ? 0 : oldText.allMatches(a.body).length;
-    if (count != 1) {
-      throw ProjectException(
-        count == 0
-            ? 'Text to replace not found in "${a.title}"'
-            : 'Text to replace occurs $count times in "${a.title}"; include more context',
-      );
+    _checkStamp(a, ifUpdated);
+    var body = a.body;
+    for (final (i, (oldText, newText, all)) in edits.indexed) {
+      final count = oldText.isEmpty ? 0 : oldText.allMatches(body).length;
+      final which = edits.length > 1 ? 'Edit ${i + 1}: text' : 'Text';
+      if (count == 0) throw ProjectException('$which to replace not found in "${a.title}"');
+      if (count > 1 && !all) {
+        throw ProjectException(
+          '$which to replace occurs $count times in "${a.title}"; include more context, or replace all',
+        );
+      }
+      body = all ? body.replaceAll(oldText, newText) : body.replaceFirst(oldText, newText);
     }
-    a.body = a.body.replaceFirst(oldText, newText);
+    a.body = body;
     _saveArtifact(a);
     return a;
+  }
+
+  /// Replaces lines [start] to [end] (1-based, inclusive) of the body of
+  /// [id] with [text]; an [end] of `start - 1` inserts [text] before line
+  /// [start] (one past the last line appends), and an empty [text] deletes
+  /// the lines. [ifUpdated] as in [editBodyMany].
+  Artifact replaceLines(String id, int start, int end, String text, {String? ifUpdated}) {
+    final a = require(id);
+    _checkStamp(a, ifUpdated);
+    final lines = a.body.isEmpty ? <String>[] : a.body.split('\n');
+    if (start < 1 || start > lines.length + 1 || end < start - 1 || end > lines.length) {
+      throw ProjectException(
+        'Lines $start to $end are not in "${a.title}", which has ${lines.length} line(s)',
+      );
+    }
+    lines.replaceRange(start - 1, end, text.isEmpty && end >= start ? const [] : text.split('\n'));
+    a.body = lines.join('\n');
+    _saveArtifact(a);
+    return a;
+  }
+
+  /// Adds [text] at the end of the body of [id], after a blank line.
+  Artifact appendBody(String id, String text) {
+    final a = require(id);
+    final body = a.body.trimRight();
+    a.body = body.isEmpty ? text : '$body\n\n$text';
+    _saveArtifact(a);
+    return a;
+  }
+
+  void _checkStamp(Artifact a, String? ifUpdated) {
+    if (ifUpdated != null && ifUpdated != a.updated) {
+      throw ProjectException(
+        '"${a.title}" changed since it was read (updated ${a.updated}): read it again before editing',
+      );
+    }
   }
 
   /// Moves [id] under [parent] (top level when null). It is placed after the
