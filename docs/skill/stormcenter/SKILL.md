@@ -21,7 +21,7 @@ The MCP `guide` tool explains each tool. This skill says how to use them well, a
 
 ## Start every session the same way
 
-1. `project_overview` and `get_tree`: the sections, boards, Kanbans, and how many questions and ideas sit in each status. Read the Overview. For a quick digest of a section or a status, `search` with filters only and `preview: true` (`status:decided in:<section>`) gives each document's first line; `read_artifact` with `ids` and `body_only` reads several without their headers.
+1. `project_overview` and `get_tree`: the sections, boards, Kanbans, and how many questions and ideas sit in each status. For a quick digest of a section or a status, `search` with filters only and `preview: true` (`status:decided in:<section>`) gives each document's first line; `read_artifact` with `ids` and `body_only` reads several without their headers.
 2. `list_fields`, `list_tags`, `list_templates`, and the Glossary document if there is one: the project's vocabulary. Reuse it, and never coin a second name for something that already has one.
 3. Before adding to a topic, `search` it with several wordings, then read the closest documents with `list_relations`. An idea already there is extended or linked, never written twice. Search syntax: `"phrase"`, `title:x`, `in:<section>`, `priority:none`, and `-status:dropped` to exclude; `grep` finds exact lines.
 4. Before touching a board or a Kanban, `read_board` and `view_board`, or `read_kanban`.
@@ -31,7 +31,6 @@ The MCP `guide` tool explains each tool. This skill says how to use them well, a
 
 ```
 <Project root>/
-  Overview            document: what the project is, how to read it, links to the rest
   Glossary            document: the project's own words
   <Project> map       whiteboard: one frame per section, subframes by subtopic
   Roadmap             Kanban: a column per milestone
@@ -72,4 +71,4 @@ When a project differs from this shape, propose the change, say what moves, and 
 - **Quality over volume.** A few sharp, linked ideas and well-asked questions beat a page of generic ones.
 - **Every change goes through the stormcenter tools.** Never edit the project's files on disk.
 - **Ask before wide changes:** moving many documents, deleting, renaming tags, replacing Kanban columns. When the user has already said to go ahead, make them and list them in the report. A rejected idea is set to `dropped` rather than deleted.
-- **Reorganise, don't rewrite.** The user's ideas keep their words. Context you add to a document is appended and says it was added; the Overview and folder descriptions are yours to update.
+- **Reorganise, don't rewrite.** The user's ideas keep their words. Context you add to a document is appended and says it was added; folder descriptions are yours to update.
