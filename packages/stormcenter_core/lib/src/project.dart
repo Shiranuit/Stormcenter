@@ -2799,6 +2799,114 @@ class Project {
     writeBoard(boardId, board);
   }
 
+  /// Lays out what connectors join to node [rootId] of board [boardId] as a
+  /// tree growing to the right of it ([down]: below it): each level a
+  /// column (a row), each parent centred on its children, children in the
+  /// order they stood. The root stays where it is. Only [ids] take part
+  /// when given, else what shares the root's frame (or, for a loose root,
+  /// what is loose). Connectors are followed both ways; drawn lines count.
+  /// Returns the nodes laid out, the root first.
+  List<BoardNode> arrangeTree(String boardId, String rootId, {List<String>? ids, bool down = false, double gap = 40}) {
+    final board = readBoard(boardId);
+    final root = board.node(rootId) ?? (throw ProjectException('No node "$rootId" on this board'));
+    if (root.type == BoardNodeType.frame) throw ProjectException('A tree grows from a card or a shape, not a frame');
+    final home = board.frameOf(root.id)?.id;
+    final allowed = <String>{
+      if (ids != null)
+        for (final id in ids) (board.node(id) ?? (throw ProjectException('No node "$id" on this board'))).id
+      else
+        for (final n in board.nodes)
+          if (n.type != BoardNodeType.frame && board.frameOf(n.id)?.id == home) n.id,
+      root.id,
+    };
+    final next = <String, List<String>>{};
+    for (final e in board.edges) {
+      if (e.from.isEmpty || e.to.isEmpty || !allowed.contains(e.from) || !allowed.contains(e.to)) continue;
+      next.putIfAbsent(e.from, () => []).add(e.to);
+      next.putIfAbsent(e.to, () => []).add(e.from);
+    }
+    // Breadth first, so each node hangs from the nearest parent.
+    final children = <String, List<BoardNode>>{};
+    final seen = {root.id};
+    final queue = [root];
+    for (var i = 0; i < queue.length; i++) {
+      final kids = [
+        for (final id in next[queue[i].id] ?? const <String>[])
+          if (seen.add(id)) board.node(id)!,
+      ]..sort((a, b) => down ? a.x.compareTo(b.x) : a.y.compareTo(b.y));
+      children[queue[i].id] = kids;
+      queue.addAll(kids);
+    }
+    // Across: the axis siblings line up on; along: the axis levels follow.
+    double across(BoardNode n) => down ? n.w : n.h;
+    double along(BoardNode n) => down ? n.h : n.w;
+    final depth = {root.id: 0};
+    final levelSize = <int, double>{};
+    for (final n in queue) {
+      final d = depth[n.id]!;
+      for (final c in children[n.id]!) {
+        depth[c.id] = d + 1;
+      }
+      levelSize[d] = math.max(levelSize[d] ?? 0, along(n));
+    }
+    final span = <String, double>{};
+    double measure(BoardNode n) {
+      final kids = children[n.id]!;
+      final inner = kids.isEmpty ? 0.0 : kids.map(measure).reduce((a, b) => a + b) + gap * (kids.length - 1);
+      return span[n.id] = math.max(across(n), inner);
+    }
+
+    measure(root);
+    final levelStart = <int, double>{0: down ? root.y : root.x};
+    for (var d = 1; levelSize.containsKey(d); d++) {
+      levelStart[d] = levelStart[d - 1]! + levelSize[d - 1]! + gap * 2;
+    }
+    void place(BoardNode n, double start) {
+      final at = start + (span[n.id]! - across(n)) / 2;
+      final level = levelStart[depth[n.id]!]!;
+      final (x, y) = down ? (at, level) : (level, at);
+      _moveWithContents(board, n, x - n.x, y - n.y);
+      var s = start + (span[n.id]! - (children[n.id]!.isEmpty ? 0 : _childrenSpan(children[n.id]!, span, gap))) / 2;
+      for (final c in children[n.id]!) {
+        place(c, s);
+        s += span[c.id]! + gap;
+      }
+    }
+
+    // The root keeps its place: the tree starts where that puts it.
+    place(root, (down ? root.x : root.y) - (span[root.id]! - across(root)) / 2);
+    // What takes part but hangs from nothing would lie under the tree: it
+    // goes in a row below it, in the order it stood, and so does what that
+    // row would then cover.
+    final tree = _bounds(queue);
+    bool covers(Box box, BoardNode n) =>
+        n.x < box.right && box.left < n.x + n.w && n.y < box.bottom && box.top < n.y + n.h;
+    final rowTop = tree.bottom + gap * 2;
+    var x = tree.left;
+    final row = <String>{};
+    final busy = <Box>[tree];
+    while (true) {
+      final next = [
+        for (final n in board.nodes)
+          if (allowed.contains(n.id) && !seen.contains(n.id) && !row.contains(n.id) && busy.any((b) => covers(b, n)))
+            n,
+      ]..sort((a, b) => a.x.compareTo(b.x));
+      if (next.isEmpty) break;
+      for (final n in next) {
+        _moveWithContents(board, n, x - n.x, rowTop - n.y);
+        row.add(n.id);
+        busy.add(Board.boxOf(n));
+        x += n.w + gap;
+      }
+    }
+    board.fitFrames();
+    writeBoard(boardId, board);
+    return queue;
+  }
+
+  static double _childrenSpan(List<BoardNode> kids, Map<String, double> span, double gap) =>
+      kids.map((c) => span[c.id]!).reduce((a, b) => a + b) + gap * (kids.length - 1);
+
   /// Spreads apart what overlaps on board [boardId], keeping its layout:
   /// inside each frame, its members stay in their columns (and the frame
   /// fits them), then frames and loose nodes keep their rows; [gap] apart

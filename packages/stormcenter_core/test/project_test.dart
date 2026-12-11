@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:stormcenter_core/stormcenter_core.dart';
 import 'package:image/image.dart' as img;
@@ -2024,6 +2025,48 @@ Intro to places.
       expect([for (final n in there.nodes) (n.x, n.y)], [(0.0, 0.0), (300.0, 0.0)]);
       expect(project.readBoard(to.id).edges, hasLength(1));
       expect(() => project.copyOnBoard(from.id, ['nope']), throwsA(isA<ProjectException>()));
+    });
+
+    test('a tree grows from its root, each parent centred on its children', () {
+      final board = project.createArtifact(title: 'Tree', kind: ArtifactKind.board);
+      BoardNode box(double x, double y) => BoardNode(id: '', type: BoardNodeType.shape, x: x, y: y, w: 100, h: 50);
+      // root -> a, b; a -> a1, a2; scattered, and one node not connected.
+      final n = project.placeOnBoard(board.id, [
+        box(0, 0),
+        box(900, 900),
+        box(500, 1500),
+        box(-700, 300),
+        box(40, -800),
+        box(3000, 3000),
+        box(200, 60),
+      ]);
+      final [root, a, b, a1, a2, alone, inTheWay] = n;
+      for (final (f, t) in [(root, a), (root, b), (a, a1), (a, a2)]) {
+        project.connectOnBoard(board.id, f.id, t.id);
+      }
+      final laid = project.arrangeTree(board.id, root.id, gap: 40);
+      expect(laid.map((x) => x.id), [root.id, a.id, b.id, a2.id, a1.id], reason: 'siblings keep their order');
+      final out = project.readBoard(board.id);
+      (double, double) at(BoardNode x) => (out.node(x.id)!.x, out.node(x.id)!.y);
+      expect(at(root), (0.0, 0.0), reason: 'the root stays put');
+      // Levels 180 apart (100 wide, twice the gap between).
+      expect(at(a).$1, 180);
+      expect(at(a1).$1, 360);
+      // a's children: 50 + 40 + 50 tall, a centred on them; b below.
+      expect(at(a2).$2 + 140, at(a1).$2 + 50);
+      expect(at(a).$2 + 25, (at(a2).$2 + at(a1).$2 + 50) / 2);
+      expect(at(b).$2, at(a1).$2 + 50 + 40);
+      // The root centred on its children's whole span.
+      expect(at(root).$2 + 25, closeTo((at(a2).$2 + at(b).$2 + 50) / 2, 1e-9));
+      expect(at(alone), (3000.0, 3000.0));
+      // What hangs from nothing but lay where the tree went is put below it.
+      final bottom = [for (final x in [root, a, b, a1, a2]) out.node(x.id)!.y + 50].reduce(math.max);
+      expect(at(inTheWay), (at(a2).$1 - 360, bottom + 80));
+
+      project.arrangeTree(board.id, root.id, down: true);
+      final down = project.readBoard(board.id);
+      expect((down.node(root.id)!.x, down.node(root.id)!.y), (0.0, 0.0));
+      expect(down.node(a.id)!.y, 50 + 80);
     });
 
     test('a nested board card shows the region asked for', () {
