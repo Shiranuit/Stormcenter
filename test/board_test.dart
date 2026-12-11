@@ -9,6 +9,7 @@ import 'package:stormcenter/ui/board/board_canvas.dart';
 import 'package:stormcenter/ui/board/board_inspector.dart';
 import 'package:stormcenter/ui/comments_panel.dart';
 import 'package:stormcenter/ui/document/document_view.dart';
+import 'package:stormcenter/ui/kanban/kanban_screen.dart';
 import 'package:stormcenter/ui/media_import.dart';
 import 'package:stormcenter/ui/style.dart';
 import 'package:stormcenter/ui/web_page.dart';
@@ -431,9 +432,47 @@ void main() {
     await tester.pumpAndSettle();
     expect(live(), isTrue);
     expect(find.byTooltip('Open as the page'), findsNothing, reason: 'not opened over the board');
+    // It says how to leave, for a few seconds.
+    final hint = find.text('Using the web page here. Press Esc or click outside it to leave.');
+    expect(hint, findsOneWidget);
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+    expect(hint, findsNothing);
     await tester.tapAt(origin + const Offset(300, 600));
     await tester.pumpAndSettle();
     expect(live(), isFalse, reason: 'a click outside leaves it');
+
+    // Esc leaves it too.
+    await tester.tapAt(at);
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.tapAt(at);
+    await tester.pumpAndSettle();
+    expect(live(), isTrue);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(live(), isFalse);
+  });
+
+  testWidgets('a Kanban card is worked in place when double-clicked, until Esc', (tester) async {
+    final k = project.createArtifact(title: 'Priorities', kind: ArtifactKind.kanban);
+    project.placeOnBoard(board.id, [
+      BoardNode(id: '', type: BoardNodeType.artifact, artifact: k.id, x: 100, y: 400, w: 700, h: 360),
+    ]);
+    final origin = await pumpBoard(tester);
+    expect(find.byType(KanbanScreen), findsNothing);
+    final at = origin + const Offset(450, 650);
+    await tester.tapAt(at);
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.tapAt(at);
+    await tester.pumpAndSettle();
+    expect(find.descendant(of: find.byType(BoardCanvas), matching: find.byType(KanbanScreen)), findsOneWidget);
+    expect(find.text('Working in the Kanban here. Press Esc or click outside it to leave.'), findsOneWidget);
+    expect(find.byTooltip('Open as the page'), findsNothing, reason: 'not opened over the board');
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.byType(KanbanScreen), findsNothing);
+    expect(find.byType(KanbanPreview), findsOneWidget);
   });
 
   testWidgets('a picture dropped on the board is a document in its folder, its card its shape', (tester) async {
@@ -502,7 +541,7 @@ void main() {
     expect(find.text('related'), findsOneWidget, reason: 'relation type in the properties');
   });
 
-  testWidgets('Ctrl+G frames the selection; dragging the frame by its title moves what it holds', (tester) async {
+  testWidgets('the selection is put in a frame; dragging the frame by its title moves what it holds', (tester) async {
     final origin = await pumpBoard(tester);
     await tester.tapAt(origin + const Offset(200, 150));
     await tester.pumpAndSettle();
@@ -510,9 +549,7 @@ void main() {
     await tester.tapAt(origin + const Offset(600, 150));
     await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
     await tester.pumpAndSettle();
-    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
-    await tester.sendKeyEvent(LogicalKeyboardKey.keyG);
-    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.tap(find.byTooltip('Put in a frame'));
     await tester.pumpAndSettle();
 
     // The new frame's title is being edited.
@@ -560,8 +597,79 @@ void main() {
     expect(f().h, greaterThan(320));
   });
 
-  testWidgets('the group tool groups what it is dragged around, or drops an empty group', (tester) async {
-    final groupTool = find.byWidgetPredicate((w) => w is Tooltip && (w.message ?? '').startsWith('Group:'));
+  testWidgets('Ctrl+G groups: picked, moved and scaled as one, a second click goes in, Ctrl+Shift+G ungroups', (tester) async {
+    final origin = await pumpBoard(tester);
+    final state = tester.state<BoardCanvasState>(find.byType(BoardCanvas).first);
+    final ids = [for (final n in saved().nodes) n.id];
+    Future<void> ctrlG({bool shift = false}) async {
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      if (shift) await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyG);
+      if (shift) await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pumpAndSettle();
+    }
+
+    await tester.tapAt(origin + const Offset(200, 150));
+    await tester.pumpAndSettle();
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.tapAt(origin + const Offset(600, 150));
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.pumpAndSettle();
+    await ctrlG();
+    final group = saved().nodes.first.group;
+    expect(group, isNotNull);
+    expect([for (final n in saved().nodes) n.group], [group, group]);
+    expect(saved().nodes.where((n) => n.type == BoardNodeType.frame), isEmpty, reason: 'no frame');
+    expect(ws.undoLabel, 'Group');
+
+    // A click on one picks both, and dragging it moves both.
+    await tester.tapAt(origin + const Offset(450, 600));
+    await tester.pumpAndSettle();
+    await tester.tapAt(origin + const Offset(200, 150));
+    await tester.pumpAndSettle();
+    expect(state.selection, ids.toSet());
+    // (Away from the click, which would make a double-click.)
+    await tester.dragFrom(origin + const Offset(250, 180), const Offset(0, 100));
+    await tester.pumpAndSettle();
+    expect([for (final n in saved().nodes) n.y], [200.0, 200.0]);
+
+    // Its corner scales the whole of it: places, sizes and words.
+    final corner = origin + const Offset(740 + 6, 360 + 6);
+    final gesture = await tester.startGesture(corner, kind: PointerDeviceKind.mouse);
+    await gesture.moveTo(corner + const Offset(100, 20));
+    await gesture.moveTo(corner + const Offset(640, 160));
+    await gesture.up();
+    await tester.pumpAndSettle();
+    final scaled = saved().nodes;
+    expect(
+      [for (final n in scaled) (n.x, n.y, n.w, n.h)],
+      [(100.0, 200.0, 480.0, 320.0), (900.0, 200.0, 480.0, 320.0)],
+    );
+    expect(ws.undoLabel, 'Scale group');
+    ws.undo();
+    await tester.pumpAndSettle();
+
+    // A second click picks the one clicked alone.
+    await tester.tapAt(origin + const Offset(600, 250));
+    await tester.pumpAndSettle();
+    expect(state.selection, {ids[1]});
+
+    // Ctrl+Shift+G ungroups.
+    await tester.tapAt(origin + const Offset(200, 250));
+    await tester.pumpAndSettle();
+    expect(state.selection, ids.toSet());
+    await ctrlG(shift: true);
+    expect([for (final n in saved().nodes) n.group], [null, null]);
+    await tester.tapAt(origin + const Offset(450, 600));
+    await tester.pumpAndSettle();
+    await tester.tapAt(origin + const Offset(200, 250));
+    await tester.pumpAndSettle();
+    expect(state.selection, {ids[0]});
+  });
+
+  testWidgets('the frame tool frames what it is dragged around, or drops an empty frame', (tester) async {
+    final groupTool = find.byWidgetPredicate((w) => w is Tooltip && (w.message ?? '').startsWith('Frame:'));
     final origin = await pumpBoard(tester);
     await tester.tap(groupTool);
     await tester.pump();
@@ -878,6 +986,32 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.descendant(of: card, matching: find.text('Put the boss her', findRichText: true)), findsOneWidget);
     expect(saved().nodes, hasLength(2), reason: 'nothing deleted');
+
+    // The bubble clicked is picked: Delete deletes the thread, not the cards.
+    await tester.sendKeyEvent(LogicalKeyboardKey.delete);
+    await tester.pumpAndSettle();
+    expect(project.threadsFor(board.id), isEmpty);
+    expect(bubble, findsNothing);
+    expect(card, findsNothing);
+    expect(saved().nodes, hasLength(2));
+    expect(ws.undoLabel, 'Delete comment thread');
+    ws.undo();
+    await tester.pumpAndSettle();
+    expect(bubble, findsOneWidget);
+
+    // A thread's card deletes one comment of several, or the whole thread.
+    project.comment(threadId: t.id, author: 'user', body: 'Or there');
+    await tester.tap(bubble);
+    await tester.pumpAndSettle();
+    final deleteOne = find.descendant(of: card, matching: find.byTooltip('Delete this comment'));
+    expect(deleteOne, findsNWidgets(2));
+    await tester.tap(deleteOne.last);
+    await tester.pumpAndSettle();
+    expect(project.thread(t.id)!.comments.map((c) => c.body), ['Put the boss her']);
+    await tester.tap(find.descendant(of: card, matching: find.byTooltip('Delete the thread')));
+    await tester.pumpAndSettle();
+    expect(project.thread(t.id), isNull);
+    expect(card, findsNothing);
   });
 
   testWidgets('the comment tool pins to what is clicked, or to the empty spot', (tester) async {

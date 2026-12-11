@@ -21,7 +21,7 @@ import '../toast.dart';
 
 enum BoardTool { select, note, frame, sticky, text, rect, ellipse, polygon, line, arrow, comment }
 
-enum _Drag { none, pan, move, resize, connect, marquee, frame, bend, shape, line, lineEnd, lineMove }
+enum _Drag { none, pan, move, resize, scale, connect, marquee, frame, bend, shape, line, lineEnd, lineMove }
 
 const _minZoom = 0.03;
 
@@ -150,6 +150,25 @@ class BoardCanvasState extends State<BoardCanvas> {
   String? _editing;
   String? _focusedNested;
 
+  /// A short note over the board on going into a card to use it in place:
+  /// what it is, and how to come back out. It fades after a few seconds.
+  String? _nestedHint;
+  Timer? _nestedHintTimer;
+
+  /// The comment thread picked on the board, by its bubble: Delete
+  /// deletes it.
+  String? _selectedThread;
+
+  /// A press on a member of a group picked whole: unless it drags, it
+  /// picks that member (or line) alone, to work on it inside the group.
+  String? _enterOnUp;
+  bool _enterLine = false;
+
+  /// A group being scaled: each node's box and word size, and each line's
+  /// ends and bends, as they were (world units).
+  final _scaleNodes = <String, (Rect, double?)>{};
+  final _scaleEdges = <String, (BoardPoint?, BoardPoint?, List<BoardPoint>)>{};
+
   /// The comment card open on the board: a new comment at its pin, or a
   /// thread (from its bubble).
   ({BoardPin pin, String? thread})? _commentCard;
@@ -224,6 +243,7 @@ class BoardCanvasState extends State<BoardCanvas> {
   @override
   void dispose() {
     _nestedViewSave?.cancel();
+    _nestedHintTimer?.cancel();
     _focus.dispose();
     super.dispose();
   }
@@ -865,6 +885,170 @@ class BoardCanvasState extends State<BoardCanvas> {
     widget.onStateChanged?.call();
   }
 
+  // --------------------------------------------------------------- groups
+
+  /// [nodes] and [lines] with whatever else is in the groups they are in.
+  (Set<String>, Set<String>) _grouped(Iterable<String> nodes, Iterable<String> lines) {
+    final n = {...nodes}, l = {...lines};
+    final board = _board;
+    if (board == null) return (n, l);
+    final groups = {
+      for (final x in board.nodes)
+        if (n.contains(x.id)) ?x.group,
+      for (final e in board.edges)
+        if (l.contains(e.id)) ?e.group,
+    };
+    if (groups.isEmpty) return (n, l);
+    for (final x in board.nodes) {
+      if (groups.contains(x.group)) n.add(x.id);
+    }
+    for (final e in board.edges) {
+      if (groups.contains(e.group)) l.add(e.id);
+    }
+    return (n, l);
+  }
+
+  /// Widens the selection to the whole of each group it touches.
+  void _selectGrouped() {
+    final (nodes, lines) = _grouped(_selected, _selectedLines);
+    _selected
+      ..clear()
+      ..addAll(nodes);
+    _setLines(lines);
+  }
+
+  /// The group the selection is, when it is one whole group and nothing
+  /// else.
+  String? _wholeGroup() {
+    final board = _board;
+    final lines = _selectedLines;
+    if (board == null || _selectedEdge != null || _selected.length + lines.length < 2) return null;
+    final groups = {
+      for (final n in board.nodes)
+        if (_selected.contains(n.id)) n.group,
+      for (final e in board.edges)
+        if (lines.contains(e.id)) e.group,
+    };
+    if (groups.length != 1 || groups.single == null) return null;
+    final (nodes, all) = _grouped(_selected, lines);
+    return nodes.length == _selected.length && all.length == lines.length ? groups.single : null;
+  }
+
+  /// Where a whole group picked is outlined on screen, its corners
+  /// scaling it.
+  Rect? _groupBox() {
+    if (_wholeGroup() == null) return null;
+    final nodes = _selectionBounds(), lines = _linesBounds();
+    final box = nodes == null ? lines : (lines == null ? nodes : nodes.expandToInclude(lines));
+    return box?.inflate(6);
+  }
+
+  /// Whether the selection holds two things or more, not already one group.
+  bool get canGroup => _selected.length + _selectedLines.length >= 2 && _wholeGroup() == null;
+
+  /// Whether anything picked is in a group.
+  bool get canUngroup {
+    final board = _board;
+    if (board == null) return false;
+    final lines = _selectedLines;
+    return board.nodes.any((n) => n.group != null && _selected.contains(n.id)) ||
+        board.edges.any((e) => e.group != null && (lines.contains(e.id) || e.id == _selectedEdge));
+  }
+
+  /// Groups what is picked (Ctrl+G): it is picked, moved and scaled as one.
+  void groupSelection() {
+    if (_selected.length + _selectedLines.length < 2) {
+      if (_selected.isNotEmpty || _selectedLines.isNotEmpty) {
+        showToast(context, 'Pick two things or more to group them');
+      }
+      return;
+    }
+    if (_wholeGroup() != null) return;
+    final nodes = _selected.toList(), lines = _selectedLines.toList();
+    _ws.mutate(label: 'Group', (p) => p.groupOnBoard(widget.boardId, nodes, edgeIds: lines));
+    setState(() {
+      _selected
+        ..clear()
+        ..addAll(nodes);
+      _setLines(lines);
+    });
+    widget.onStateChanged?.call();
+  }
+
+  /// Breaks up the groups of what is picked (Ctrl+Shift+G), leaving it
+  /// picked.
+  void ungroupSelection() {
+    if (!canUngroup) return;
+    final ids = [..._selected, ..._selectedLines, ?_selectedEdge];
+    final nodes = {..._selected}, lines = {..._selectedLines};
+    _ws.mutate(label: 'Ungroup', (p) => p.ungroupOnBoard(widget.boardId, ids));
+    setState(() {
+      _selected
+        ..clear()
+        ..addAll(nodes);
+      _setLines(lines);
+    });
+    widget.onStateChanged?.call();
+  }
+
+  /// Starts scaling the group picked from its [corner], pressed at [world].
+  void _beginScale(Board board, int corner, Offset world) {
+    _drag = _Drag.scale;
+    _dragStart = world;
+    _resizeCorner = corner;
+    final lines = _selectedLines;
+    // Frames in it bring what they hold.
+    final moving = _withContents(board.nodes.where((n) => _selected.contains(n.id)));
+    _scaleNodes
+      ..clear()
+      ..addAll({
+        for (final n in board.nodes)
+          if (moving.contains(n.id)) n.id: (Rect.fromLTWH(n.x, n.y, n.w, n.h), n.fontSize),
+      });
+    _scaleEdges
+      ..clear()
+      ..addAll({
+        for (final e in board.edges)
+          if (lines.contains(e.id) || (moving.contains(e.from) && moving.contains(e.to)))
+            e.id: (e.fromAt, e.toAt, [...e.points]),
+      });
+    final box = _groupBox()!.deflate(6);
+    _originBox = Rect.fromPoints(_toWorld(box.topLeft), _toWorld(box.bottomRight));
+  }
+
+  /// Scales the group picked to [box] (world units), from where it was
+  /// when the scaling began: places, sizes, the size of words, and lines.
+  void _scaleTo(Board board, Rect box) {
+    final from = _originBox;
+    if (from.width <= 0 || from.height <= 0) return;
+    final sx = box.width / from.width, sy = box.height / from.height;
+    double x(double v) => (box.left + (v - from.left) * sx).roundToDouble();
+    double y(double v) => (box.top + (v - from.top) * sy).roundToDouble();
+    BoardPoint point(BoardPoint p) => (x(p.$1), y(p.$2));
+    for (final n in board.nodes) {
+      final (r, font) = _scaleNodes[n.id] ?? (null, null);
+      if (r == null) continue;
+      n
+        ..x = x(r.left)
+        ..y = y(r.top)
+        ..w = math.max(8, r.width * sx).roundToDouble()
+        ..h = math.max(8, r.height * sy).roundToDouble();
+      if (n.type == BoardNodeType.text || n.type == BoardNodeType.sticky || n.type == BoardNodeType.shape) {
+        final size = (font ?? BoardInspector.baseFontSize(n)) * math.min(sx, sy);
+        n.fontSize = (size * 10).roundToDouble().clamp(60, 4000) / 10;
+      }
+    }
+    for (final e in board.edges) {
+      final o = _scaleEdges[e.id];
+      if (o == null) continue;
+      final (start, end, points) = o;
+      if (e.from.isEmpty && start != null) e.fromAt = point(start);
+      if (e.to.isEmpty && end != null) e.toAt = point(end);
+      e.points = [for (final p in points) point(p)];
+    }
+    board.fitFrames();
+  }
+
   /// Lays the selection out in a grid; a single frame lays out what it holds.
   void arrangeSelection() {
     final ids = _selected.toList();
@@ -972,7 +1156,7 @@ class BoardCanvasState extends State<BoardCanvas> {
       );
     }
     final r = _screenRect(f);
-    final title = (f.text ?? '').trim().isEmpty ? 'Untitled group' : f.text!.trim();
+    final title = (f.text ?? '').trim().isEmpty ? 'Untitled frame' : f.text!.trim();
     // As large as fits: the longest word on one line, the title in about
     // three.
     final longest = title.split(RegExp(r'\s+')).map((w) => w.length).reduce(math.max);
@@ -1198,6 +1382,14 @@ class BoardCanvasState extends State<BoardCanvas> {
   }
 
   void deleteSelection() {
+    if (_selectedThread case final thread? when _ws.project.thread(thread) != null) {
+      _ws.mutate(label: 'Delete comment thread', (p) => p.deleteThread(thread));
+      setState(() {
+        _selectedThread = null;
+        _commentCard = null;
+      });
+      return;
+    }
     final ids = [..._selected, ?_selectedEdge, ..._selectedLines];
     if (ids.isEmpty) return;
     _ws.mutate(label: 'Remove from board', (p) => p.removeFromBoard(widget.boardId, ids));
@@ -1252,14 +1444,10 @@ class BoardCanvasState extends State<BoardCanvas> {
     }
     final a = _ws.project.artifact(node.artifact ?? '');
     if (a == null) return;
-    // A nested board, or a web page, is used in place until a click
-    // outside it.
-    if ((a.kind == ArtifactKind.board && widget.depth < 3 && !widget.ancestors.contains(a.id)) ||
-        (a.kind == ArtifactKind.web && a.url != null)) {
-      setState(() {
-        _focusedNested = node.id;
-        _selected.clear();
-      });
+    // A nested board, a Kanban or a web page is used in place until Esc
+    // or a click outside it.
+    if (_usableInPlace(a)) {
+      enterNested(node.id);
     } else if (a.kind == ArtifactKind.board || a.kind == ArtifactKind.folder) {
       _ws.open(a.id);
     } else {
@@ -1268,15 +1456,70 @@ class BoardCanvasState extends State<BoardCanvas> {
     }
   }
 
-  void enterNested(String nodeId) => setState(() {
-    _focusedNested = nodeId;
-    _selected.clear();
-  });
+  /// Whether [a] is used in place on the board when double-clicked: a
+  /// board (not too deep, and not one holding this one), a Kanban or a web
+  /// page.
+  bool _usableInPlace(Artifact a) => switch (a.kind) {
+    ArtifactKind.board => widget.depth < 3 && !widget.ancestors.contains(a.id),
+    ArtifactKind.kanban => true,
+    ArtifactKind.web => a.url != null,
+    _ => false,
+  };
+
+  /// Goes into card [nodeId] to use it in place, saying for a few seconds
+  /// how to come back out.
+  void enterNested(String nodeId) {
+    final a = _ws.project.artifact(_board?.node(nodeId)?.artifact ?? '');
+    final what = switch (a?.kind) {
+      ArtifactKind.web => 'Using the web page here',
+      ArtifactKind.kanban => 'Working in the Kanban here',
+      _ => 'Working in the board here',
+    };
+    _nestedHintTimer?.cancel();
+    _nestedHintTimer = Timer(const Duration(seconds: 4), () {
+      if (mounted) setState(() => _nestedHint = null);
+    });
+    setState(() {
+      _focusedNested = nodeId;
+      _selected.clear();
+      _nestedHint = '$what. Press Esc or click outside it to leave.';
+    });
+  }
 
   void _exitNested() {
-    setState(() => _focusedNested = null);
+    _nestedHintTimer?.cancel();
+    setState(() {
+      _focusedNested = null;
+      _nestedHint = null;
+    });
     _focus.requestFocus();
   }
+
+  /// The note shown on going into a card, at the top of the board.
+  Widget _nestedHintView(ColorScheme scheme) => Positioned(
+    top: widget.depth == 0 ? 64 : 8,
+    left: 0,
+    right: 0,
+    child: IgnorePointer(
+      child: Center(
+        child: AnimatedSwitcher(
+          duration: const Duration(milliseconds: 250),
+          child: _nestedHint == null
+              ? const SizedBox.shrink()
+              : Material(
+                  key: ValueKey(_nestedHint),
+                  color: scheme.inverseSurface.withValues(alpha: 0.9),
+                  borderRadius: BorderRadius.circular(8),
+                  elevation: 3,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                    child: Text(_nestedHint!, style: TextStyle(fontSize: 13, color: scheme.onInverseSurface)),
+                  ),
+                ),
+        ),
+      ),
+    ),
+  );
 
   void _nestedViewChanged(String nodeId, BoardViewport view) {
     _pendingViews[nodeId] = view;
@@ -1313,12 +1556,14 @@ class BoardCanvasState extends State<BoardCanvas> {
     final world = _toWorld(local);
     final node = _hitNode(world);
     final a = node?.artifact == null ? null : _ws.project.artifact(node!.artifact!);
-    if (node != null) {
+    if (node != null && !_selected.contains(node.id)) {
       setState(() {
         _selected
           ..clear()
           ..add(node.id);
+        _lines.clear();
         _selectedEdge = null;
+        _selectGrouped();
       });
       widget.onStateChanged?.call();
     }
@@ -1349,6 +1594,8 @@ class BoardCanvasState extends State<BoardCanvas> {
           for (final m in statusMoves(_ws.project.schema, a))
             item(m.value, statusMoveIcon(m), m.label, color: statusMoveColor(m, Theme.of(context).colorScheme)),
           const PopupMenuDivider(),
+          if (canGroup) item('group', Icons.group_work_outlined, 'Group (Ctrl+G)'),
+          if (canUngroup) item('ungroup', Icons.layers_clear_outlined, 'Ungroup (Ctrl+Shift+G)'),
           item('copy', Icons.copy_rounded, 'Copy'),
           item('duplicate', Icons.control_point_duplicate_rounded, 'Duplicate'),
           item('remove', Icons.delete_outline_rounded, 'Remove from board'),
@@ -1360,6 +1607,8 @@ class BoardCanvasState extends State<BoardCanvas> {
           if (node.type == BoardNodeType.frame && (node.members?.isNotEmpty ?? false))
             item('linksFrame', Icons.hub_outlined, 'Arrange by connections'),
           const PopupMenuDivider(),
+          if (canGroup) item('group', Icons.group_work_outlined, 'Group (Ctrl+G)'),
+          if (canUngroup) item('ungroup', Icons.layers_clear_outlined, 'Ungroup (Ctrl+Shift+G)'),
           item('copy', Icons.copy_rounded, 'Copy'),
           item('duplicate', Icons.control_point_duplicate_rounded, 'Duplicate'),
           item('remove', Icons.delete_outline_rounded, 'Remove from board'),
@@ -1403,6 +1652,10 @@ class BoardCanvasState extends State<BoardCanvas> {
         break;
       case 'remove':
         deleteSelection();
+      case 'group':
+        groupSelection();
+      case 'ungroup':
+        ungroupSelection();
       case 'copy':
         copySelection();
       case 'duplicate':
@@ -1592,7 +1845,7 @@ class BoardCanvasState extends State<BoardCanvas> {
           child: Tooltip(
             message: first.length > 160 ? '${first.substring(0, 159)}…' : first,
             child: Material(
-              color: _ws.focusedThread == t.id ? scheme.primary : scheme.tertiary,
+              color: _ws.focusedThread == t.id || _selectedThread == t.id ? scheme.primary : scheme.tertiary,
               shape: RoundedRectangleBorder(
                 side: BorderSide(color: scheme.surface, width: 1.5),
                 borderRadius: const BorderRadius.only(
@@ -1603,7 +1856,17 @@ class BoardCanvasState extends State<BoardCanvas> {
               ),
               elevation: 2,
               child: InkWell(
-                onTap: () => _openComment(pin, thread: t.id),
+                // Picks it (Delete deletes it) and opens it.
+                onTap: () {
+                  setState(() {
+                    _selectedThread = t.id;
+                    _selected.clear();
+                    _selectedEdge = null;
+                    _lines.clear();
+                  });
+                  _focus.requestFocus();
+                  _openComment(pin, thread: t.id);
+                },
                 child: Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
                   child: Row(
@@ -1644,7 +1907,12 @@ class BoardCanvasState extends State<BoardCanvas> {
     final local = e.localPosition;
     final world = _toWorld(local);
     if (_insideInteractiveChild(world)) return;
-    if (_commentCard != null) setState(() => _commentCard = null);
+    if (_commentCard != null || _selectedThread != null) {
+      setState(() {
+        _commentCard = null;
+        _selectedThread = null;
+      });
+    }
     _focus.requestFocus();
     if (_editing != null) {
       FocusManager.instance.primaryFocus?.unfocus();
@@ -1661,14 +1929,15 @@ class BoardCanvasState extends State<BoardCanvas> {
     _dragMoved = false;
 
     _secondary = e.buttons & kSecondaryMouseButton != 0;
+    _enterOnUp = null;
     // The middle or right button pans, as does the left with Space held.
     if (e.buttons & (kMiddleMouseButton | kSecondaryMouseButton) != 0 ||
         HardwareKeyboard.instance.isLogicalKeyPressed(LogicalKeyboardKey.space)) {
       _drag = _Drag.pan;
       return;
     }
-    // The group tool: drag around cards to group them, or click for an
-    // empty group.
+    // The frame tool: drag around cards to frame them, or click for an
+    // empty frame.
     if (_tool == BoardTool.frame) {
       _drag = _Drag.frame;
       _marqueeStart = local;
@@ -1752,7 +2021,15 @@ class BoardCanvasState extends State<BoardCanvas> {
       }
     }
 
-    if (_selected.length == 1) {
+    // A whole group picked scales from the corners of its outline.
+    if (_groupBox() case final box? when widget.interactive) {
+      if (OverlayPainter.cornerAt(box, local) case final corner?) {
+        _beginScale(board, corner, world);
+        return;
+      }
+    }
+
+    if (_selected.length == 1 && _wholeGroup() == null) {
       final n = board.node(_selected.first);
       if (n != null && !_fitted(n)) {
         final r = _screenRect(n);
@@ -1782,17 +2059,29 @@ class BoardCanvasState extends State<BoardCanvas> {
         }
         return;
       }
+      // A node in a group picks the group; a second click on it, without
+      // a drag, picks the node alone.
+      final (members, memberLines) = _grouped([node.id], const []);
       setState(() {
         final lines = {..._selectedLines};
         _selectedEdge = null;
         if (HardwareKeyboard.instance.isShiftPressed) {
-          if (!_selected.remove(node.id)) _selected.add(node.id);
+          if (_selected.contains(node.id)) {
+            _selected.removeAll(members);
+            lines.removeAll(memberLines);
+          } else {
+            _selected.addAll(members);
+            lines.addAll(memberLines);
+          }
           _setLines(lines);
         } else if (!_selected.contains(node.id)) {
           _selected
             ..clear()
-            ..add(node.id);
-          _lines.clear();
+            ..addAll(members);
+          _setLines(memberLines);
+        } else if (node.group != null && _wholeGroup() == node.group) {
+          _enterOnUp = node.id;
+          _enterLine = false;
         }
       });
       _beginMove(board, world);
@@ -1807,6 +2096,24 @@ class BoardCanvasState extends State<BoardCanvas> {
         widget.onStateChanged?.call();
         return;
       }
+      if (edge.group != null && _wholeGroup() == edge.group) {
+        _enterOnUp = edge.id;
+        _enterLine = true;
+      }
+      _beginMove(board, world);
+      return;
+    }
+    if (edge != null && edge.group != null && !isDouble) {
+      // A line in a group picks the group.
+      final adding = HardwareKeyboard.instance.isShiftPressed;
+      final keptLines = adding ? {..._selectedLines} : <String>{};
+      final (members, memberLines) = _grouped(const [], [edge.id]);
+      setState(() {
+        _selectedEdge = null;
+        if (!adding) _selected.clear();
+        _selected.addAll(members);
+        _setLines({...keptLines, ...memberLines});
+      });
       _beginMove(board, world);
       return;
     }
@@ -1961,6 +2268,10 @@ class BoardCanvasState extends State<BoardCanvas> {
             ..w = r.width.roundToDouble()
             ..h = r.height.roundToDouble();
         });
+      case _Drag.scale:
+        final r = resizedBox(_originBox, _resizeCorner, world - _dragStart, keepRatio: true, minW: 16, minH: 16);
+        _dragMoved = true;
+        setState(() => _scaleTo(board, r));
       case _Drag.bend:
         final edge = board.edges.where((x) => x.id == _selectedEdge).firstOrNull;
         if (edge == null || _bend < 0 || _bend >= edge.points.length) return;
@@ -2030,6 +2341,8 @@ class BoardCanvasState extends State<BoardCanvas> {
             for (final g in _edgeGeometry())
               if (_lineIds(board).contains(g.id) && _routeTouches(g.route, rect)) g.id,
           });
+          // What is in a group brings the rest of it.
+          _selectGrouped();
         });
       case _Drag.none:
         break;
@@ -2046,9 +2359,24 @@ class BoardCanvasState extends State<BoardCanvas> {
         // dropped on, or leave theirs.
         if (_dragMoved) {
           _save(nodes: _origin.keys.toList(), edges: _originLines.keys.toList(), regroup: _selected.toList(), label: 'Move on board');
+        } else if (_enterOnUp case final id?) {
+          // A second click on a group: the member clicked alone.
+          setState(() {
+            _selected.clear();
+            _lines.clear();
+            if (_enterLine) {
+              _setLines([id]);
+            } else {
+              _selected.add(id);
+            }
+          });
+          widget.onStateChanged?.call();
         }
+        _enterOnUp = null;
       case _Drag.resize:
         if (_dragMoved) _save(nodes: _selected.toList(), label: 'Resize');
+      case _Drag.scale:
+        if (_dragMoved) _save(nodes: _scaleNodes.keys.toList(), edges: _scaleEdges.keys.toList(), label: 'Scale group');
       case _Drag.bend:
         final id = _selectedEdge;
         final edge = _board?.edges.where((x) => x.id == id).firstOrNull;
@@ -2182,9 +2510,9 @@ class BoardCanvasState extends State<BoardCanvas> {
     place([node], world: area.topLeft + Offset(node.w / 2, node.h / 2));
   }
 
-  /// Makes a group from a rectangle drawn on screen with the group tool:
-  /// around the nodes that lie in it (those not in a group that does too),
-  /// or, around nothing, an empty group that size (a click: a default one
+  /// Makes a frame from a rectangle drawn on screen with the frame tool:
+  /// around the nodes that lie in it (those not in a frame that does too),
+  /// or, around nothing, an empty frame that size (a click: a default one
   /// there). Then its title is edited.
   void _drawFrame(Rect screen) {
     final board = _board;
@@ -2203,7 +2531,7 @@ class BoardCanvasState extends State<BoardCanvas> {
     ];
     BoardNode? frame;
     if (top.isNotEmpty) {
-      frame = _ws.mutate(label: 'Group', (p) => p.frameNodes(widget.boardId, top, title: ''));
+      frame = _ws.mutate(label: 'Frame', (p) => p.frameNodes(widget.boardId, top, title: ''));
     } else {
       final small = screen.width < 12 && screen.height < 12;
       final placed = place([
@@ -2230,8 +2558,12 @@ class BoardCanvasState extends State<BoardCanvas> {
   void _onHover(PointerHoverEvent e) {
     _pointer = e.localPosition;
     var cursor = SystemMouseCursors.basic;
+    final group = _tool == BoardTool.select ? _groupBox() : null;
+    final groupCorner = group == null ? null : OverlayPainter.cornerAt(group, e.localPosition);
     if (_tool != BoardTool.select) {
       cursor = SystemMouseCursors.precise;
+    } else if (groupCorner != null) {
+      cursor = groupCorner.isEven ? SystemMouseCursors.resizeUpLeftDownRight : SystemMouseCursors.resizeUpRightDownLeft;
     } else if (_selected.length == 1) {
       final n = _board?.node(_selected.first);
       if (n != null && !_fitted(n)) {
@@ -2276,7 +2608,14 @@ class BoardCanvasState extends State<BoardCanvas> {
       return KeyEventResult.handled;
     }
     if (key == LogicalKeyboardKey.escape) {
-      if (_tool != BoardTool.select) {
+      if (_focusedNested != null) {
+        _exitNested();
+      } else if (_commentCard != null || _selectedThread != null) {
+        setState(() {
+          _commentCard = null;
+          _selectedThread = null;
+        });
+      } else if (_tool != BoardTool.select) {
         tool = BoardTool.select;
       } else if (_selected.isNotEmpty || _selectedEdge != null || _selectedLines.isNotEmpty) {
         setState(() {
@@ -2289,8 +2628,12 @@ class BoardCanvasState extends State<BoardCanvas> {
       }
       return KeyEventResult.handled;
     }
-    if (key == LogicalKeyboardKey.keyG && HardwareKeyboard.instance.isControlPressed && _selected.isNotEmpty) {
-      frameSelection();
+    if (key == LogicalKeyboardKey.keyG && HardwareKeyboard.instance.isControlPressed && widget.interactive) {
+      if (HardwareKeyboard.instance.isShiftPressed) {
+        ungroupSelection();
+      } else {
+        groupSelection();
+      }
       return KeyEventResult.handled;
     }
     if (key == LogicalKeyboardKey.keyF &&
@@ -2344,7 +2687,8 @@ class BoardCanvasState extends State<BoardCanvas> {
         _initView(ws);
         final visible = (Offset.zero & _size).inflate(200);
         _computeTiles(board);
-        final single = _selected.length == 1 ? board.node(_selected.first) : null;
+        final groupBox = _groupBox();
+        final single = _selected.length == 1 && groupBox == null ? board.node(_selected.first) : null;
         final ancestors = {...widget.ancestors, widget.boardId};
         final lit = _lit(board);
         // In the spotlight, what the selection isn't connected to recedes.
@@ -2464,8 +2808,10 @@ class BoardCanvasState extends State<BoardCanvas> {
                   painter: OverlayPainter(
                     selected: [
                       for (final n in board.nodes)
-                        if (_selected.contains(n.id)) _screenRect(n),
+                        if (_selected.contains(n.id) && groupBox == null) _screenRect(n),
                     ],
+                    groupBox: groupBox,
+                    groupHandles: widget.interactive && _editing == null,
                     handlesFor: single == null || !widget.interactive || _editing != null || _fitted(single)
                         ? null
                         : _screenRect(single),
@@ -2569,6 +2915,7 @@ class BoardCanvasState extends State<BoardCanvas> {
                     ),
                   ),
                 if (widget.depth == 0) ..._pins(board, scheme),
+                _nestedHintView(scheme),
                 ?_commentCardView(board),
                 ..._selectionBar(scheme),
                 ?_inspector(),
@@ -2770,8 +3117,16 @@ class BoardCanvasState extends State<BoardCanvas> {
           ),
         );
       }
+      if (canGroup) {
+        children.add(_BarButton(icon: Icons.group_work_outlined, tooltip: 'Group (Ctrl+G)', onPressed: groupSelection));
+      }
+      if (canUngroup) {
+        children.add(
+          _BarButton(icon: Icons.layers_clear_outlined, tooltip: 'Ungroup (Ctrl+Shift+G)', onPressed: ungroupSelection),
+        );
+      }
       if (!oneFrame) {
-        children.add(_BarButton(icon: Icons.crop_free_rounded, tooltip: 'Frame (Ctrl+G)', onPressed: frameSelection));
+        children.add(_BarButton(icon: Icons.crop_free_rounded, tooltip: 'Put in a frame', onPressed: frameSelection));
       }
       if (nodes.any((n) => n.type == BoardNodeType.shape && (n.shape ?? 'rect') == 'rect')) {
         children.add(
@@ -2783,11 +3138,15 @@ class BoardCanvasState extends State<BoardCanvas> {
       }
       if (nodes.length == 1 && nodes.first.type == BoardNodeType.artifact) {
         final a = _ws.project.artifact(nodes.first.artifact ?? '');
-        if (a != null && a.kind == ArtifactKind.board && widget.depth < 3) {
+        if (a != null && _usableInPlace(a)) {
           children.add(
             _BarButton(
               icon: Icons.zoom_in_map_rounded,
-              tooltip: 'Enter board (double-click)',
+              tooltip: switch (a.kind) {
+                ArtifactKind.web => 'Use the page here (double-click)',
+                ArtifactKind.kanban => 'Work in the Kanban here (double-click)',
+                _ => 'Enter board (double-click)',
+              },
               onPressed: () => enterNested(nodes.first.id),
             ),
           );

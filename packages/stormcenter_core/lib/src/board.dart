@@ -54,6 +54,7 @@ class BoardNode {
     this.dash,
     this.view,
     this.members,
+    this.group,
   }) : shape = shapeName(shape),
        sides = shapeSides(shape, sides);
 
@@ -124,6 +125,11 @@ class BoardNode {
   /// lie.
   List<String>? members;
 
+  /// The group this node is in: nodes and drawn lines that share it are
+  /// picked, moved and scaled as one in the app. Unlike a frame, a group
+  /// draws nothing and holds no place of its own. Null: in no group.
+  String? group;
+
   factory BoardNode.fromJson(Map<String, Object?> json) => BoardNode(
     id: json['id'] as String,
     type: BoardNodeType.parse(json['type']),
@@ -144,6 +150,7 @@ class BoardNode {
         ? null
         : BoardViewport.fromJson((json['view'] as Map).cast()),
     members: (json['members'] as List?)?.cast<String>().toList(),
+    group: json['group'] as String?,
   );
 
   Map<String, Object?> toJson() => {
@@ -164,6 +171,7 @@ class BoardNode {
     'h': h,
     if (view != null) 'view': view!.toJson(),
     if (type == BoardNodeType.frame) 'members': members ?? const <String>[],
+    if (group != null) 'group': group,
   };
 }
 
@@ -186,6 +194,7 @@ class BoardEdge {
     this.width,
     this.fromAt,
     this.toAt,
+    this.group,
   }) : points = points ?? [];
 
   /// [kind] of a line drawn with the Line or Arrow tool: a drawing, which
@@ -241,6 +250,9 @@ class BoardEdge {
   BoardPoint? fromAt;
   BoardPoint? toAt;
 
+  /// The group this connector or line is in, as [BoardNode.group].
+  String? group;
+
   /// Whether this is a drawn line rather than a connector.
   bool get isLine => kind == line;
 
@@ -270,6 +282,7 @@ class BoardEdge {
     width: (json['width'] as num?)?.toDouble(),
     fromAt: _point(json['fromAt']),
     toAt: _point(json['toAt']),
+    group: json['group'] as String?,
   );
 
   Map<String, Object?> toJson() => {
@@ -287,6 +300,7 @@ class BoardEdge {
     if (width != null) 'width': width,
     if (fromAt case (final x, final y)) 'fromAt': [x, y],
     if (toAt case (final x, final y)) 'toAt': [x, y],
+    if (group != null) 'group': group,
   };
 }
 
@@ -420,6 +434,21 @@ class Board {
         for (final id in f.members ?? const <String>[])
           if (ids.contains(id) && id != f.id && held.add(id)) id,
       ];
+    }
+  }
+
+  /// Takes everything out of a group that has fewer than two things left
+  /// in it.
+  void pruneGroups() {
+    final count = <String, int>{};
+    for (final g in [for (final n in nodes) n.group, for (final e in edges) e.group]) {
+      if (g != null) count[g] = (count[g] ?? 0) + 1;
+    }
+    for (final n in nodes) {
+      if ((count[n.group] ?? 0) < 2) n.group = null;
+    }
+    for (final e in edges) {
+      if ((count[e.group] ?? 0) < 2) e.group = null;
     }
   }
 

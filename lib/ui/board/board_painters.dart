@@ -381,7 +381,14 @@ class OverlayPainter extends CustomPainter {
     this.bends = const [],
     this.addBends = const [],
     this.ends = const [],
+    this.groupBox,
+    this.groupHandles = true,
   });
+
+  /// A whole group picked: a dashed outline around it, with corners that
+  /// scale it when [groupHandles].
+  final Rect? groupBox;
+  final bool groupHandles;
 
   /// A selected drawn line's two ends, which can be dragged.
   final List<Offset> ends;
@@ -425,6 +432,17 @@ class OverlayPainter extends CustomPainter {
       ..strokeWidth = 1.6;
     for (final r in selected) {
       canvas.drawRRect(RRect.fromRectAndRadius(r.inflate(3), const Radius.circular(6)), outline);
+    }
+    if (groupBox case final g?) {
+      canvas.drawPath(ShapePainter._dashedPath(Path()..addRect(g), 6, 4), outline);
+      if (groupHandles) {
+        final fill = Paint()..color = surface;
+        for (final corner in corners(g)) {
+          final handle = Rect.fromCenter(center: corner, width: handleSize, height: handleSize);
+          canvas.drawRect(handle, fill);
+          canvas.drawRect(handle, outline);
+        }
+      }
     }
     final h = handlesFor;
     if (h != null) {

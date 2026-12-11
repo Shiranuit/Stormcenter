@@ -1203,7 +1203,10 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
             'that frame, and one moved out of the area of its frame leaves it; '
             'frame (a frame id, or null for none) sets that outright. Frames '
             'always fit what they hold, so the x/y/w/h of a frame only matter '
-            'while it is empty.',
+            'while it is empty. group (any id; null: none) puts nodes in a '
+            'group: nodes sharing one are picked, moved and scaled as one in '
+            'the app, with nothing drawn around them; a group left with one '
+            'node ends.',
         inputSchema: Schema.object(
           properties: {
             'board': Schema.string(),
@@ -1224,6 +1227,7 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
                   'shape': Schema.string(description: 'rect, ellipse or polygon (triangle and diamond are polygons of 3 and 4 sides).'),
                   'sides': Schema.int(description: "A polygon's sides, 3 to 12; the usual: 6."),
                   'frame': Schema.string(description: 'Frame to put the node in; null takes it out of its frame.'),
+                  'group': Schema.string(description: 'Group to put the node in (any id); null takes it out of its group.'),
                   'fit': Schema.bool(description: 'Size a document card to its text.'),
                 },
                 required: ['id'],
@@ -2010,6 +2014,7 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
         '${n.stroke == null ? '' : ' stroke ${n.stroke}'}'
         '${n.strokeWidth == null ? '' : ' strokeWidth ${n.strokeWidth}'}'
         '${n.fontSize == null ? '' : ' fontSize ${n.fontSize}'}'
+        '${n.group == null ? '' : ' group ${n.group}'}'
         '${pins == 0 ? '' : ' ($pins comment thread${pins == 1 ? '' : 's'})'}',
       );
     }
@@ -2031,6 +2036,7 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
         '${e.relation == null ? '' : ' (relation ${e.relation})'}'
         '${e.color == null ? '' : ' colour ${e.color}'}'
         '${e.style == null ? '' : ' ${e.style}'}'
+        '${e.group == null ? '' : ' group ${e.group}'}'
         '${e.points.isEmpty ? '' : ' through ${e.points.map((p) => '(${p.$1.round()}, ${p.$2.round()})').join(' ')}'}',
       );
     }

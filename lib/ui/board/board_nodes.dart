@@ -451,7 +451,10 @@ class _ArtifactCard extends StatelessWidget {
         ),
       );
     }
-    final compact = (a.kind == ArtifactKind.document || a.kind == ArtifactKind.kanban) && detail != CardDetail.full;
+    final compact =
+        (a.kind == ArtifactKind.document || a.kind == ArtifactKind.kanban) &&
+        detail != CardDetail.full &&
+        !nestedFocused;
     final threads = ws.project.threadsFor(a.id).length;
     // Zoomed out, the title grows to stay readable and fills the card.
     // ...but keeps a dozen characters a line, so words do not break.
@@ -579,7 +582,10 @@ class _ArtifactCard extends StatelessWidget {
           ),
         );
       case ArtifactKind.kanban:
-        body = Padding(padding: const EdgeInsets.all(4), child: KanbanPreview(kanbanId: a.id, maxCards: 6));
+        // Double-clicked, worked in place (as a nested board is).
+        body = nestedFocused
+            ? KanbanScreen(key: ValueKey('kanban-${node.id}'), kanbanId: a.id)
+            : Padding(padding: const EdgeInsets.all(4), child: KanbanPreview(kanbanId: a.id, maxCards: 6));
       case ArtifactKind.folder:
         final inside = ws.project.children(a.id);
         body = Padding(
@@ -609,7 +615,13 @@ class _ArtifactCard extends StatelessWidget {
         );
       case ArtifactKind.web when a.url != null:
         // Shown; double-clicked, used in place (as a nested board is).
-        body = WebPageView(key: ValueKey('web-${node.id}'), url: a.url!, title: a.title, interactive: nestedFocused);
+        body = WebPageView(
+          key: ValueKey('web-${node.id}'),
+          url: a.url!,
+          title: a.title,
+          interactive: nestedFocused,
+          onEscape: nestedFocused ? onExitNested : null,
+        );
       case ArtifactKind.pdf when a.file != null:
         body = PdfThumbnail(path: p.join(ws.project.root, a.file!));
       case ArtifactKind.video when a.file != null:

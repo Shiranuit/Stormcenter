@@ -44,10 +44,20 @@ var _live = 0;
 /// Windows), else (or when it fails) a card that opens it in the browser.
 /// Not [interactive], it shows the page without taking the mouse.
 class WebPageView extends StatefulWidget {
-  const WebPageView({super.key, required this.url, this.title, this.interactive = true, this.controllerReady});
+  const WebPageView({
+    super.key,
+    required this.url,
+    this.title,
+    this.interactive = true,
+    this.controllerReady,
+    this.onEscape,
+  });
   final String url;
   final String? title;
   final bool interactive;
+
+  /// Esc pressed in the page (which holds the keyboard while it is used).
+  final VoidCallback? onEscape;
 
   /// Called with the live page's controller, once it shows the page.
   final void Function(WebviewController controller)? controllerReady;
@@ -56,8 +66,15 @@ class WebPageView extends StatefulWidget {
   State<WebPageView> createState() => _WebPageViewState();
 }
 
+const _escapeMessage = 'stormcenter:escape';
+const _escapeScript =
+    "document.addEventListener('keydown', function (e) {"
+    " if (e.key === 'Escape' && window.chrome && window.chrome.webview)"
+    " window.chrome.webview.postMessage('$_escapeMessage'); }, true);";
+
 class _WebPageViewState extends State<WebPageView> {
   WebviewController? _controller;
+  StreamSubscription<dynamic>? _messages;
   bool _failed = false;
   bool _counted = false;
 
@@ -78,6 +95,15 @@ class _WebPageViewState extends State<WebPageView> {
     try {
       await c.initialize();
       await c.setPopupWindowPolicy(WebviewPopupWindowPolicy.sameWindow);
+      // The page holds the keyboard: it tells when Esc is pressed.
+      await c.addScriptToExecuteOnDocumentCreated(_escapeScript);
+      _messages = c.webMessage.listen(
+        (m) {
+          if (m == _escapeMessage) widget.onEscape?.call();
+        },
+        // The page's own messages are none of ours.
+        onError: (Object _) {},
+      );
       await c.loadUrl(widget.url);
     } on Object {
       unawaited(c.dispose());
@@ -101,6 +127,7 @@ class _WebPageViewState extends State<WebPageView> {
   @override
   void dispose() {
     if (_counted) _live--;
+    _messages?.cancel();
     _controller?.dispose();
     super.dispose();
   }
