@@ -853,7 +853,10 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
             'Records an open question as its own document (type question, '
             'status open), '
             'linked (type questions) to the document or block it is about. '
-            'It goes in that document\'s folder unless parent says otherwise. '
+            'It goes in that document\'s folder unless parent says otherwise: '
+            'a folder id, or a folder\'s title, taken nearest the document '
+            '(parent "Questions" files it in the Questions folder of its own '
+            'section). '
             'Always set about to where the question was raised. The only way '
             'to create a question (see guide questions).',
         inputSchema: Schema.object(
@@ -862,7 +865,9 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
             'about': Schema.string(description: 'Artifact id it is about.'),
             'about_anchor': Schema.string(description: 'Block anchor within it.'),
             'details': Schema.string(description: 'Markdown body.'),
-            'parent': Schema.string(description: 'Folder id; "" for the top level.'),
+            'parent': Schema.string(
+              description: 'Folder id, or a folder title (the one nearest the document asked about); "" for the top level.',
+            ),
           },
           required: ['question'],
         ),
@@ -1133,12 +1138,15 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
             'Nodes and connectors of a whiteboard, with positions, frame '
             'members and groups. frames_only lists only the frames (the '
             'outline of a big board); frame lists only what one frame holds, '
-            'at any depth, with the connectors touching it.',
+            'at any depth, with the connectors touching it; query lists only '
+            'the cards whose artifact matches a search (the search syntax: '
+            'status:dropped, #tag, words), each with its frame.',
         inputSchema: Schema.object(
           properties: {
             'id': Schema.string(),
             'frames_only': Schema.bool(),
             'frame': Schema.string(description: 'A frame id.'),
+            'query': Schema.string(description: 'Only the cards whose artifact matches this search.'),
           },
           required: ['id'],
         ),
@@ -1792,7 +1800,7 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
   /// A note when document card [n] hides text it would show at its
   /// default size.
   static String _cut(BoardNode n, Artifact a) {
-    if (a.kind != ArtifactKind.document) return '';
+    if (a.kind != ArtifactKind.document || n.compact) return '';
     final needs = cutCardNeeds(a, n.w, n.h);
     return needs == null ? '' : ' (cut: about ${n.w.round()}x${needs.round()} shows its text; fit sizes it)';
   }
@@ -1989,12 +1997,13 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
       if (columns != null) _setKanbanColumns({'kanban': a.id, 'columns': columns});
       return _text('Created ${_line(a)}\n${_kanbanText(a.id, project.readKanban(a.id), cards: false)}');
     }
-    return _text('Created ${_line(a)}');
+    return _text('Created ${_line(a)}${_brokenLinks(a)}');
   }
 
   CallToolResult _update(Map<String, Object?> args) {
     final body = _optString(args, 'body');
     if (body != null && args['drop_anchors'] != true) project.checkAnchorsKept(_string(args, 'id'), body);
+    final before = project.require(_string(args, 'id')).body;
     final a = project.updateArtifact(
       _string(args, 'id'),
       title: _optString(args, 'title'),
@@ -2002,7 +2011,7 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
       tags: _optStrings(args, 'tags')?.map(Project.normalizeTag).toList(),
       url: _optString(args, 'url'),
     );
-    return _text('Updated ${_line(a)}');
+    return _text('Updated ${_line(a)}${_brokenLinks(a, before)}');
   }
 
   CallToolResult _setFields(Map<String, Object?> args) {
@@ -2188,7 +2197,26 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
         (_string(args, 'old_text'), newText, args['replace_all'] == true),
       ], ifUpdated: ifUpdated, keepLinkedAnchors: keep);
     }
-    return _text('Edited ${_line(a)} (updated ${a.updated})\n${_changedLines(before, a.body)}');
+    return _text('Edited ${_line(a)} (updated ${a.updated})\n${_changedLines(before, a.body)}${_brokenLinks(a, before)}');
+  }
+
+  /// A warning when [a]'s text links to ids or blocks that don't exist,
+  /// the ones not already broken in [before]: caught as they are written.
+  String _brokenLinks(Artifact a, [String before = '']) {
+    final old = {for (final l in extractLinks(before)) '${l.target}#${l.anchor}'};
+    final broken = <String>{};
+    for (final l in extractLinks(a.body)) {
+      if (old.contains('${l.target}#${l.anchor}')) continue;
+      final target = project.artifact(l.target);
+      if (target == null) {
+        broken.add('[[${l.target}]] (no such id)');
+      } else if (l.anchor != null && MarkdownDoc(target.body).blockByAnchor(l.anchor!) == null) {
+        broken.add('[[${l.target}#${l.anchor}]] (no such block in "${target.title}")');
+      }
+    }
+    return broken.isEmpty
+        ? ''
+        : '\nWarning: links to what does not exist: ${broken.join(', ')}. Search for the right id and fix them.';
   }
 
   /// The lines of [after] that differ from [before], numbered, with a
@@ -2432,6 +2460,30 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
     return _text(b.toString());
   }
 
+  /// The folder [idOrTitle] names: an id, else the folder of that title
+  /// nearest artifact [near]: in its folder, else in the folders above it,
+  /// closest first; else the only one of that title.
+  String _nearestFolder(String idOrTitle, String? near) {
+    if (project.artifact(idOrTitle) case final a? when a.kind == ArtifactKind.folder) return a.id;
+    final low = idOrTitle.trim().toLowerCase();
+    final named = [
+      for (final a in project.artifacts)
+        if (a.kind == ArtifactKind.folder && a.title.toLowerCase() == low) a,
+    ];
+    if (near != null) {
+      final up = [null, ...project.ancestors(near).map((a) => a.id)].reversed.toList();
+      for (final place in up) {
+        // A folder of that name in [place], or [place] itself.
+        if (place != null && project.artifact(place)?.title.toLowerCase() == low) return place;
+        if (named.where((f) => f.parent == place).firstOrNull case final f?) return f.id;
+      }
+    }
+    if (named.length == 1) return named.single.id;
+    throw ProjectException(
+      named.isEmpty ? 'No folder "$idOrTitle"' : '${named.length} folders are titled "$idOrTitle": give its id, or about',
+    );
+  }
+
   CallToolResult _ask(Map<String, Object?> args) {
     final aboutId = _optString(args, 'about');
     final about = aboutId == null
@@ -2439,7 +2491,7 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
         : Endpoint(aboutId, _optAnchor(args, 'about_anchor'));
     final parentArg = args['parent'];
     final parent = parentArg is String
-        ? (parentArg.isEmpty ? null : parentArg)
+        ? (parentArg.isEmpty ? null : _nearestFolder(parentArg, aboutId))
         : (aboutId == null ? null : project.require(aboutId).parent);
     final q = project.ask(
       _string(args, 'question'),
@@ -2646,9 +2698,17 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
 
       take(f);
     }
+    // Only the cards of the artifacts a search finds.
+    final query = _optString(args, 'query');
+    final matching = query == null
+        ? null
+        : {for (final h in project.find(project.parseQuery(query), limit: 0).hits) h.artifact.id};
+    var shown = 0;
     for (final n in board.nodes) {
       if (framesOnly && n.type != BoardNodeType.frame) continue;
       if (inside != null && !inside.contains(n.id)) continue;
+      if (matching != null && !matching.contains(n.artifact)) continue;
+      shown++;
       final where =
           '@(${n.x.round()}, ${n.y.round()}) ${n.w.round()}x${n.h.round()}';
       final what = switch (n.type) {
@@ -2675,8 +2735,16 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
         '${n.strokeWidth == null ? '' : ' strokeWidth ${n.strokeWidth}'}'
         '${n.fontSize == null ? '' : ' fontSize ${n.fontSize}'}'
         '${n.group == null ? '' : ' group ${n.group}'}'
-        '${pins == 0 ? '' : ' ($pins comment thread${pins == 1 ? '' : 's'})'}',
+        '${pins == 0 ? '' : ' ($pins comment thread${pins == 1 ? '' : 's'})'}'
+        '${matching == null ? '' : switch (board.frameOf(n.id)) {
+                null => ' (in no frame)',
+                final f => ' in frame ${f.id} "${f.text ?? ''}"',
+              }}',
       );
+    }
+    if (matching != null) {
+      b.writeln(shown == 0 ? 'No card here matches "$query".' : '$shown card(s) match "$query".');
+      return _text(b.toString());
     }
     final loose = [
       for (final t in project.threadsFor(id))
@@ -3199,8 +3267,21 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
       if (out.isNotEmpty) b.writeln('links in the text:\n${out.join('\n')}');
       final shown = project.shownOn(a.id);
       if (shown.isNotEmpty) {
-        String where(({Artifact view, String? column}) s) =>
-            '${s.view.title} [${s.view.id}]${s.column == null ? '' : ' in "${s.column}"'}';
+        // On a whiteboard, the card's node id and frame, to act on it.
+        String where(({Artifact view, String? column}) s) {
+          if (s.column != null) return '${s.view.title} [${s.view.id}] in "${s.column}"';
+          if (s.view.kind != ArtifactKind.board) return '${s.view.title} [${s.view.id}]';
+          final board = project.readBoard(s.view.id);
+          final nodes = [
+            for (final n in board.nodes)
+              if (n.artifact == a.id)
+                'node ${n.id}${switch (board.frameOf(n.id)) {
+                  null => '',
+                  final f => ' in frame ${f.id} "${f.text ?? ''}"',
+                }}',
+          ];
+          return '${s.view.title} [${s.view.id}] as ${nodes.join(', ')}';
+        }
         b.writeln('shown on: ${shown.map(where).join('; ')}');
       }
     }

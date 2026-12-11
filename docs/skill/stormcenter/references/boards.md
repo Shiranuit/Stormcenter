@@ -50,7 +50,7 @@ This was tested on a real map: it splits a crowded section frame into subframes.
 5. Run `tidy_board` to settle the other sections. It moves only what overlaps, and it can shift whole frames to make room, so look at `view_board` around the whole map afterwards. Replies to `update_board_nodes` say when a move carried a node into or out of a frame: check those lines.
 6. For a new section, place its cards with `place_on_board` and `frame` set to the section frame. They go in rows as wide as the frame, under what it already holds; the reply says where each one landed. Then continue from step 2.
 
-On a big map, `read_board` with `frames_only` gives the outline (every frame and what it holds), and `read_board` with `frame` lists one section with its connectors.
+On a big map, `read_board` with `frames_only` gives the outline (every frame and what it holds), `read_board` with `frame` lists one section with its connectors, and `read_board` with `query` (the search syntax: `status:dropped`, `#tag`, words) lists only the matching cards with their node ids and frames. `read_artifact` gives a document's node id on each board it is on.
 
 ## Topic boards
 
