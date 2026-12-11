@@ -652,7 +652,8 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
         description:
             'Moves an artifact (a folder with its contents when recursive) to the '
             "project's trash, with its relations, comments and board "
-            'placements. Links to it elsewhere then show as broken.',
+            'placements. Links to it elsewhere then show as broken. '
+            'restore_from_trash puts it back.',
         inputSchema: Schema.object(
           properties: {'id': Schema.string(), 'recursive': Schema.bool()},
           required: ['id'],
@@ -660,6 +661,35 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
         annotations: ToolAnnotations(destructiveHint: true),
       ),
       _delete,
+    ),
+    (
+      Tool(
+        name: 'list_trash',
+        description:
+            'What the trash holds, newest first: each deletion with the id '
+            'and title of what was deleted, when, and how many artifacts it '
+            'took (a folder with its contents). Deleting for good is done '
+            'in the app.',
+        inputSchema: Schema.object(properties: {}),
+        annotations: ToolAnnotations(readOnlyHint: true),
+      ),
+      _listTrash,
+    ),
+    (
+      Tool(
+        name: 'restore_from_trash',
+        description:
+            'Puts a deletion back: the artifacts where they were (at the top '
+            'level if their folder is gone), with their relations, comments, '
+            'files, board cards (in their frames, with their connectors) and '
+            'Kanban cards. id: the id of what was deleted, or a trash entry '
+            'as list_trash names it.',
+        inputSchema: Schema.object(
+          properties: {'id': Schema.string()},
+          required: ['id'],
+        ),
+      ),
+      _restore,
     ),
     (
       Tool(
@@ -2248,13 +2278,28 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
     );
   }
 
+  CallToolResult _listTrash(Map<String, Object?> args) {
+    final all = project.listTrash();
+    if (all.isEmpty) return _text('The trash is empty.');
+    return _text([
+      for (final e in all)
+        '- ${e.title} [${e.id}] (${e.kind.name}${e.count > 1 ? ', with ${e.count - 1} inside' : ''}), '
+            'deleted ${e.deleted.split('.').first}, entry ${e.name}',
+    ].join('\n'));
+  }
+
+  CallToolResult _restore(Map<String, Object?> args) {
+    final back = project.restoreFromTrash(_string(args, 'id'));
+    return _text('Restored ${back.length} artifact(s):\n${back.map(_line).join('\n')}');
+  }
+
   CallToolResult _delete(Map<String, Object?> args) {
     final result = project.deleteArtifact(
       _string(args, 'id'),
       recursive: args['recursive'] == true,
     );
     final b = StringBuffer(
-      'Moved ${result.removed.length} artifact(s) to .stormcenter/trash.',
+      'Moved ${result.removed.length} artifact(s) to the trash (restore_from_trash puts them back).',
     );
     if (result.danglingIn.isNotEmpty) {
       b.write('\nStill linked from: ');

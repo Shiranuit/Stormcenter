@@ -9,6 +9,7 @@ import 'fields.dart';
 import 'document/document_view.dart';
 import 'side_panel.dart';
 import 'template_page.dart';
+import 'trash_dialog.dart';
 import 'type_page.dart';
 import 'sidebar.dart';
 import 'style.dart';
@@ -186,6 +187,11 @@ class _Toolbar extends StatelessWidget {
                 leadingIcon: const Icon(Icons.tune_rounded, size: 18),
                 onPressed: () => showFieldsDialog(context),
                 child: const Text('Types, fields and templates…'),
+              ),
+              MenuItemButton(
+                leadingIcon: const Icon(Icons.delete_outline_rounded, size: 18),
+                onPressed: () => showTrashDialog(context),
+                child: const Text('Trash…'),
               ),
               MenuItemButton(
                 leadingIcon: const Icon(Icons.close_rounded, size: 18),

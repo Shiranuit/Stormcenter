@@ -135,6 +135,30 @@ class SearchQuery {
       );
 }
 
+/// One deletion in the trash (see [Project.listTrash]).
+class TrashEntry {
+  const TrashEntry({
+    required this.name,
+    required this.id,
+    required this.title,
+    required this.kind,
+    required this.deleted,
+    required this.count,
+  });
+
+  /// Its folder in the trash.
+  final String name;
+
+  /// What was deleted (and with it [count] - 1 artifacts it held).
+  final String id;
+  final String title;
+  final ArtifactKind kind;
+
+  /// When, as an ISO time.
+  final String deleted;
+  final int count;
+}
+
 class SearchHit {
   SearchHit(this.artifact, this.score, this.snippet, this.anchor);
   final Artifact artifact;
@@ -2228,6 +2252,9 @@ class Project {
         _threads.forget(t.id);
       }
     }
+    // Where the cards were, so a restore puts them back.
+    final onBoards = <String, Object?>{};
+    final onKanbans = <String, Object?>{};
     for (final board in artifacts.where((x) => x.kind == ArtifactKind.board)) {
       final data = readBoard(board.id);
       final gone = {
@@ -2235,6 +2262,16 @@ class Project {
           if (n.artifact != null && ids.contains(n.artifact)) n.id,
       };
       if (gone.isEmpty) continue;
+      onBoards[board.id] = {
+        'nodes': [
+          for (final n in data.nodes)
+            if (gone.contains(n.id)) {...n.toJson(), 'frame': ?data.frameOf(n.id)?.id},
+        ],
+        'edges': [
+          for (final e in data.edges)
+            if (gone.contains(e.from) || gone.contains(e.to)) e.toJson(),
+        ],
+      };
       data.dropEnds(gone);
       data.nodes.removeWhere((n) => gone.contains(n.id));
       writeBoard(board.id, data);
@@ -2244,6 +2281,10 @@ class Project {
       var changed = false;
       for (final c in data.columns) {
         final before = c.cards.length;
+        for (final (i, card) in c.cards.indexed) {
+          if (!ids.contains(card)) continue;
+          ((onKanbans[k.id] ??= <Object?>[]) as List).add({'column': c.id, 'index': i, 'card': card});
+        }
         c.cards.removeWhere(ids.contains);
         changed |= c.cards.length != before;
       }
@@ -2253,11 +2294,199 @@ class Project {
       }
       if (changed) writeKanban(k.id, data);
     }
+    final entry = p.join(trash, trashEntryFile);
+    Directory(trash).createSync(recursive: true);
+    _journal.remember(entry);
+    _atomicWrite(
+      entry,
+      const JsonEncoder.withIndent('  ').convert({
+        'id': a.id,
+        'title': a.title,
+        'kind': a.kind.name,
+        'deleted': nowIso(),
+        'artifacts': [for (final x in doomed) x.id],
+        'parent': ?a.parent,
+        'boards': onBoards,
+        'kanbans': onKanbans,
+      }),
+    );
     final dangling = [
       for (final x in artifacts)
         if (extractLinks(x.body).any((l) => ids.contains(l.target))) x.id,
     ];
     return (removed: ids.toList(), danglingIn: dangling);
+  }
+
+  // ----------------------------------------------------------------- trash
+
+  /// In each deletion's folder in the trash: what was deleted and where its
+  /// cards were.
+  static const trashEntryFile = 'deleted.json';
+
+  String get _trashDir => p.join(root, stateDir, 'trash');
+
+  /// What the trash holds, newest first: one entry per deletion, named by
+  /// its folder; [TrashEntry.count] counts the artifacts it took (a folder
+  /// with its contents).
+  List<TrashEntry> listTrash() {
+    final dir = Directory(_trashDir);
+    if (!dir.existsSync()) return const [];
+    final out = <TrashEntry>[];
+    for (final d in dir.listSync().whereType<Directory>()) {
+      final name = p.basename(d.path);
+      final file = File(p.join(d.path, trashEntryFile));
+      Map<String, Object?> info = const {};
+      if (file.existsSync()) {
+        try {
+          info = (jsonDecode(file.readAsStringSync()) as Map).cast();
+        } on FormatException {
+          // Read from its files below.
+        }
+      }
+      // Without its record (deleted before there was one): from its items.
+      final items = Directory(p.join(d.path, 'items'));
+      final found = <Artifact>[
+        if (items.existsSync())
+          for (final f in items.listSync().whereType<File>().where((f) => f.path.endsWith('.md')))
+            ?_tryParse(f),
+      ];
+      final id = info['id'] as String? ?? name.split('-').last;
+      final top = found.where((a) => a.id == id).firstOrNull ?? found.firstOrNull;
+      if (top == null && info.isEmpty) continue;
+      out.add(
+        TrashEntry(
+          name: name,
+          id: info['id'] as String? ?? top!.id,
+          title: info['title'] as String? ?? top?.title ?? id,
+          kind: ArtifactKind.values.where((k) => k.name == (info['kind'] ?? top?.kind.name)).firstOrNull ?? ArtifactKind.document,
+          deleted: info['deleted'] as String? ?? _stampOf(name),
+          count: (info['artifacts'] as List?)?.length ?? found.length,
+        ),
+      );
+    }
+    out.sort((x, y) => y.deleted.compareTo(x.deleted));
+    return out;
+  }
+
+  static Artifact? _tryParse(File f) {
+    try {
+      return parseArtifact(f.readAsStringSync());
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// The time in a trash folder's name (`2026-12-11T21-55-03.123Z-id`).
+  static String _stampOf(String name) {
+    final m = RegExp(r'^(\d{4}-\d\d-\d\d)T(\d\d)-(\d\d)-(\d\d)').firstMatch(name);
+    return m == null ? '' : '${m[1]}T${m[2]}:${m[3]}:${m[4]}';
+  }
+
+  TrashEntry _trashEntry(String idOrName) {
+    final all = listTrash();
+    return all.where((e) => e.name == idOrName).firstOrNull ??
+        all.where((e) => e.id == idOrName).firstOrNull ??
+        (throw ProjectException('Nothing in the trash is "$idOrName"'));
+  }
+
+  /// Puts deletion [idOrName] (its folder's name, or the id of what was
+  /// deleted: the latest such deletion) back: its artifacts, relations,
+  /// comments and files where they were, its cards on the boards and
+  /// Kanbans that still exist. Refused when something has taken a place
+  /// it needs. Returns the artifacts restored.
+  List<Artifact> restoreFromTrash(String idOrName) {
+    final entry = _trashEntry(idOrName);
+    final dir = p.join(_trashDir, entry.name);
+    final files = [
+      for (final f in Directory(dir).listSync(recursive: true).whereType<File>())
+        if (p.relative(f.path, from: dir) != trashEntryFile) f,
+    ];
+    for (final f in files) {
+      final back = p.join(root, p.relative(f.path, from: dir));
+      if (File(back).existsSync()) {
+        throw ProjectException('Cannot restore "${entry.title}": ${p.relative(back, from: root)} exists again');
+      }
+    }
+    final info = File(p.join(dir, trashEntryFile)).existsSync()
+        ? (jsonDecode(File(p.join(dir, trashEntryFile)).readAsStringSync()) as Map).cast<String, Object?>()
+        : const <String, Object?>{};
+    for (final f in files) {
+      final back = p.join(root, p.relative(f.path, from: dir));
+      Directory(p.dirname(back)).createSync(recursive: true);
+      _journal.rememberMove(f.path, back);
+      _renamePatiently(f, back);
+    }
+    final record = File(p.join(dir, trashEntryFile));
+    if (record.existsSync()) {
+      _journal.remember(record.path);
+      record.deleteSync();
+    }
+    _removeEmpty(Directory(dir));
+    refresh();
+    // Its folder gone meanwhile: at the top level.
+    final top = artifact(entry.id);
+    if (top != null && top.parent != null && artifact(top.parent!) == null) {
+      top.parent = null;
+      _saveArtifact(top);
+    }
+    for (final MapEntry(key: boardId, :value) in ((info['boards'] as Map?) ?? const {}).entries) {
+      if (artifact(boardId as String)?.kind != ArtifactKind.board) continue;
+      final board = readBoard(boardId);
+      final saved = (value as Map).cast<String, Object?>();
+      final added = <String>{};
+      for (final n in (saved['nodes'] as List? ?? const []).cast<Map>()) {
+        final node = BoardNode.fromJson(n.cast());
+        if (board.node(node.id) != null || artifact(node.artifact ?? '') == null) continue;
+        board.nodes.add(node);
+        added.add(node.id);
+        if (board.node(n['frame'] as String? ?? '') case final f? when f.type == BoardNodeType.frame) {
+          (f.members ??= []).add(node.id);
+        }
+      }
+      for (final e in (saved['edges'] as List? ?? const []).cast<Map>()) {
+        final edge = BoardEdge.fromJson(e.cast());
+        if (board.edges.any((x) => x.id == edge.id)) continue;
+        if (board.node(edge.from) == null || board.node(edge.to) == null) continue;
+        board.edges.add(edge);
+      }
+      if (added.isNotEmpty) writeBoard(boardId, board);
+    }
+    for (final MapEntry(key: kanbanId, :value) in ((info['kanbans'] as Map?) ?? const {}).entries) {
+      if (artifact(kanbanId as String)?.kind != ArtifactKind.kanban) continue;
+      final data = readKanban(kanbanId);
+      var changed = false;
+      for (final c in (value as List).cast<Map>()) {
+        final card = c['card'] as String;
+        final column = data.columns.where((x) => x.id == c['column']).firstOrNull;
+        if (column == null || artifact(card) == null || data.columns.any((x) => x.cards.contains(card))) continue;
+        column.cards.insert((c['index'] as num).toInt().clamp(0, column.cards.length), card);
+        changed = true;
+      }
+      if (changed) writeKanban(kanbanId, data);
+    }
+    final ids = [for (final x in (info['artifacts'] as List? ?? [entry.id])) x as String];
+    return [for (final id in ids) ?artifact(id)];
+  }
+
+  /// Deletes trash entry [idOrName] for good: it cannot be undone. Only
+  /// for the person using the app; the MCP server offers no such tool.
+  void deleteFromTrash(String idOrName) {
+    final entry = _trashEntry(idOrName);
+    Directory(p.join(_trashDir, entry.name)).deleteSync(recursive: true);
+  }
+
+  /// Deletes everything in the trash for good (see [deleteFromTrash]).
+  void emptyTrash() {
+    final dir = Directory(_trashDir);
+    if (dir.existsSync()) dir.deleteSync(recursive: true);
+  }
+
+  static void _removeEmpty(Directory d) {
+    if (!d.existsSync()) return;
+    for (final sub in d.listSync().whereType<Directory>()) {
+      _removeEmpty(sub);
+    }
+    if (d.listSync().isEmpty) d.deleteSync();
   }
 
   // ------------------------------------------------------- blocks & promote

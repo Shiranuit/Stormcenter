@@ -1261,6 +1261,58 @@ Text about beacons.
     expect(project.findProblems()['cut card'], isNull);
   });
 
+  test('the trash lists deletions and restores them with their cards; only the app deletes for good', () {
+    final folder = project.createArtifact(title: 'Section', kind: ArtifactKind.folder);
+    final doc = project.createArtifact(title: 'Idea', parent: folder.id);
+    final other = project.createArtifact(title: 'Other');
+    project.link(Endpoint(doc.id), Endpoint(other.id));
+    final board = project.createArtifact(title: 'Board', kind: ArtifactKind.board);
+    final frame = project.placeOnBoard(board.id, [
+      BoardNode(id: '', type: BoardNodeType.frame, text: 'Frame', x: 0, y: 0, w: 800, h: 600),
+    ]).single;
+    final nodes = project.placeOnBoard(board.id, [
+      BoardNode(id: '', type: BoardNodeType.artifact, artifact: doc.id, x: 40, y: 80, w: 300, h: 200),
+      BoardNode(id: '', type: BoardNodeType.artifact, artifact: other.id, x: 1200, y: 80),
+    ]);
+    project.connectOnBoard(board.id, nodes[0].id, nodes[1].id);
+    final kanban = project.createArtifact(title: 'Plan', kind: ArtifactKind.kanban);
+    project.placeOnKanban(kanban.id, other.id);
+    project.placeOnKanban(kanban.id, doc.id, index: 0);
+
+    project.deleteArtifact(folder.id, recursive: true);
+    final trash = project.listTrash();
+    expect(trash.single.title, 'Section');
+    expect(trash.single.count, 2);
+    expect(project.readKanban(kanban.id).columns.first.cards, [other.id]);
+
+    final back = project.restoreFromTrash(folder.id);
+    expect(back.map((a) => a.title), unorderedEquals(['Section', 'Idea']));
+    expect(project.require(doc.id).parent, folder.id);
+    expect(project.relations.single.from.artifact, doc.id);
+    final b = project.readBoard(board.id);
+    expect(b.node(nodes[0].id)?.artifact, doc.id);
+    expect(b.frameOf(nodes[0].id)?.id, frame.id, reason: 'back in its frame');
+    expect(b.edges.single.from, nodes[0].id);
+    expect(project.readKanban(kanban.id).columns.first.cards, [doc.id, other.id], reason: 'at its place');
+    expect(project.listTrash(), isEmpty);
+
+    // Undone and redone like any change.
+    project.transaction('Delete', () => project.deleteArtifact(other.id));
+    project.transaction('Restore', () => project.restoreFromTrash(other.id));
+    expect(project.artifact(other.id), isNotNull);
+    project.undo();
+    expect(project.artifact(other.id), isNull);
+    expect(project.listTrash().single.id, other.id);
+
+    project.deleteArtifact(doc.id);
+    expect(project.listTrash(), hasLength(2));
+    project.deleteFromTrash(doc.id);
+    expect(project.listTrash().single.id, other.id);
+    project.emptyTrash();
+    expect(project.listTrash(), isEmpty);
+    expect(() => project.restoreFromTrash(other.id), throwsA(isA<ProjectException>()));
+  });
+
   test('find_problems reports layout faults on a board', () {
     final board = project.createArtifact(title: 'Board', kind: ArtifactKind.board);
     final docs = [for (var i = 0; i < 5; i++) project.createArtifact(title: 'Doc $i', body: 'Text.\n')];
