@@ -152,6 +152,7 @@ class Workspace extends ChangeNotifier {
   /// Opens template [key]'s page; opening an artifact leaves it.
   void openTemplate(String key) {
     _template = key;
+    _type = null;
     notifyListeners();
   }
 
@@ -159,6 +160,25 @@ class Workspace extends ChangeNotifier {
   void closeTemplate() {
     if (_template == null) return;
     _template = null;
+    notifyListeners();
+  }
+
+  /// The type whose page (its statuses and moves) is open in place of
+  /// [current], if any.
+  String? get openedType => _type;
+  String? _type;
+
+  /// Opens type [key]'s page; opening an artifact leaves it.
+  void openType(String key) {
+    _type = key;
+    _template = null;
+    notifyListeners();
+  }
+
+  /// Leaves the type page for what was open before.
+  void closeType() {
+    if (_type == null) return;
+    _type = null;
     notifyListeners();
   }
 
@@ -179,6 +199,7 @@ class Workspace extends ChangeNotifier {
       return;
     }
     _template = null;
+    _type = null;
     if (record && _selected != null && _selected != id) {
       _back.add(_selected!);
       _forward.clear();
@@ -195,6 +216,7 @@ class Workspace extends ChangeNotifier {
 
   void back() {
     if (_template != null) return closeTemplate();
+    if (_type != null) return closeType();
     if (_back.isEmpty) return;
     if (_selected != null) _forward.add(_selected!);
     _selected = _back.removeLast();

@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../state/workspace.dart';
 import 'dialogs.dart';
 import 'style.dart';
+import 'type_page.dart' show freshValue;
 import 'toast.dart';
 
 // ------------------------------------------------------------------ values
@@ -716,6 +717,8 @@ class _FieldsDialog extends StatelessWidget {
                 ListTile(
                   dense: true,
                   contentPadding: EdgeInsets.zero,
+                  onTap: () => openTypeFlow(context, t.key),
+                  trailing: Icon(Icons.chevron_right_rounded, color: scheme.onSurfaceVariant),
                   leading: Icon(iconNamed(t.icon) ?? Icons.label_outline_rounded, color: hexColor(t.color), size: 20),
                   title: Text(t.name, style: const TextStyle(fontWeight: FontWeight.w600)),
                   subtitle: Wrap(
@@ -724,6 +727,27 @@ class _FieldsDialog extends StatelessWidget {
                     children: [for (final s in t.statuses) StatusBadge(status: s)],
                   ),
                 ),
+              const SizedBox(height: 4),
+              TextButton.icon(
+                onPressed: () async {
+                  final name = (await promptText(context, title: 'New type', hint: 'e.g. Character', action: 'Add'))?.trim();
+                  if (name == null || name.isEmpty || !context.mounted) return;
+                  final key = freshValue(schema.types.keys, name);
+                  ws.mutate(
+                    label: 'Add type',
+                    (p) => p.defineType(
+                      TypeDef(
+                        key: key,
+                        label: name,
+                        statuses: const [FieldOption('draft'), FieldOption('done')],
+                      ),
+                    ),
+                  );
+                  if (ws.project.schema.types.containsKey(key) && context.mounted) await openTypeFlow(context, key);
+                },
+                icon: const Icon(Icons.add_rounded, size: 18),
+                label: const Text('Add a type'),
+              ),
             ],
           ),
         ),
@@ -903,6 +927,14 @@ class _FieldEditorDialogState extends State<_FieldEditorDialog> {
       ],
     );
   }
+}
+
+/// Opens type [key]'s page (its statuses and moves); any dialog open over
+/// the workspace closes.
+Future<void> openTypeFlow(BuildContext context, String key) async {
+  final ws = WorkspaceScope.read(context);
+  Navigator.of(context, rootNavigator: true).popUntil((r) => r.isFirst);
+  ws.openType(key);
 }
 
 /// Opens [template]'s page; with none, first adds one (prefilled from

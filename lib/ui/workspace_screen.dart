@@ -9,6 +9,7 @@ import 'fields.dart';
 import 'document/document_view.dart';
 import 'side_panel.dart';
 import 'template_page.dart';
+import 'type_page.dart';
 import 'sidebar.dart';
 import 'style.dart';
 
@@ -93,8 +94,10 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
                         child: ListenableBuilder(
                           listenable: WorkspaceScope.of(context),
                           builder: (context, _) {
-                            final key = WorkspaceScope.read(context).openedTemplate;
-                            return key == null ? const DocumentView() : TemplatePage(templateKey: key);
+                            final ws = WorkspaceScope.read(context);
+                            if (ws.openedTemplate case final key?) return TemplatePage(templateKey: key);
+                            if (ws.openedType case final key?) return TypePage(typeKey: key);
+                            return const DocumentView();
                           },
                         ),
                       ),
