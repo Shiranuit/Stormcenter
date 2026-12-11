@@ -379,6 +379,39 @@ class _DocumentBodyState extends State<DocumentBody> {
 
   String _embed(Artifact a) => embedLine(a.id, a.title);
 
+  /// Asks for something in the project (a document, whiteboard, Kanban,
+  /// picture…) and embeds it after block [index].
+  Future<void> _pickEmbed(int index) async {
+    if (_edit != null) _commit();
+    final ws = WorkspaceScope.read(context);
+    final picked = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => WorkspaceScope(
+        workspace: ws,
+        child: Dialog(
+          alignment: const Alignment(0, -0.6),
+          child: SizedBox(
+            width: 600,
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: ArtifactSearch(
+                hint: 'Embed a document, whiteboard, Kanban, picture or video here…',
+                exclude: {artifact.id},
+                onPick: (hit) => Navigator.pop(dialogContext, hit.artifact.id),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    final target = picked == null ? null : ws.project.artifact(picked);
+    if (target == null || !mounted) return;
+    ws.mutate(label: 'Embed', (p) {
+      final body = p.require(artifact.id).body;
+      return p.updateArtifact(artifact.id, body: withBlocks(body, [_embed(target)], afterIndex: index));
+    });
+  }
+
   /// Asks for files and embeds them after block [index].
   Future<void> _pickMedia(int index) async => _insertMedia(await pickMedia(), afterIndex: index);
 
@@ -412,6 +445,8 @@ class _DocumentBodyState extends State<DocumentBody> {
         _startInsert(index);
       case 'media':
         await _pickMedia(index);
+      case 'embed':
+        await _pickEmbed(index);
       case 'delete':
         if (artifact.body != ws.project.artifact(artifact.id)?.body) return;
         final d = MarkdownDoc(artifact.body);
@@ -535,7 +570,13 @@ class _DocumentBodyState extends State<DocumentBody> {
         text: artifact.kind == ArtifactKind.folder ? 'Add a description…' : 'Empty. Click to write.',
       ));
     } else if (edit == null || edit.blockIndex != null) {
-      children.add(_AddBlockButton(onTap: () => _startInsert(doc.blocks.length - 1)));
+      children.add(
+        _AddBlockButton(
+          onTap: () => _startInsert(doc.blocks.length - 1),
+          onEmbed: () => _pickEmbed(doc.blocks.length - 1),
+          onMedia: () => _pickMedia(doc.blocks.length - 1),
+        ),
+      );
     }
 
     // Files dropped from the desktop become documents embedded here.
@@ -908,6 +949,7 @@ class _BlockTileState extends State<_BlockTile> {
         if (canPromote) _item('ask', Icons.help_outline_rounded, 'Ask a question about this block'),
         const PopupMenuDivider(),
         _item('insert', Icons.add_rounded, 'Insert text below'),
+        _item('embed', Icons.dashboard_customize_outlined, 'Embed a document, whiteboard or Kanban below…'),
         _item('media', Icons.add_photo_alternate_outlined, 'Insert a picture, video or file below…'),
         _item('delete', Icons.delete_outline_rounded, 'Delete block'),
       ],
@@ -1083,6 +1125,43 @@ class EmbeddedBody extends StatelessWidget {
         ),
       );
     }
+    if (artifact.kind == ArtifactKind.file && artifact.file != null) {
+      children.add(
+        Row(
+          children: [
+            Icon(Icons.insert_drive_file_outlined, size: 18, color: Theme.of(context).colorScheme.onSurfaceVariant),
+            const SizedBox(width: 8),
+            Flexible(child: Text(p.basename(artifact.file!), overflow: TextOverflow.ellipsis)),
+          ],
+        ),
+      );
+    }
+    if (artifact.kind == ArtifactKind.folder) {
+      // What the folder holds, each opening on a click.
+      final inside = ws.project.children(artifact.id);
+      final scheme = Theme.of(context).colorScheme;
+      for (final c in inside.take(12)) {
+        children.add(
+          InkWell(
+            onTap: () => ws.open(c.id),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 3),
+              child: Row(
+                children: [
+                  artifactIcon(context, c, size: 15),
+                  const SizedBox(width: 8),
+                  Expanded(child: Text(c.title, maxLines: 1, overflow: TextOverflow.ellipsis)),
+                ],
+              ),
+            ),
+          ),
+        );
+      }
+      if (inside.length > 12) {
+        children.add(Text('and ${inside.length - 12} more', style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant)));
+      }
+      if (inside.isNotEmpty && doc.blocks.isNotEmpty) children.add(const SizedBox(height: 8));
+    }
     for (final block in doc.blocks) {
       final text = doc.blockText(block);
       children.add(
@@ -1114,8 +1193,10 @@ class EmbeddedBody extends StatelessWidget {
 }
 
 class _AddBlockButton extends StatelessWidget {
-  const _AddBlockButton({required this.onTap});
+  const _AddBlockButton({required this.onTap, required this.onEmbed, required this.onMedia});
   final VoidCallback onTap;
+  final VoidCallback onEmbed;
+  final VoidCallback onMedia;
 
   @override
   Widget build(BuildContext context) {
@@ -1124,11 +1205,28 @@ class _AddBlockButton extends StatelessWidget {
       padding: const EdgeInsets.only(left: _gutter, top: 8),
       child: Align(
         alignment: Alignment.centerLeft,
-        child: TextButton.icon(
-          onPressed: onTap,
-          icon: const Icon(Icons.add_rounded, size: 16),
-          label: const Text('Add text'),
-          style: TextButton.styleFrom(foregroundColor: scheme.onSurfaceVariant),
+        child: Wrap(
+          spacing: 4,
+          children: [
+            TextButton.icon(
+              onPressed: onTap,
+              icon: const Icon(Icons.add_rounded, size: 16),
+              label: const Text('Add text'),
+              style: TextButton.styleFrom(foregroundColor: scheme.onSurfaceVariant),
+            ),
+            TextButton.icon(
+              onPressed: onEmbed,
+              icon: const Icon(Icons.dashboard_customize_outlined, size: 16),
+              label: const Text('Embed…'),
+              style: TextButton.styleFrom(foregroundColor: scheme.onSurfaceVariant),
+            ),
+            TextButton.icon(
+              onPressed: onMedia,
+              icon: const Icon(Icons.add_photo_alternate_outlined, size: 16),
+              label: const Text('Picture or video…'),
+              style: TextButton.styleFrom(foregroundColor: scheme.onSurfaceVariant),
+            ),
+          ],
         ),
       ),
     );

@@ -610,6 +610,8 @@ class _ArtifactCard extends StatelessWidget {
         body = PdfThumbnail(path: p.join(ws.project.root, a.file!));
       case ArtifactKind.video when a.file != null:
         body = MediaPlayer(path: p.join(ws.project.root, a.file!), audioOnly: false, controls: false);
+      case ArtifactKind.audio when a.file != null:
+        body = Center(child: MediaPlayer(path: p.join(ws.project.root, a.file!), audioOnly: true));
       default:
         body = Center(
           child: Column(
