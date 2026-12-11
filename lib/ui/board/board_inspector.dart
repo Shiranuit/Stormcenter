@@ -3,6 +3,7 @@ import 'dart:ui' show PointMode;
 import 'package:stormcenter_core/stormcenter_core.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../state/workspace.dart';
 import '../dialogs.dart';
 import '../style.dart';
 import 'board_nodes.dart';
@@ -132,11 +133,26 @@ class BoardInspector extends StatelessWidget {
           options: const [
             ('rect', Icon(Icons.crop_square_rounded, size: 18), 'Rectangle'),
             ('ellipse', Icon(Icons.circle_outlined, size: 18), 'Ellipse'),
-            ('diamond', Icon(Icons.diamond_outlined, size: 18), 'Diamond'),
-            ('triangle', Icon(Icons.change_history_rounded, size: 18), 'Triangle'),
+            ('polygon', Icon(Icons.hexagon_outlined, size: 18), 'Polygon'),
           ],
-          onPick: (v) => set('Shape', (n) => n.shape = v),
+          onPick: (v) => set('Shape', (n) {
+            n
+              ..shape = v
+              ..sides = v == 'polygon' ? n.sides ?? WorkspaceScope.read(context).polygonSides : null;
+          }),
         ),
+        if (nodes.every((n) => n.shape == 'polygon')) ...[
+          const _Label('Sides'),
+          _Stepper(
+            value: same((n) => n.sides),
+            min: BoardNode.minSides,
+            max: BoardNode.maxSides,
+            onSet: (v) {
+              WorkspaceScope.read(context).polygonSides = v;
+              set('Sides', (n) => n.sides = v);
+            },
+          ),
+        ],
       ],
       if (shapes) ...[
         const _Label('Fill'),
@@ -407,6 +423,42 @@ class _Action extends StatelessWidget {
 }
 
 /// A row of small toggles, one per option; the one equal to [value] is on.
+/// − [value] + between [min] and [max] (blank, mixed, when null).
+class _Stepper extends StatelessWidget {
+  const _Stepper({required this.value, required this.min, required this.max, required this.onSet});
+  final int? value;
+  final int min;
+  final int max;
+  final void Function(int value) onSet;
+
+  @override
+  Widget build(BuildContext context) {
+    final v = value;
+    return Row(
+      children: [
+        IconButton.outlined(
+          tooltip: 'Fewer',
+          iconSize: 16,
+          visualDensity: VisualDensity.compact,
+          onPressed: v == null || v > min ? () => onSet(v == null ? min : v - 1) : null,
+          icon: const Icon(Icons.remove_rounded),
+        ),
+        SizedBox(
+          width: 40,
+          child: Text(v == null ? '–' : '$v', textAlign: TextAlign.center, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+        ),
+        IconButton.outlined(
+          tooltip: 'More',
+          iconSize: 16,
+          visualDensity: VisualDensity.compact,
+          onPressed: v == null || v < max ? () => onSet(v == null ? max : v + 1) : null,
+          icon: const Icon(Icons.add_rounded),
+        ),
+      ],
+    );
+  }
+}
+
 /// A size typed in board units: shows [value] (blank when the selection's
 /// sizes differ) and sets what is entered (6 to 400) on Enter or leaving.
 class _SizeField extends StatefulWidget {

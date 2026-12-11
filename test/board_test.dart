@@ -6,6 +6,7 @@ import 'package:stormcenter/app/settings.dart';
 import 'package:stormcenter/app/theme.dart';
 import 'package:stormcenter/state/workspace.dart';
 import 'package:stormcenter/ui/board/board_canvas.dart';
+import 'package:stormcenter/ui/board/board_inspector.dart';
 import 'package:stormcenter/ui/document/document_view.dart';
 import 'package:stormcenter/ui/media_import.dart';
 import 'package:stormcenter/ui/style.dart';
@@ -107,6 +108,33 @@ void main() {
     await tester.pumpAndSettle();
     final shape = saved().nodes.singleWhere((n) => n.type == BoardNodeType.shape);
     expect((shape.shape, shape.x, shape.y, shape.w, shape.h), ('ellipse', 300.0, 500.0, 220.0, 120.0));
+  });
+
+  testWidgets('the polygon tool draws the sides chosen; the properties change them', (tester) async {
+    final origin = await pumpBoard(tester, inspector: true);
+    await tester.tap(find.byTooltip('Polygon: pick its number of sides (3, a triangle; 4, a diamond)'));
+    await tester.pump();
+    for (var i = BoardNode.defaultSides; i > 3; i--) {
+      await tester.tap(find.byTooltip('Fewer sides'));
+      await tester.pump();
+    }
+    final gesture = await tester.startGesture(origin + const Offset(500, 500));
+    await gesture.moveBy(const Offset(40, 20));
+    await tester.pump();
+    await gesture.moveTo(origin + const Offset(700, 650));
+    await tester.pump();
+    await gesture.up();
+    await tester.pumpAndSettle();
+    BoardNode shape() => saved().nodes.singleWhere((n) => n.type == BoardNodeType.shape);
+    expect((shape().shape, shape().sides), ('polygon', 3));
+
+    await tester.tap(find.byTooltip('More'));
+    await tester.pumpAndSettle();
+    expect(shape().sides, 4);
+    expect(ws.polygonSides, 4, reason: 'the next one drawn has as many');
+    await tester.tap(find.descendant(of: find.byType(BoardInspector), matching: find.byTooltip('Rectangle')));
+    await tester.pumpAndSettle();
+    expect((shape().shape, shape().sides), ('rect', null));
   });
 
   testWidgets('a selected card resizes from any corner, the opposite one staying', (tester) async {
@@ -359,7 +387,7 @@ void main() {
     await tester.pumpAndSettle();
 
     final shapes = saved().nodes.where((n) => n.type == BoardNodeType.shape).toList();
-    expect(shapes.map((n) => (n.text, n.shape)), [('Ask', 'rect'), ('Choose', 'diamond')]);
+    expect(shapes.map((n) => (n.text, n.shape, n.sides)), [('Ask', 'rect', null), ('Choose', 'polygon', 4)]);
     final left = shapes.first.x, right = shapes.last.x + shapes.last.w;
     expect((left + right) / 2, closeTo(1000, 1), reason: 'centred where it was pasted');
     final line = saved().edges.singleWhere((e) => e.isLine);
@@ -819,6 +847,31 @@ void main() {
     await tester.tap(bubble);
     await tester.pumpAndSettle();
     expect(ws.focusedThread, t.id);
+  });
+
+  testWidgets('the comment tool pins to what is clicked, or to the empty spot', (tester) async {
+    final origin = await pumpBoard(tester);
+    final tool = find.byTooltip('Comment: click something to comment on it, or the empty board to pin one there');
+    await tester.tap(tool);
+    await tester.pump();
+    await tester.tapAt(origin + const Offset(600, 200));
+    await tester.pumpAndSettle();
+    final card = saved().nodes.singleWhere((n) => n.artifact == b.id);
+    expect(ws.commentPin?.node, card.id);
+    await tester.enterText(find.widgetWithText(TextField, 'Comment here…'), 'On Beta');
+    await tester.tap(find.widgetWithText(FilledButton, 'Comment'));
+    await tester.pumpAndSettle();
+    expect(project.threadsFor(board.id).single.pin!.node, card.id);
+
+    await tester.tap(tool);
+    await tester.pump();
+    await tester.tapAt(origin + const Offset(400, 650));
+    await tester.pumpAndSettle();
+    expect((ws.commentPin?.x, ws.commentPin?.y), (400, 650));
+    await tester.enterText(find.widgetWithText(TextField, 'Comment here…'), 'Out here');
+    await tester.tap(find.widgetWithText(FilledButton, 'Comment'));
+    await tester.pumpAndSettle();
+    expect(project.threadsFor(board.id).map((t) => t.comments.single.body), containsAll(['On Beta', 'Out here']));
   });
 
   testWidgets('dragging a block out of a selected card makes a document there', (tester) async {

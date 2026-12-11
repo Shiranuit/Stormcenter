@@ -1868,6 +1868,38 @@ Intro to places.
       expect(curved, contains((400.0, 300.0)), reason: 'through its bend');
     });
 
+    test('a polygon has its sides, a corner at the top; diamond and triangle are polygons', () {
+      const box = (left: 0.0, top: 0.0, right: 200.0, bottom: 100.0);
+      expect(polygonCorners(box, 4), [(100.0, 0.0), (200.0, 50.0), (100.0, 100.0), (0.0, 50.0)]);
+      expect(polygonCorners(box, 3), [(100.0, 0.0), (200.0, 100.0), (0.0, 100.0)]);
+      final hexagon = polygonCorners(box, 6);
+      expect(hexagon, hasLength(6));
+      expect(hexagon.first, (100.0, 0.0));
+      expect(hexagon[3], (100.0, 100.0));
+      expect(polygonCorners(box, 40), hasLength(BoardNode.maxSides));
+      expect(clipToOutline(box, (100.0, -300.0), 'polygon:5'), (100.0, 0.0));
+
+      final old = BoardNode.fromJson({'id': 'n', 'type': 'shape', 'shape': 'diamond'});
+      expect((old.shape, old.sides), ('polygon', 4));
+      expect(old.toJson()['sides'], 4);
+      final made = BoardNode(id: 'm', type: BoardNodeType.shape, shape: 'polygon');
+      expect(made.sides, BoardNode.defaultSides);
+      expect(BoardNode(id: 'r', type: BoardNodeType.shape, shape: 'rect', sides: 5).sides, isNull);
+      expect(Board.outlineOf(old), 'polygon:4');
+
+      final board = project.createArtifact(title: 'Shapes', kind: ArtifactKind.board);
+      final shape = project.placeOnBoard(board.id, [BoardNode(id: '', type: BoardNodeType.shape, shape: 'triangle')]).single;
+      project.updateBoardNodes(board.id, [
+        {'id': shape.id, 'sides': 8},
+      ]);
+      expect(project.readBoard(board.id).node(shape.id)!.sides, 8);
+      project.updateBoardNodes(board.id, [
+        {'id': shape.id, 'shape': 'ellipse'},
+      ]);
+      final round = project.readBoard(board.id).node(shape.id)!;
+      expect((round.shape, round.sides), ('ellipse', null));
+    });
+
     test('routes stop at the outline of a shape, not the box around it', () {
       const box = (left: 0.0, top: 0.0, right: 200.0, bottom: 100.0);
       // Towards a corner of the box: the ellipse and the diamond are well inside it.

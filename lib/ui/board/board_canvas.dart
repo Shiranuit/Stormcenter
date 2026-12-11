@@ -20,7 +20,7 @@ import 'board_nodes.dart';
 import 'board_painters.dart';
 import '../toast.dart';
 
-enum BoardTool { select, note, frame, sticky, text, rect, ellipse, diamond, triangle, line, arrow }
+enum BoardTool { select, note, frame, sticky, text, rect, ellipse, polygon, line, arrow, comment }
 
 enum _Drag { none, pan, move, resize, connect, marquee, frame, bend, shape, line, lineEnd, lineMove }
 
@@ -697,6 +697,7 @@ class BoardCanvasState extends State<BoardCanvas> {
           ..fontSize = from.fontSize
           ..strokeWidth = from.strokeWidth
           ..shape = from.shape
+          ..sides = from.sides
           ..view = _pendingViews.remove(id) ?? to.view;
       }
       for (final id in edges) {
@@ -1649,6 +1650,23 @@ class BoardCanvasState extends State<BoardCanvas> {
       setState(() => _drawnShape = Rect.fromPoints(local, local));
       return;
     }
+    // The comment tool pins a new comment to what is clicked, or to the
+    // point clicked on the empty board.
+    if (_tool == BoardTool.comment) {
+      tool = BoardTool.select;
+      final node = _hitNode(world);
+      setState(() {
+        _selected
+          ..clear()
+          ..addAll([?node?.id]);
+        _lines.clear();
+        _selectedEdge = null;
+      });
+      _ws.showComments(
+        pin: node != null ? BoardPin.node(node.id) : BoardPin.at(world.dx.roundToDouble(), world.dy.roundToDouble()),
+      );
+      return;
+    }
     if (_tool != BoardTool.select) {
       _createWithTool(world);
       return;
@@ -2049,7 +2067,7 @@ class BoardCanvasState extends State<BoardCanvas> {
     }
   }
 
-  static const _shapeTools = {BoardTool.rect, BoardTool.ellipse, BoardTool.diamond, BoardTool.triangle};
+  static const _shapeTools = {BoardTool.rect, BoardTool.ellipse, BoardTool.polygon};
 
   /// Where the line being drawn starts, on screen: the middle of its node,
   /// or its free point.
@@ -2105,7 +2123,7 @@ class BoardCanvasState extends State<BoardCanvas> {
   }
 
   /// The rectangle a shape drag from [from] to [to] draws; with Shift, a
-  /// square (a circle, an even diamond or triangle).
+  /// square (a circle, an even polygon).
   Rect _shapeRect(Offset from, Offset to) {
     if (!HardwareKeyboard.instance.isShiftPressed) return Rect.fromPoints(from, to);
     final d = to - from;
@@ -2127,6 +2145,7 @@ class BoardCanvasState extends State<BoardCanvas> {
       id: '',
       type: BoardNodeType.shape,
       shape: shape,
+      sides: _ws.polygonSides,
       w: math.max(24, area.width).roundToDouble(),
       h: math.max(24, area.height).roundToDouble(),
       text: '',
@@ -2399,6 +2418,7 @@ class BoardCanvasState extends State<BoardCanvas> {
                   child: CustomPaint(
                     painter: ShapePainter(
                       shape: _tool.name,
+                      sides: _ws.polygonSides,
                       fill: Colors.transparent,
                       stroke: Theme.of(context).colorScheme.primary,
                     ),
