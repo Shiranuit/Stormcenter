@@ -50,7 +50,7 @@ ask_question
 ## An answer
 
 - `answer_question` with `answer` writes it under `## Answer` in the question and marks it answered. Use `shapes` to link the documents the answer changed or decided.
-- The answer states the answer itself in a sentence or two ("Per seat, billed monthly; guests are free."), then links where it is designed. "See [[Pricing]]" alone makes every reader take one more hop.
+- The answer states the answer itself in a sentence or two ("Per seat, billed monthly; guests are free."), then links where it is designed. "See [[<id>|Pricing]]" alone makes every reader take one more hop.
 - The idea that was chosen becomes `decided` (only on the user's word) and gets a closing line "Shaped by: [[question id|the question]]". Its rivals become `dropped`, each with a line saying why, or `parked` when they may come back.
 - When the answer says it all, no decision document is written: the answered question is the record.
 

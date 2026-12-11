@@ -1072,6 +1072,8 @@ Text about beacons.
     expect(titles('kind:document', sort: 'updated').first, 'The corruption front');
     final some = project.find(project.parseQuery('kind:document'), limit: 1);
     expect((some.hits.length, some.total), (1, 3));
+    final all = project.find(project.parseQuery('kind:document'), limit: 0);
+    expect((all.hits.length, all.total), (3, 3));
     expect(b.id, isNotEmpty);
     expect(c.id, isNotEmpty);
   });
