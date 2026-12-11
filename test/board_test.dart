@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:ui' as ui;
 
 import 'package:stormcenter/app/app_state.dart';
 import 'package:stormcenter/app/settings.dart';
@@ -6,6 +7,7 @@ import 'package:stormcenter/app/theme.dart';
 import 'package:stormcenter/state/workspace.dart';
 import 'package:stormcenter/ui/board/board_canvas.dart';
 import 'package:stormcenter/ui/document/document_view.dart';
+import 'package:stormcenter/ui/media_import.dart';
 import 'package:stormcenter/ui/style.dart';
 import 'package:stormcenter/ui/workspace_screen.dart';
 import 'package:stormcenter_core/stormcenter_core.dart';
@@ -257,6 +259,14 @@ void main() {
   });
 
   testWidgets('Ctrl+C and Ctrl+V copy a card where the mouse is; Ctrl+D duplicates', (tester) async {
+    // A clipboard for the test.
+    String? clipboard;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') clipboard = (call.arguments as Map)['text'] as String?;
+      if (call.method == 'Clipboard.getData') return {'text': clipboard};
+      return null;
+    });
+    addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null));
     final origin = await pumpBoard(tester);
     await tester.tapAt(origin + const Offset(200, 150));
     await tester.pumpAndSettle();
@@ -287,6 +297,41 @@ void main() {
     final three = saved().nodes.where((n) => n.artifact == a.id).toList();
     expect(three, hasLength(3));
     expect((three.last.x - cards.last.x, three.last.y - cards.last.y), (40.0, 40.0));
+  });
+
+  testWidgets('a picture dropped on the board is a document in its folder, its card its shape', (tester) async {
+    final folder = project.createArtifact(title: 'Shots', kind: ArtifactKind.folder);
+    project.moveArtifact(board.id, parent: folder.id);
+    final origin = await pumpBoard(tester);
+    // A 300 x 150 picture.
+    final png = await tester.runAsync(() async {
+      final recorder = ui.PictureRecorder();
+      Canvas(recorder).drawRect(const Rect.fromLTWH(0, 0, 300, 150), Paint()..color = const Color(0xFF3366CC));
+      final image = await recorder.endRecording().toImage(300, 150);
+      final data = await image.toByteData(format: ui.ImageByteFormat.png);
+      return data!.buffer.asUint8List();
+    });
+    final file = File(p.join(dir.path, 'map sketch.png'))..writeAsBytesSync(png!);
+    final canvas = tester.state<BoardCanvasState>(find.byType(BoardCanvas).first);
+    await tester.runAsync(() => canvas.addMedia([IncomingMedia.file(file.path)], world: const Offset(800, 600)));
+    await tester.pumpAndSettle();
+
+    final image = project.artifacts.singleWhere((x) => x.kind == ArtifactKind.image);
+    expect((image.title, image.parent), ('map sketch', folder.id));
+    final card = saved().nodes.singleWhere((n) => n.artifact == image.id);
+    expect((card.w, card.h - 44), (300.0, 150.0), reason: 'the picture under the title');
+    expect((card.x + card.w / 2, card.y + card.h / 2), (800.0, 600.0));
+    expect(ws.undoLabel, 'Add picture');
+    ws.undo();
+    expect(project.artifact(image.id), isNull);
+    expect(saved().nodes.where((n) => n.artifact == image.id), isEmpty);
+    expect(origin, isNotNull);
+  });
+
+  test('pictures are told apart by their first bytes', () {
+    expect(pictureExtension(Uint8List.fromList([0xFF, 0xD8, 0xFF, 0xE0])), '.jpg');
+    expect(pictureExtension(Uint8List.fromList([0x47, 0x49, 0x46, 0x38])), '.gif');
+    expect(pictureExtension(Uint8List.fromList([0x89, 0x50, 0x4E, 0x47])), '.png');
   });
 
   testWidgets('dragging a node moves it', (tester) async {

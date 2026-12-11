@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:stormcenter_core/stormcenter_core.dart';
+import 'package:desktop_drop/desktop_drop.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -9,6 +10,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../state/workspace.dart';
 import '../comments_panel.dart';
 import '../dialogs.dart';
+import '../media_import.dart';
 import '../style.dart';
 import '../document/document_view.dart';
 import 'board_inspector.dart';
@@ -106,6 +108,9 @@ class BoardCanvasState extends State<BoardCanvas> {
 
   /// Where the mouse last was over the board, on screen: pastes land there.
   Offset? _pointer;
+
+  /// Whether files are being dragged over the board from the desktop.
+  bool _filesOver = false;
 
   /// A line being drawn with the Line or Arrow tool: the node it starts on
   /// (or none), where it starts (world), the cursor (screen) and the node
@@ -696,15 +701,50 @@ class BoardCanvasState extends State<BoardCanvas> {
 
   /// Places nodes centred on [world] (or the view centre) and selects them.
   List<BoardNode> place(List<BoardNode> nodes, {Offset? world}) {
+    _lineUp(nodes, world);
+    final placed = _ws.mutate(label: 'Add to board', (p) => p.placeOnBoard(widget.boardId, nodes)) ?? const [];
+    _selectPlaced(placed);
+    return placed;
+  }
+
+  /// Puts [nodes] side by side, centred on [world] (else on the view).
+  void _lineUp(List<BoardNode> nodes, Offset? world) {
     final at = world ?? _toWorld(Offset(_size.width / 2, _size.height / 2));
-    var dx = 0.0;
+    final total = nodes.fold(0.0, (sum, n) => sum + n.w) + 30 * (nodes.length - 1);
+    var x = at.dx - total / 2;
     for (final n in nodes) {
       n
-        ..x = at.dx - n.w / 2 + dx
-        ..y = at.dy - n.h / 2;
-      dx += n.w + 30;
+        ..x = x.roundToDouble()
+        ..y = (at.dy - n.h / 2).roundToDouble();
+      x += n.w + 30;
     }
-    final placed = _ws.mutate(label: 'Add to board', (p) => p.placeOnBoard(widget.boardId, nodes)) ?? const [];
+  }
+
+  /// Brings [items] into the project, in the board's folder, and puts a card
+  /// for each at [world] (else in the middle of the view): one undo step.
+  Future<void> addMedia(List<IncomingMedia> items, {Offset? world}) async {
+    if (items.isEmpty) return;
+    final sizes = await Future.wait([for (final m in items) m.pixelSize()]);
+    if (!mounted) return;
+    final folder = _ws.project.artifact(widget.boardId)?.parent;
+    final placed = _ws.mutate(label: mediaLabel(items), (p) {
+      final nodes = <BoardNode>[];
+      for (final (i, m) in items.indexed) {
+        final a = m.importInto(p, parent: folder);
+        final (w, h) = mediaCardSize(a.kind, sizes[i]);
+        nodes.add(BoardNode(id: '', type: BoardNodeType.artifact, artifact: a.id, w: w, h: h));
+      }
+      _lineUp(nodes, world);
+      return p.placeOnBoard(widget.boardId, nodes);
+    });
+    if (placed != null) _selectPlaced(placed);
+  }
+
+  /// Asks for files and puts them on the board.
+  Future<void> addMediaFromDisk() async => addMedia(await pickMedia());
+
+  void _selectPlaced(List<BoardNode> placed) {
+    if (!mounted) return;
     setState(() {
       _selected
         ..clear()
@@ -712,7 +752,6 @@ class BoardCanvasState extends State<BoardCanvas> {
       _selectedEdge = null;
     });
     widget.onStateChanged?.call();
-    return placed;
   }
 
   void placeArtifact(String artifactId, {Offset? world}) {
@@ -1003,21 +1042,27 @@ class BoardCanvasState extends State<BoardCanvas> {
   }
 
   /// Pastes what was copied from a board at [world], else where the mouse
-  /// is (else in the middle of the view); plain text becomes a text item
-  /// there.
+  /// is (else in the middle of the view). Files copied in a file manager
+  /// and pictures become documents with their card there, plain text a
+  /// text item.
   Future<void> paste({Offset? world}) async {
     String? text;
+    var unreadable = false;
     try {
       text = (await Clipboard.getData(Clipboard.kTextPlain))?.text;
     } on Object {
-      text = null;
+      unreadable = true;
     }
     if (!mounted) return;
-    final clip = BoardClip.decode(text) ?? (text == null || text.trim().isEmpty ? BoardClip.decode(_ws.boardClip) : null);
+    final clip = BoardClip.decode(text) ?? (unreadable ? BoardClip.decode(_ws.boardClip) : null);
     final screen = _pointer != null && (Offset.zero & _size).contains(_pointer!) ? _pointer! : _size.center(Offset.zero);
     final at = world ?? _toWorld(screen);
     if (clip == null) {
-      if (text == null || text.trim().isEmpty) return;
+      if (text == null || text.trim().isEmpty) {
+        // Files copied in a file manager, or a picture.
+        await addMedia(await clipboardMedia(), world: at);
+        return;
+      }
       final node = BoardNode(id: '', type: BoardNodeType.text, w: 320, h: 40, text: text.trim());
       fitTextNode(node);
       place([node], world: at);
@@ -2267,8 +2312,18 @@ class BoardCanvasState extends State<BoardCanvas> {
           return IgnorePointer(child: ClipRect(child: canvas));
         }
 
-        // Blocks dragged out of document cards, and artifacts from the tree.
-        return DragTarget<BlockDrag>(
+        // Files dropped from the desktop, blocks dragged out of document
+        // cards, and artifacts from the tree.
+        return DropTarget(
+          // Not behind a window (a document open over the board).
+          enable: widget.depth == 0 && (ModalRoute.isCurrentOf(context) ?? true),
+          onDragEntered: (_) => setState(() => _filesOver = true),
+          onDragExited: (_) => setState(() => _filesOver = false),
+          onDragDone: (d) {
+            setState(() => _filesOver = false);
+            addMedia([for (final f in d.files) IncomingMedia.file(f.path)], world: _toWorld(d.localPosition));
+          },
+          child: DragTarget<BlockDrag>(
           onAcceptWithDetails: (d) => _dropBlock(d.data, d.offset),
           builder: (context, _, _) => DragTarget<String>(
             onWillAcceptWithDetails: (d) => d.data != widget.boardId,
@@ -2280,7 +2335,7 @@ class BoardCanvasState extends State<BoardCanvas> {
             builder: (context, candidates, _) => Stack(
               children: [
                 Positioned.fill(child: ClipRect(child: interactiveCanvas)),
-                if (candidates.isNotEmpty)
+                if (candidates.isNotEmpty || _filesOver)
                   Positioned.fill(
                     child: IgnorePointer(
                       child: Container(
@@ -2297,6 +2352,7 @@ class BoardCanvasState extends State<BoardCanvas> {
                 if (widget.depth > 0) Positioned(right: 8, top: 8, child: _NestedBadge(onExit: widget.onExit)),
               ],
             ),
+          ),
           ),
         );
       },
