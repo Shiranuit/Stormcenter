@@ -1291,10 +1291,23 @@ class Project {
           add('stale connector', b, 'connector ${e.id} draws relation ${e.relation}, which no longer exists');
         }
       }
+      final cut = <String>[];
       for (final n in board.nodes) {
-        if (n.artifact != null && artifact(n.artifact!) == null) {
+        final a = n.artifact == null ? null : artifact(n.artifact!);
+        if (n.artifact != null && a == null) {
           add('missing card', b, 'node ${n.id} shows ${n.artifact}, which no longer exists');
+        } else if (a != null && a.kind == ArtifactKind.document && estimateLeadHeight(a, width: n.w) > n.h + 12) {
+          cut.add(n.id);
         }
+      }
+      // One line a board: a map can hold a hundred cards cut alike.
+      if (cut.isNotEmpty) {
+        add(
+          'cut card',
+          b,
+          '${cut.length} document card(s) too small to show their whole title and opening (${cut.take(8).join(', ')}'
+          '${cut.length > 8 ? ', ...' : ''}): update_board_nodes with fit and lead, or scale_on_board',
+        );
       }
     }
     return out;
@@ -2911,8 +2924,13 @@ class Project {
         if (a == null || (a.kind != ArtifactKind.document && a.kind != ArtifactKind.kanban)) {
           throw ProjectException('Only a document or Kanban card or a shape can be fitted to its content ("$id" is none)');
         }
-        // A Kanban shows all its columns, at board scale.
-        final (w, h) = a.kind == ArtifactKind.kanban ? estimateKanbanCardSize(readKanban(a.id)) : estimateCardSize(a);
+        // A Kanban shows all its columns, at board scale; with lead, a
+        // document its title and opening, at the card's width.
+        final (w, h) = a.kind == ArtifactKind.kanban
+            ? estimateKanbanCardSize(readKanban(a.id))
+            : u['lead'] == true
+            ? (node.w, estimateLeadHeight(a, width: node.w))
+            : estimateCardSize(a);
         node
           ..w = w
           ..h = h;

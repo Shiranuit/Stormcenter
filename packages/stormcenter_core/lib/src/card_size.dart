@@ -24,6 +24,17 @@ const kanbanColumnWidth = 290.0, kanbanColumnGap = 12.0, kanbanPadding = 10.0;
   return (width.roundToDouble(), height.clamp(320, 1000).roundToDouble());
 }
 
+/// The most lines a card's title takes (at its usual size): enough for a
+/// title that states the idea in a sentence.
+const cardTitleLines = 4;
+
+/// The height a card of [width] needs to show document [a]'s title whole
+/// and its opening (the first paragraph, under a heading if it starts with
+/// one), with the note that the text goes on when there is more. A card
+/// this size can be read on a whiteboard; double-clicking reads the rest.
+double estimateLeadHeight(Artifact a, {double width = cardWidth}) =>
+    estimateCardHeight(a, width: width, lead: true, max: 600);
+
 /// Widths a long document's card may grow to, to show it all.
 const fitWidths = [400.0, 480.0, 560.0, 640.0, 800.0, 1040.0, 1280.0];
 
@@ -50,7 +61,7 @@ const fitRatio = 1.25;
 /// from its text without drawing it, between [min] and [max]. The app
 /// measures exactly when it can; this serves where it cannot, such as the
 /// MCP server.
-double estimateCardHeight(Artifact a, {double width = cardWidth, double min = 120, double max = 900}) {
+double estimateCardHeight(Artifact a, {double width = cardWidth, double min = 120, double max = 900, bool lead = false}) {
   // Card text: Inter 14 px, lines 21.7 px, about 7.1 px a character. The
   // text column loses the card's padding and the block-handle gutter.
   const line = 21.7, char = 7.1;
@@ -64,15 +75,22 @@ double estimateCardHeight(Artifact a, {double width = cardWidth, double min = 12
     return n < 1 ? 1 : n;
   }
 
-  // Header: title (15 px, up to two lines), a row of status, tags and
-  // fields, padding.
-  final titleLines = lines(a.title, width - 60, charWidth: 8.2).clamp(1, 2);
+  // Header: title (15 px, up to [cardTitleLines] lines), a row of status,
+  // tags and fields, padding.
+  final titleLines = lines(a.title, width - 60, charWidth: 8.2).clamp(1, cardTitleLines);
   final badges = a.tags.isNotEmpty || a.status != null || a.fields.isNotEmpty;
   var height = 18 + titleLines * 19.0 + (badges ? 30 : 0);
 
   final body = a.body.length > 6000 ? a.body.substring(0, 6000) : a.body;
   final doc = MarkdownDoc(body);
+  var shown = 0;
   for (final b in doc.blocks) {
+    // Its opening only: then the note that it goes on.
+    if (lead && shown > 0) {
+      height += 26;
+      break;
+    }
+    if (b.type != BlockType.heading) shown++;
     final text = _plain(doc.blockText(b));
     height += 8 +
         switch (b.type) {
