@@ -19,6 +19,7 @@ import 'board_inspector.dart';
 import 'board_nodes.dart';
 import 'board_painters.dart';
 import '../toast.dart';
+import '../clipped_text.dart';
 
 enum BoardTool { select, note, frame, sticky, text, rect, ellipse, polygon, line, arrow, comment }
 
@@ -1257,11 +1258,10 @@ class BoardCanvasState extends State<BoardCanvas> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Text(
+            ClippedText(
               title,
               textAlign: TextAlign.center,
               maxLines: 3,
-              overflow: TextOverflow.ellipsis,
               style: TextStyle(
                 fontSize: size,
                 height: 1.15,

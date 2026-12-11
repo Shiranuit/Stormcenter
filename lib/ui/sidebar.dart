@@ -9,6 +9,7 @@ import 'fields.dart';
 import 'media.dart' show withMediaClosed;
 import 'style.dart';
 import 'toast.dart';
+import 'clipped_text.dart';
 
 class Sidebar extends StatelessWidget {
   const Sidebar({super.key});
@@ -325,10 +326,8 @@ class _ArtifactTreeState extends State<ArtifactTree> {
         artifactIcon(context, a, size: 15),
         const SizedBox(width: 7),
         Expanded(
-          child: Text(
+          child: ClippedText(
             a.title,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
             style: titleStyleFor(context, a,
               TextStyle(
                 fontSize: 13,
@@ -413,7 +412,7 @@ class _ArtifactTreeState extends State<ArtifactTree> {
                 const SizedBox(width: 6),
                 ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 260),
-                  child: Text(a.title, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13)),
+                  child: ClippedText(a.title, style: const TextStyle(fontSize: 13)),
                 ),
               ],
             ),
@@ -775,7 +774,7 @@ class TagList extends StatelessWidget {
                       artifactIcon(context, a, size: 15),
                       const SizedBox(width: 8),
                       Expanded(
-                        child: Text(a.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13)),
+                        child: ClippedText(a.title, style: const TextStyle(fontSize: 13)),
                       ),
                     ],
                   ),
