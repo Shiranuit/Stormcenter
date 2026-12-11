@@ -187,7 +187,7 @@ class _RelationTileState extends State<_RelationTile> {
                     if (target != null)
                       Padding(
                         padding: const EdgeInsets.only(top: 2),
-                        child: artifactIcon(target, scheme, size: 14),
+                        child: artifactIcon(context, target, size: 14),
                       ),
                     const SizedBox(width: 6),
                     Expanded(
@@ -297,7 +297,6 @@ class _ArtifactLink extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
     return InkWell(
       onTap: onTap,
       borderRadius: BorderRadius.circular(5),
@@ -305,7 +304,7 @@ class _ArtifactLink extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 5),
         child: Row(
           children: [
-            artifactIcon(artifact, scheme, size: 14),
+            artifactIcon(context, artifact, size: 14),
             const SizedBox(width: 8),
             Expanded(
               child: Text(artifact.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13)),

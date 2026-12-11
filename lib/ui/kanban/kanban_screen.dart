@@ -64,7 +64,7 @@ class KanbanScreen extends StatelessWidget {
 
 /// The columns as they are, as specs for [Project.setKanbanColumns].
 List<KanbanColumnSpec> _specs(Kanban kanban) => [
-  for (final c in kanban.columns) (id: c.id, title: c.title, tag: c.tag),
+  for (final c in kanban.columns) (id: c.id, title: c.title, tag: c.tie),
 ];
 
 Future<void> addColumn(BuildContext context, String kanbanId, Kanban kanban, {required int after}) async {
@@ -211,7 +211,7 @@ class _ColumnState extends State<_Column> {
       label: 'Rename column',
       (p) => p.setKanbanColumns(widget.kanbanId, [
         for (final c in widget.kanban.columns)
-          (id: c.id, title: c.id == column.id ? title.trim() : c.title, tag: c.tag),
+          (id: c.id, title: c.id == column.id ? title.trim() : c.title, tag: c.tie),
       ]),
     );
   }
@@ -234,7 +234,7 @@ class _ColumnState extends State<_Column> {
     ws.mutate(
       label: 'Tie column',
       (p) => p.setKanbanColumns(widget.kanbanId, [
-        for (final c in widget.kanban.columns) (id: c.id, title: c.title, tag: c.id == column.id ? tag : c.tag),
+        for (final c in widget.kanban.columns) (id: c.id, title: c.title, tag: c.id == column.id ? tag : c.tie),
       ]),
     );
   }
@@ -242,7 +242,7 @@ class _ColumnState extends State<_Column> {
   void _untie() => WorkspaceScope.read(context).mutate(
     label: 'Untie column',
     (p) => p.setKanbanColumns(widget.kanbanId, [
-      for (final c in widget.kanban.columns) (id: c.id, title: c.title, tag: c.id == column.id ? null : c.tag),
+      for (final c in widget.kanban.columns) (id: c.id, title: c.title, tag: c.id == column.id ? null : c.tie),
     ]),
   );
 
@@ -258,7 +258,7 @@ class _ColumnState extends State<_Column> {
         context,
         title: 'Delete "${column.title}"?',
         message: column.isTied
-            ? 'Its ${column.cards.length} document(s) keep their #${column.tag} tag.'
+            ? 'Its ${column.cards.length} document(s) keep their ${tieLabel(ws.project, widget.kanban, column)}.'
             : hasPlain
             ? 'Its ${column.cards.length} card(s) move to the first remaining untied column.'
             : 'Its ${column.cards.length} card(s) leave this Kanban.',
@@ -380,6 +380,17 @@ class _ColumnState extends State<_Column> {
                             message: 'Shows every document tagged #$tag',
                             child: TagChip(tag: tag, color: tagColor(ws.project, tag), dense: true),
                           ),
+                        )
+                      else if ((column.field == 'status' ? _statusOption(ws.project, widget.kanban, column.value!) : null)
+                          case final status?)
+                        Padding(padding: const EdgeInsets.only(left: 6), child: StatusBadge(status: status))
+                      else if (column.isTied)
+                        Padding(
+                          padding: const EdgeInsets.only(left: 6),
+                          child: Text(
+                            tieLabel(ws.project, widget.kanban, column),
+                            style: TextStyle(fontSize: 11.5, color: scheme.onSurfaceVariant),
+                          ),
                         ),
                     ],
                   ),
@@ -411,7 +422,11 @@ class _ColumnState extends State<_Column> {
                   itemBuilder: (_) => [
                     const PopupMenuItem(value: 'rename', height: 34, child: Text('Rename')),
                     if (column.isTied)
-                      PopupMenuItem(value: 'untie', height: 34, child: Text('Untie from #${column.tag}'))
+                      PopupMenuItem(
+                        value: 'untie',
+                        height: 34,
+                        child: Text('Untie from ${tieLabel(ws.project, widget.kanban, column)}'),
+                      )
                     else
                       const PopupMenuItem(value: 'tie', height: 34, child: Text('Tie to a tag…')),
                     const PopupMenuItem(value: 'add', height: 34, child: Text('Add a column after')),
@@ -436,7 +451,7 @@ class _ColumnState extends State<_Column> {
                   padding: const EdgeInsets.fromLTRB(8, 4, 8, 8),
                   children: [
                     for (var i = 0; i < cards.length; i++)
-                      _slot(i, _Card(kanbanId: widget.kanbanId, artifact: cards[i], tag: column.tag)),
+                      _slot(i, _Card(kanbanId: widget.kanbanId, artifact: cards[i], column: column.isTied ? column : null)),
                     _slot(
                       cards.length,
                       Padding(
@@ -478,12 +493,14 @@ class _ColumnState extends State<_Column> {
 }
 
 class _Card extends StatelessWidget {
-  const _Card({required this.kanbanId, required this.artifact, this.tag});
+  const _Card({required this.kanbanId, required this.artifact, this.column});
   final String kanbanId;
   final Artifact artifact;
 
-  /// The tag of the column it is in, when that column is tied.
-  final String? tag;
+  /// The column it is in, when that column is tied.
+  final KanbanColumn? column;
+
+  String? get tag => column?.tag;
 
   String? _snippet() {
     final doc = MarkdownDoc(artifact.body);
@@ -507,23 +524,29 @@ class _Card extends StatelessWidget {
       position: RelativeRect.fromLTRB(at.dx, at.dy, at.dx, at.dy),
       items: [
         const PopupMenuItem(value: 'open', height: 34, child: Text('Open')),
-        for (final t in const [BuiltInTag.question, BuiltInTag.parked, BuiltInTag.decided, BuiltInTag.dropped])
+        for (final m in statusMoves(ws.project.schema, artifact))
           PopupMenuItem(
-            value: 'toggle:$t',
+            value: m.value,
             height: 34,
             child: Row(
               children: [
-                Icon(builtInTagIcon(t), size: 16, color: builtInTagColors[t]),
+                Icon(statusMoveIcon(m), size: 16, color: statusMoveColor(m, Theme.of(context).colorScheme)),
                 const SizedBox(width: 10),
-                Text(artifact.hasTag(t) ? 'Remove #$t' : 'Tag #$t'),
+                Text(m.label),
               ],
             ),
           ),
-        PopupMenuItem(
-          value: 'remove',
-          height: 34,
-          child: Text(tag == null ? 'Remove from this Kanban' : 'Remove #$tag (leaves this Kanban)'),
-        ),
+        // A status or a type can't just be taken off.
+        if (column?.field != 'status' && column?.field != 'type')
+          PopupMenuItem(
+            value: 'remove',
+            height: 34,
+            child: Text(switch (column) {
+              null => 'Remove from this Kanban',
+              final c when c.tag != null => 'Remove #${c.tag} (leaves this Kanban)',
+              final c => 'Clear ${ws.project.schema.fields[c.field]?.name ?? c.field} (leaves this Kanban)',
+            }),
+          ),
       ],
     );
     switch (choice) {
@@ -531,15 +554,8 @@ class _Card extends StatelessWidget {
         ws.open(artifact.id);
       case 'remove':
         ws.mutate(label: 'Remove card', (p) => p.removeFromKanban(kanbanId, artifact.id));
-      case final String c when c.startsWith('toggle:'):
-        final tag = c.substring(7);
-        ws.mutate(
-          label: 'Tag',
-          (p) => p.updateArtifact(
-            artifact.id,
-            tags: artifact.hasTag(tag) ? ([...artifact.tags]..remove(tag)) : [...artifact.tags, tag],
-          ),
-        );
+      case final String c when applyStatusMove(ws, artifact.id, c):
+        break;
     }
   }
 
@@ -570,16 +586,13 @@ class _Card extends StatelessWidget {
               Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Padding(padding: const EdgeInsets.only(top: 2), child: artifactIcon(artifact, scheme, size: 15)),
+                  Padding(padding: const EdgeInsets.only(top: 2), child: artifactIcon(context, artifact, size: 15)),
                   const SizedBox(width: 7),
                   Expanded(
                     child: Text(
                       artifact.title,
-                      style: titleStyleFor(
-                        artifact,
-                        const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, height: 1.3),
-                        scheme,
-                      ),
+                      style: titleStyleFor(context, artifact,
+                        const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, height: 1.3)),
                     ),
                   ),
                 ],
@@ -674,52 +687,88 @@ class KanbanPreview extends StatelessWidget {
     } on ProjectException {
       return const SizedBox.shrink();
     }
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        for (final c in kanban.columns)
-          Expanded(
-            child: Container(
-              margin: const EdgeInsets.all(4),
-              padding: const EdgeInsets.all(6),
-              decoration: BoxDecoration(
-                color: scheme.surfaceContainer,
-                borderRadius: BorderRadius.circular(6),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Text(
-                    '${c.title} · ${c.cards.length}',
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
-                  ),
-                  for (final id in c.cards.take(maxCards))
-                    if (ws.project.artifact(id) case final a?)
-                      Container(
-                        margin: const EdgeInsets.only(top: 4),
-                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-                        decoration: BoxDecoration(
-                          color: scheme.surfaceContainerLowest,
-                          borderRadius: BorderRadius.circular(4),
-                        ),
-                        child: Text(
-                          a.title,
-                          maxLines: 2,
+    // Each column shows the cards that fit in the height it is given (a
+    // card on a board can be small), then "+N more".
+    const header = 19.0, card = 48.0, more = 21.0, chrome = 20.0;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        int fits(int count) {
+          if (!constraints.hasBoundedHeight) return count.clamp(0, maxCards);
+          final room = constraints.maxHeight - chrome - header;
+          if (count * card <= room) return count.clamp(0, maxCards);
+          return ((room - more) / card).floor().clamp(0, maxCards);
+        }
+
+        return Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            for (final c in kanban.columns)
+              Expanded(
+                child: Container(
+                  margin: const EdgeInsets.all(4),
+                  padding: const EdgeInsets.all(6),
+                  decoration: BoxDecoration(color: scheme.surfaceContainer, borderRadius: BorderRadius.circular(6)),
+                  // Clipped rather than overflowing if a title wraps taller than
+                  // the estimate.
+                  child: ClipRect(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Text(
+                          '${c.title} · ${c.cards.length}',
                           overflow: TextOverflow.ellipsis,
-                          style: titleStyleFor(a, const TextStyle(fontSize: 11.5), scheme),
+                          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
                         ),
-                      ),
-                  if (c.cards.length > maxCards)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 4),
-                      child: Text('+${c.cards.length - maxCards} more', style: TextStyle(fontSize: 11, color: scheme.outline)),
+                        for (final id in c.cards.take(fits(c.cards.length)))
+                          if (ws.project.artifact(id) case final a?)
+                            Container(
+                              margin: const EdgeInsets.only(top: 4),
+                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                              decoration: BoxDecoration(
+                                color: scheme.surfaceContainerLowest,
+                                borderRadius: BorderRadius.circular(4),
+                              ),
+                              child: Text(
+                                a.title,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: titleStyleFor(context, a, const TextStyle(fontSize: 11.5)),
+                              ),
+                            ),
+                        if (c.cards.length > fits(c.cards.length))
+                          Padding(
+                            padding: const EdgeInsets.only(top: 4),
+                            child: Text(
+                              '+${c.cards.length - fits(c.cards.length)} more',
+                              maxLines: 1,
+                              overflow: TextOverflow.clip,
+                              style: TextStyle(fontSize: 11, color: scheme.outline),
+                            ),
+                          ),
+                      ],
                     ),
-                ],
+                  ),
+                ),
               ),
-            ),
-          ),
-      ],
+          ],
+        );
+      },
     );
   }
 }
+
+/// What a tied [column] shows, in words: `#combat`, `Open`, `Priority P1`.
+String tieLabel(Project project, Kanban kanban, KanbanColumn column) => switch (column.field) {
+  null => '',
+  'tags' => '#${column.value}',
+  'status' => _statusOption(project, kanban, column.value!)?.name ?? column.value!,
+  'type' => project.schema.type(column.value)?.name ?? column.value!,
+  final f => '${project.schema.fields[f]?.name ?? f} ${column.value}',
+};
+
+/// The status [value] as the board's type defines it, else as the first
+/// type that has it.
+FieldOption? _statusOption(Project project, Kanban kanban, String value) =>
+    project.schema.type(kanban.scope.type)?.status(value) ??
+    project.schema.types.values.map((t) => t.status(value)).nonNulls.firstOrNull;

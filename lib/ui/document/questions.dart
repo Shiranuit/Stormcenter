@@ -5,9 +5,6 @@ import '../../state/workspace.dart';
 import '../dialogs.dart';
 import '../style.dart';
 
-bool isQuestion(Artifact a) =>
-    a.hasTag(BuiltInTag.question) || a.hasTag(BuiltInTag.answered);
-
 /// On a question's page: what it is about, how to answer it, and what
 /// answers it.
 class QuestionBar extends StatelessWidget {
@@ -19,8 +16,9 @@ class QuestionBar extends StatelessWidget {
     final ws = WorkspaceScope.of(context);
     final scheme = Theme.of(context).colorScheme;
     final q = question;
-    final answered = q.hasTag(BuiltInTag.answered);
-    final color = builtInTagColors[answered ? BuiltInTag.answered : BuiltInTag.question]!;
+    final answered = q.status == ProjectSchema.answered;
+    final status = statusOf(ws.project.schema, q);
+    final color = status == null ? questionColor : statusColor(status, scheme);
     final about = ws.project.aboutOf(q.id);
     final answers = ws.project.answersTo(q.id);
     final label = TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: scheme.onSurfaceVariant);
@@ -39,11 +37,15 @@ class QuestionBar extends StatelessWidget {
           children: [
             Row(
               children: [
-                Icon(builtInTagIcon(answered ? BuiltInTag.answered : BuiltInTag.question), size: 18, color: color),
+                Icon(status == null ? questionIcon : statusIcon(status), size: 18, color: color),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    answered ? 'Answered' : 'Open question',
+                    answered
+                        ? 'Answered'
+                        : q.status == ProjectSchema.leaning
+                        ? 'Open question · leaning towards an answer'
+                        : 'Open question',
                     style: TextStyle(fontWeight: FontWeight.w600, color: color),
                   ),
                 ),
@@ -60,7 +62,7 @@ class QuestionBar extends StatelessWidget {
                   )
                 else
                   FilledButton.tonalIcon(
-                    onPressed: () => ws.mutate(label: 'Mark answered', (p) => p.answer(q.id)),
+                    onPressed: () => _markAnswered(context, q),
                     icon: const Icon(Icons.check_rounded, size: 16),
                     label: const Text('Mark answered'),
                     style: FilledButton.styleFrom(visualDensity: VisualDensity.compact),
@@ -70,7 +72,7 @@ class QuestionBar extends StatelessWidget {
             if (!answered && answers.isEmpty) ...[
               const SizedBox(height: 4),
               Text(
-                'Write the answer in this document, then mark it answered.',
+                'Write the answer under an "## Answer" heading, or mark it answered and type it.',
                 style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant),
               ),
             ],
@@ -93,7 +95,7 @@ class QuestionBar extends StatelessWidget {
                 runSpacing: 6,
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
-                  Text('Answered by', style: label),
+                  Text(answered ? 'Answered by' : 'Tentative answer', style: label),
                   for (final a in answers) _ArtifactChip(id: a.id),
                 ],
               ),
@@ -133,6 +135,23 @@ Future<void> _linkAnswer(BuildContext context, Artifact question) async {
   ws.mutate(label: 'Answer', (p) => p.answer(question.id, by: picked));
 }
 
+/// Marks [q] answered. A question holding no answer yet asks for it first,
+/// and gets it under "## Answer".
+Future<void> _markAnswered(BuildContext context, Artifact q) async {
+  final ws = WorkspaceScope.read(context);
+  String? text;
+  if (!ws.project.hasAnswer(q)) {
+    text = await promptText(
+      context,
+      title: 'Answer',
+      hint: 'Written under "## Answer" in the question',
+      action: 'Mark answered',
+    );
+    if (text == null || text.trim().isEmpty) return;
+  }
+  ws.mutate(label: 'Mark answered', (p) => p.answer(q.id, text: text));
+}
+
 /// On any other page: the questions asked about it, open ones first.
 class QuestionsAbout extends StatelessWidget {
   const QuestionsAbout({super.key, required this.artifact});
@@ -144,11 +163,11 @@ class QuestionsAbout extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final all = ws.project.questionsAbout(artifact.id);
     if (all.isEmpty) return const SizedBox.shrink();
-    final open = all.where((q) => q.hasTag(BuiltInTag.question)).toList();
-    final answered = all.where((q) => !q.hasTag(BuiltInTag.question)).toList();
+    final open = all.where((q) => q.isOpenQuestion).toList();
+    final answered = all.where((q) => !q.isOpenQuestion).toList();
 
     Widget row(Artifact q) {
-      final isOpen = q.hasTag(BuiltInTag.question);
+      final isOpen = q.isOpenQuestion;
       return InkWell(
         borderRadius: BorderRadius.circular(5),
         onTap: () => ws.open(q.id),
@@ -156,7 +175,7 @@ class QuestionsAbout extends StatelessWidget {
           padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 4),
           child: Row(
             children: [
-              artifactIcon(q, scheme, size: 16),
+              artifactIcon(context, q, size: 16),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
@@ -200,11 +219,10 @@ class _ArtifactChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final ws = WorkspaceScope.of(context);
-    final scheme = Theme.of(context).colorScheme;
     final a = ws.project.artifact(id);
     if (a == null) return const SizedBox.shrink();
     return ActionChip(
-      avatar: artifactIcon(a, scheme, size: 14),
+      avatar: artifactIcon(context, a, size: 14),
       label: Text(anchor == null ? a.title : '${a.title} (a block)', overflow: TextOverflow.ellipsis),
       labelStyle: const TextStyle(fontSize: 12.5),
       visualDensity: VisualDensity.compact,

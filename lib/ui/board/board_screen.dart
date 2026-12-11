@@ -88,6 +88,7 @@ class _BoardScreenState extends State<BoardScreen> {
                   icon: const Icon(Icons.library_add_outlined),
                 ),
                 const _Sep(),
+                toolButton(BoardTool.frame, Icons.crop_free_rounded, 'Group: drag around cards to group them, or click for an empty group (Ctrl+G groups the selection)'),
                 toolButton(BoardTool.sticky, Icons.sticky_note_2_outlined, 'Sticky note'),
                 toolButton(BoardTool.text, Icons.title_rounded, 'Text'),
                 toolButton(BoardTool.rect, Icons.crop_square_rounded, 'Rectangle'),
@@ -142,7 +143,9 @@ class _BoardScreenState extends State<BoardScreen> {
           left: 12,
           bottom: 12,
           child: Text(
-            'Wheel: zoom · Drag: pan · Shift-drag: select · Double-click: edit / enter · Drag the ⊕ handle to connect',
+            _c?.edgeSelected ?? false
+                ? 'F: go to the card it points to · Shift+F: the card it comes from · Delete: remove it'
+                : 'Wheel: zoom · Drag: pan · Shift-drag: select · Double-click: edit / enter · Drag the ⊕ handle to connect',
             style: TextStyle(fontSize: 11.5, color: scheme.onSurfaceVariant),
           ),
         ),

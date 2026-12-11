@@ -227,7 +227,7 @@ class _ArtifactSearchState extends State<ArtifactSearch> {
                             children: [
                               Padding(
                                 padding: const EdgeInsets.only(top: 2),
-                                child: artifactIcon(h.artifact, scheme),
+                                child: artifactIcon(context, h.artifact),
                               ),
                               const SizedBox(width: 10),
                               Expanded(
@@ -409,7 +409,7 @@ class _LinkDialogState extends State<_LinkDialog> {
               const SizedBox(height: 12),
               ListTile(
                 contentPadding: EdgeInsets.zero,
-                leading: artifactIcon(_target!, scheme, size: 20),
+                leading: artifactIcon(context, _target!, size: 20),
                 title: Text(_target!.title),
                 trailing: TextButton(
                   onPressed: () => setState(() => _target = null),
@@ -490,8 +490,8 @@ List<Place> placesIn(Project project) {
 /// it goes in ([parent] preselects one, [topLevel] the top level; by
 /// default it is [defaultPlace]).
 ///
-/// With [idea] set to [BuiltInTag.question] or [BuiltInTag.parked], it
-/// creates a document with that tag instead, with optional details and the
+/// With [idea] set to [ProjectSchema.question] or [ProjectSchema.parked], it
+/// creates a question, or an idea parked, instead, with optional details and the
 /// document it is about ([about] preselects one, [aboutAnchor] a block in
 /// it), linked `questions` or `related`. [details] prefills the details,
 /// e.g. with quoted words. Those don't open once created, so whatever you
@@ -522,14 +522,14 @@ Future<Artifact?> createFlow(
   );
   if (result == null) return null;
   final noun = switch (idea) {
-    BuiltInTag.question => 'Question',
-    BuiltInTag.parked => 'Parked idea',
+    ProjectSchema.question => 'Question',
+    ProjectSchema.parked => 'Parked idea',
     _ => kindLabel(kind),
   };
   // The block only counts while the document it is in is still chosen.
   final anchor = result.about == about ? aboutAnchor : null;
   final created = ws.mutate(label: 'New ${noun.toLowerCase()}', (p) {
-    if (idea == BuiltInTag.question) {
+    if (idea == ProjectSchema.question) {
       return p.ask(
         result.title,
         about: result.about == null ? null : Endpoint(result.about!, anchor),
@@ -541,7 +541,8 @@ Future<Artifact?> createFlow(
       title: result.title,
       kind: idea == null ? kind : ArtifactKind.document,
       parent: result.place,
-      tags: [?idea],
+      type: idea == null ? null : ProjectSchema.idea,
+      status: idea,
       body: result.details.isEmpty ? '' : '${result.details}\n',
       kanbanTemplate: result.template,
     );
@@ -631,8 +632,8 @@ class _CreateDialogState extends State<_CreateDialog> {
     if (!places.any((p) => p.id == _place)) _place = null;
     final about = _about == null ? null : ws.project.artifact(_about!);
     final heading = switch (widget.idea) {
-      BuiltInTag.question => 'New question',
-      BuiltInTag.parked => 'Park an idea',
+      ProjectSchema.question => 'New question',
+      ProjectSchema.parked => 'Park an idea',
       _ when widget.kind == ArtifactKind.kanban => 'New Kanban',
       _ => 'New ${kindLabel(widget.kind).toLowerCase()}',
     };
@@ -651,8 +652,8 @@ class _CreateDialogState extends State<_CreateDialog> {
               autofocus: true,
               decoration: InputDecoration(
                 hintText: switch (widget.idea) {
-                  BuiltInTag.question => 'What do you want to find out?',
-                  BuiltInTag.parked => 'The idea, in a line',
+                  ProjectSchema.question => 'What do you want to find out?',
+                  ProjectSchema.parked => 'The idea, in a line',
                   _ => 'Title',
                 },
               ),
@@ -715,12 +716,12 @@ class _CreateDialogState extends State<_CreateDialog> {
             ],
             if (_isIdea) ...[
               const SizedBox(height: 16),
-              Text(widget.idea == BuiltInTag.question ? 'About' : 'Related to', style: label),
+              Text(widget.idea == ProjectSchema.question ? 'About' : 'Related to', style: label),
               const SizedBox(height: 4),
               if (about != null)
                 Row(
                   children: [
-                    artifactIcon(about, scheme),
+                    artifactIcon(context, about),
                     const SizedBox(width: 8),
                     Expanded(child: Text(about.title, overflow: TextOverflow.ellipsis)),
                     TextButton(
@@ -809,57 +810,132 @@ Future<String?> pickTag(BuildContext context, {Set<String> exclude = const {}}) 
   );
 }
 
-class _TagPicker extends StatelessWidget {
+class _TagPicker extends StatefulWidget {
   const _TagPicker({required this.exclude});
   final Set<String> exclude;
 
   @override
+  State<_TagPicker> createState() => _TagPickerState();
+}
+
+/// A search field over the tags it narrows down: statuses apart, the
+/// project's tags by use, and a new tag when nothing matches exactly.
+/// Up and down move the highlight, Enter takes it.
+class _TagPickerState extends State<_TagPicker> {
+  final _controller = TextEditingController();
+  int _highlight = 0;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _submit(String raw) {
+    final tag = Project.normalizeTag(raw);
+    if (tag.isNotEmpty) Navigator.pop(context, tag);
+  }
+
+  /// What the typed text offers, from the text as it is now.
+  ({List<String> topics, String? create, List<String> order}) _options(Project project) {
+    final query = Project.normalizeTag(_controller.text);
+    bool fits(String t) => !widget.exclude.contains(t) && t.toLowerCase().contains(query.toLowerCase());
+    final topics = project.tagCounts().keys.where(fits).toList();
+    final exact = topics.any((t) => t.toLowerCase() == query.toLowerCase());
+    final create = query.isNotEmpty && !exact && !widget.exclude.contains(query) ? query : null;
+    return (topics: topics, create: create, order: [...topics, ?create]);
+  }
+
+  @override
   Widget build(BuildContext context) {
     final ws = WorkspaceScope.of(context);
-    // The built-in tags are always offered, after the ones in use.
-    final tags = {...ws.project.tagCounts().keys, ...BuiltInTag.all}.where((t) => !exclude.contains(t)).toList();
-    void submit(String raw) {
-      final tag = Project.normalizeTag(raw);
-      if (tag.isNotEmpty) Navigator.pop(context, tag);
+    final scheme = Theme.of(context).colorScheme;
+    final (:topics, :create, :order) = _options(ws.project);
+    final highlight = order.isEmpty ? -1 : _highlight.clamp(0, order.length - 1);
+
+    Widget chip(String t, {bool isNew = false}) {
+      final on = order.indexOf(t) == highlight;
+      return Container(
+        padding: const EdgeInsets.all(2),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: on ? scheme.primary : Colors.transparent, width: 1.5),
+        ),
+        child: TagChip(
+          tag: isNew ? 'new: $t' : t,
+          color: isNew ? scheme.outline : tagColor(ws.project, t),
+          onTap: () => _submit(t),
+        ),
+      );
     }
 
-    return AlertDialog(
-      title: const Text('Add tag'),
-      content: SizedBox(
-        width: 420,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Autocomplete<String>(
-              optionsBuilder: (v) {
-                final q = Project.normalizeTag(v.text).toLowerCase();
-                return tags.where((t) => t.toLowerCase().contains(q));
-              },
-              onSelected: submit,
-              fieldViewBuilder: (context, controller, focus, _) => TextField(
-                controller: controller,
-                focusNode: focus,
-                autofocus: true,
-                decoration: const InputDecoration(hintText: 'Type a tag, new or existing', prefixText: '#'),
-                onSubmitted: submit,
-              ),
+    Widget section(String title, List<Widget> chips) => Padding(
+      padding: const EdgeInsets.only(top: 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            title,
+            style: TextStyle(fontSize: 11, letterSpacing: 0.6, fontWeight: FontWeight.w600, color: scheme.onSurfaceVariant),
+          ),
+          const SizedBox(height: 6),
+          Wrap(spacing: 2, runSpacing: 2, children: chips),
+        ],
+      ),
+    );
+
+    return Dialog(
+      alignment: const Alignment(0, -0.6),
+      child: SizedBox(
+        width: 520,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+          child: CallbackShortcuts(
+            bindings: {
+              const SingleActivator(LogicalKeyboardKey.arrowDown): () => setState(() => _highlight = highlight + 1),
+              const SingleActivator(LogicalKeyboardKey.arrowUp): () => setState(() => _highlight = (highlight - 1).clamp(0, 1 << 20)),
+            },
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                TextField(
+                  controller: _controller,
+                  autofocus: true,
+                  decoration: const InputDecoration(
+                    hintText: 'Add a tag: type to find one or make a new one',
+                    prefixIcon: Icon(Icons.sell_outlined, size: 18),
+                    border: InputBorder.none,
+                  ),
+                  onChanged: (_) => setState(() => _highlight = 0),
+                  onSubmitted: (text) {
+                    final now = _options(ws.project).order;
+                    now.isEmpty ? _submit(text) : _submit(now[_highlight.clamp(0, now.length - 1)]);
+                  },
+                ),
+                const Divider(height: 1),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxHeight: 360),
+                  child: SingleChildScrollView(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        if (topics.isNotEmpty) section('TAGS', [for (final t in topics) chip(t)]),
+                        if (create != null) section('NEW', [chip(create, isNew: true)]),
+                        if (order.isEmpty)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 14),
+                            child: Text('Already tagged.', style: TextStyle(color: scheme.onSurfaceVariant)),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
             ),
-            if (tags.isNotEmpty) ...[
-              const SizedBox(height: 14),
-              Wrap(
-                spacing: 6,
-                runSpacing: 6,
-                children: [
-                  for (final t in tags.take(24))
-                    TagChip(tag: t, color: tagColor(ws.project, t), onTap: () => submit(t)),
-                ],
-              ),
-            ],
-          ],
+          ),
         ),
       ),
-      actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel'))],
     );
   }
 }

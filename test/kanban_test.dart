@@ -4,6 +4,7 @@ import 'package:stormcenter/app/app_state.dart';
 import 'package:stormcenter/app/settings.dart';
 import 'package:stormcenter/app/theme.dart';
 import 'package:stormcenter/state/workspace.dart';
+import 'package:stormcenter/ui/kanban/kanban_screen.dart';
 import 'package:stormcenter/ui/workspace_screen.dart';
 import 'package:stormcenter_core/stormcenter_core.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -64,9 +65,9 @@ void main() {
     expect(ws.undoLabel, 'Move card');
   });
 
-  testWidgets('cards show built-in tags and open on tap', (tester) async {
+  testWidgets('cards show their status and open on tap', (tester) async {
     final k = project.createArtifact(title: 'Priorities', kind: ArtifactKind.kanban);
-    final q = project.createArtifact(title: 'Open question', tags: [BuiltInTag.question], body: 'Why though?\n');
+    final q = project.createArtifact(title: 'Open question', type: ProjectSchema.question, body: 'Why though?\n');
     project.placeOnKanban(k.id, q.id);
     await pumpApp(tester, k.id);
 
@@ -77,15 +78,15 @@ void main() {
     expect(ws.selected, q.id);
   });
 
-  testWidgets('dragging into a tied column swaps the tags', (tester) async {
+  testWidgets('dragging into a status column moves the status', (tester) async {
     final k = project.createArtifact(
       title: 'Questions',
       kind: ArtifactKind.kanban,
       kanbanTemplate: KanbanTemplate.questions,
     );
-    final q = project.ask('Parry arrows?');
+    final q = project.ask('Parry arrows?', details: '## Answer\n\nOnly with a shield.');
     final other = project.ask('Two-handed parry?');
-    project.answer(other.id);
+    project.answer(other.id, text: 'No.');
     await pumpApp(tester, k.id);
     expect(find.text('Tied columns show documents'), findsOneWidget);
 
@@ -99,16 +100,17 @@ void main() {
     await gesture.up();
     await tester.pumpAndSettle();
 
-    expect(project.require(q.id).tags, [BuiltInTag.answered]);
+    expect(project.require(q.id).status, ProjectSchema.answered);
     expect(project.readKanban(k.id).column('Answered')!.cards, [q.id, other.id]);
     expect(project.readKanban(k.id).column('Open')!.cards, isEmpty);
 
     // Tie a new column from its menu.
     await tester.tap(find.byTooltip('Column').first);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Untie from #question'));
+    await tester.tap(find.text('Untie from Open'));
     await tester.pumpAndSettle();
-    expect(project.readKanban(k.id).column('Open')!.tag, isNull);
+    expect(project.readKanban(k.id).column('Open')!.isTied, isFalse);
+    expect(project.readKanban(k.id).column('Leaning')!.tie, 'status:leaning', reason: 'the other ties stay');
   });
 
   testWidgets('a new Kanban can start from the questions template', (tester) async {
@@ -127,7 +129,39 @@ void main() {
     final k = project.artifacts.singleWhere((a) => a.title == 'Combat questions');
     final kb = project.readKanban(k.id);
     expect(kb.scope.folder, folder.id);
-    expect(kb.columnTags, [BuiltInTag.question, BuiltInTag.answered, BuiltInTag.decided]);
+    expect([for (final c in kb.columns) c.tie], ['status:open', 'status:leaning', 'status:answered']);
     expect(find.text('in Combat'), findsOneWidget);
+  });
+
+  testWidgets('a Kanban preview shows only the cards that fit', (tester) async {
+    final k = project.createArtifact(title: 'Questions', kind: ArtifactKind.kanban, kanbanTemplate: KanbanTemplate.questions);
+    for (var i = 0; i < 9; i++) {
+      project.ask('Question number $i?');
+    }
+    ws = Workspace(project, onError: (m) => fail(m));
+    addTearDown(ws.dispose);
+    Future<void> pumpPreview(double height) => tester.pumpWidget(
+      MaterialApp(
+        theme: buildTheme(Brightness.dark),
+        home: WorkspaceScope(
+          workspace: ws,
+          child: Align(
+            alignment: Alignment.topLeft,
+            child: SizedBox(width: 260, height: height, child: KanbanPreview(kanbanId: k.id)),
+          ),
+        ),
+      ),
+    );
+
+    // As small as a card inside a board inside a board.
+    await pumpPreview(150);
+    expect(tester.takeException(), isNull, reason: 'no overflow');
+    expect(find.textContaining('Question number'), findsOneWidget);
+    expect(find.text('+8 more'), findsOneWidget);
+
+    await pumpPreview(600);
+    expect(tester.takeException(), isNull);
+    expect(find.textContaining('Question number'), findsNWidgets(5), reason: 'at most maxCards');
+    expect(find.text('+4 more'), findsOneWidget);
   });
 }

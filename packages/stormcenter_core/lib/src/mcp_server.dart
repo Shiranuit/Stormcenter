@@ -6,26 +6,33 @@ import 'package:dart_mcp/server.dart';
 import 'package:path/path.dart' as p;
 
 import 'board.dart';
+import 'card_size.dart';
 import 'kanban.dart';
 import 'markdown.dart';
+import 'mcp_guide.dart';
 import 'model.dart';
 import 'project.dart';
+import 'schema.dart';
 
 const _instructions = '''
-Stormcenter project: folders of documents (markdown), whiteboards, Kanbans, images and other media, linked by typed relations, with comment threads.
+Stormcenter is a brainstorming tool: folders of markdown documents, whiteboards and Kanbans, typed relations, document types with statuses and fields, tags and comments. Changes show live in the Stormcenter app.
 
-- Every artifact has an id, a title, a folder (`parent`, null at the top level), tags and a markdown body.
-- Only folders hold other items. Documents never contain documents: relate them with links and relations instead.
-- Tags say what a thing is and group across folders (list_tags, search tag:x). Built-in tags: question (an open question), answered, parked (deliberately deferred), decided, dropped.
-- Blocks inside a body can carry an anchor `^abc123` at the end of their last line. Use anchor_block to get or add one, then point relations or comments at it.
-- `[[id]]`, `[[id|label]]` and `[[id#^anchor|label]]` are links. A line holding only `![[id|Title]]` embeds a child artifact.
-- Prefer small, precise changes: edit_body (exact-match replace) over rewriting a whole body, and promote to split a section into its own artifact instead of copying text.
-- Record unanswered questions with ask_question (a document tagged question, linked to what it is about) and deferred ideas as documents tagged parked, in the folder of the topic they belong to, rather than burying them in prose. When a question gets answered, use answer_question: write the answer in it, or point at the document that answers it.
-- Comments you write are attributed to claude.''';
+The guide tool is the manual: topic "brainstorming" for how ideas are best structured here, plus one topic per structure (model, fields, tags, links, questions, whiteboards, kanbans, comments, code). Read the topics you need before changing the project.
+
+How the project works:
+1. The project is a graph of ideas. An idea already present is extended or linked to, never written twice: a duplicate splits its relations, questions and comments.
+2. One idea per document, with a specific title. Folders are only storage by topic; documents never contain documents.
+3. Documents connect through typed relations (expands, depends-on, contradicts, alternative-to, example-of, related) and inline [[id|label]] links.
+4. A document has a type (idea, question, or one the project defines) and a status from its type: a question is open, leaning or answered; an idea is a proposal, favoured, decided, parked or dropped. Statuses change by the type's transitions (set_fields), and fields hold the rest (priority, milestone...). list_fields shows the project's types, statuses and fields.
+5. A question is its own document, made with ask_question, with about set to the document (and block) it was raised from: that links it to its origin, files it beside it and lists it on that document.
+6. A question's answer is written in the question's own document (answer_question with answer, or edit_body then answer_question). answered_by links an existing document that answers it.
+7. Tags are free labels; anything with a fixed set of values belongs in a field. delete_artifact moves to the project's trash; status dropped keeps a rejected idea visible instead.
+8. The app renders [[id|Title]] as links, in replies too. Comments written through these tools are attributed to claude.''';
 
 /// MCP server exposing a [Project] over stdio. Every call first reloads
 /// whatever changed on disk, so edits from the app are always visible.
-base class StormcenterMcpServer extends MCPServer with ToolsSupport {
+base class StormcenterMcpServer extends MCPServer
+    with ToolsSupport, PromptsSupport {
   StormcenterMcpServer(super.channel, this.project)
     : super.fromStreamChannel(
         implementation: Implementation(name: 'stormcenter', version: '0.1.0'),
@@ -34,7 +41,112 @@ base class StormcenterMcpServer extends MCPServer with ToolsSupport {
     for (final (tool, handler) in _tools) {
       registerTool(tool, (request) => _guard(request, handler));
     }
+    for (final (prompt, text) in _prompts) {
+      addPrompt(prompt, (request) {
+        final args = request.arguments ?? const {};
+        String arg(String name) => (args[name] as String?)?.trim() ?? '';
+        return GetPromptResult(
+          description: prompt.description,
+          messages: [
+            PromptMessage(role: Role.user, content: TextContent(text: text(arg))),
+          ],
+        );
+      });
+    }
   }
+
+  /// Ready-made requests, offered by clients as commands (in Claude Code,
+  /// `/mcp__stormcenter__<name>`).
+  static final List<(Prompt, String Function(String Function(String)))>
+  _prompts = [
+    (
+      Prompt(
+        name: 'review',
+        title: 'Review open questions and comments',
+        description:
+            'Go through the open questions and comment threads and propose '
+            'answers.',
+        arguments: [
+          PromptArgument(
+            name: 'scope',
+            description: 'A folder or topic to limit the review to (optional).',
+          ),
+        ],
+      ),
+      (arg) => '''
+Review the Stormcenter project${arg('scope').isEmpty ? '' : ', limited to: ${arg('scope')}'}.
+
+0. Read guide topics questions and comments first, and follow them.
+1. List the open questions (search with status:open, then status:leaning) and the open comment threads (list_threads).
+2. For each, read what it is about and the documents around it. Propose an answer when the project already contains one or you can reason one out; otherwise say what is missing to decide.
+3. Reply in each comment thread you can help with. Do not mark questions answered or resolve threads yet: show me a short summary first (one line per item, as [[id|Title]]), and apply what I approve.''',
+    ),
+    (
+      Prompt(
+        name: 'brainstorm',
+        title: 'Brainstorm a topic',
+        description:
+            'Explore a topic into linked documents, open questions and a '
+            'whiteboard that lays them out.',
+        arguments: [
+          PromptArgument(name: 'topic', required: true),
+        ],
+      ),
+      (arg) => '''
+Brainstorm in the Stormcenter project about: ${arg('topic')}
+
+0. Read guide topics brainstorming, links, questions and whiteboards first, and follow them closely: quality matters more than quantity.
+1. First find what the project already says about it (search, read the closest documents and their relations), so you build on it instead of repeating it.
+2. Write a few new ideas, one per document, in the folder where the topic belongs (create a folder if there is none). Link each to what it expands, depends on or contradicts.
+3. Record the open questions this raises with ask_question, linked to what they are about.
+4. Lay it out on a whiteboard (reuse the topic's board if it has one): the existing documents involved and the new ones, grouped and connected.
+5. End with a short summary: what you added, as [[id|Title]], and which questions need me.''',
+    ),
+    (
+      Prompt(
+        name: 'triage',
+        title: 'Tidy up the project',
+        description:
+            'Sort loose notes into folders and tags and flag duplicates, '
+            'after asking.',
+        arguments: [
+          PromptArgument(
+            name: 'scope',
+            description: 'A folder to tidy (optional; default the whole project).',
+          ),
+        ],
+      ),
+      (arg) => '''
+Tidy up the Stormcenter project${arg('scope').isEmpty ? '' : ', limited to: ${arg('scope')}'}.
+
+Read guide topics model, fields, tags, links and questions first, and follow them.
+
+Look for: documents at the top level or in the wrong folder, documents without a type, documents that overlap or repeat each other, ideas that should be split (promote) or questions and decisions buried in prose.
+
+Do not change anything yet. Propose a plan as a short list (moves, types and fields, tags, merges, splits, new questions), each with the [[id|Title]] it concerns, and apply only what I approve. Never delete: merge by linking, or set the leftover's status to dropped.''',
+    ),
+    (
+      Prompt(
+        name: 'from-code',
+        title: 'Compare the code with the design',
+        description:
+            'Compare how a feature is implemented in the current codebase '
+            'with its design documents, and record the differences as '
+            'questions.',
+        arguments: [
+          PromptArgument(name: 'feature', required: true),
+        ],
+      ),
+      (arg) => '''
+Compare the implementation of "${arg('feature')}" in this codebase with its design in the Stormcenter project.
+
+0. Read guide topics code and questions first, and follow them.
+1. Find the design documents about it (search, then read them and their relations) and the code that implements it.
+2. List where they differ: behaviour the design describes that the code lacks, behaviour the code has that the design never mentions, and values or rules that disagree.
+3. For each difference, record a question with ask_question about the design document (or the block) concerned, saying what the code does and what the design says. Do not edit the design documents or the code.
+4. Summarise what you found, with the questions as [[id|Title]].''',
+    ),
+  ];
 
   final Project project;
 
@@ -42,6 +154,26 @@ base class StormcenterMcpServer extends MCPServer with ToolsSupport {
     (Tool, FutureOr<CallToolResult> Function(Map<String, Object?>))
   >
   _tools = [
+    (
+      Tool(
+        name: 'guide',
+        description:
+            'How to use Stormcenter well: the brainstorming method and how '
+            'each structure works (model, tags, links, questions, '
+            'whiteboards, kanbans, comments, code). Read "brainstorming" and '
+            'the topics you need before changing the project. No topic lists '
+            'them; "all" returns everything.',
+        inputSchema: Schema.object(
+          properties: {
+            'topic': Schema.string(
+              description: 'One of: ${guideTopics.keys.join(', ')}, or all.',
+            ),
+          },
+        ),
+        annotations: ToolAnnotations(readOnlyHint: true),
+      ),
+      _guide,
+    ),
     (
       Tool(
         name: 'project_overview',
@@ -74,14 +206,17 @@ base class StormcenterMcpServer extends MCPServer with ToolsSupport {
         name: 'search',
         description:
             'Full-text search over titles, bodies and tags (all words must '
-            'match). Filter with the kind/tag arguments or inline '
-            '`kind:board`, `tag:x`. With no words, lists everything matching '
-            'the filters, e.g. every open question with tag:question.',
+            'match). Filter with the arguments or inline: `kind:board`, '
+            '`tag:x`, `type:question`, `status:open`, or a field '
+            '(`priority:P1`). With no words, lists everything matching the '
+            'filters, e.g. every open question with status:open.',
         inputSchema: Schema.object(
           properties: {
             'query': Schema.string(),
             'kind': Schema.string(description: _kindList),
             'tag': Schema.string(),
+            'type': Schema.string(),
+            'status': Schema.string(),
             'limit': Schema.int(description: 'Default 20.'),
           },
         ),
@@ -110,7 +245,9 @@ base class StormcenterMcpServer extends MCPServer with ToolsSupport {
         name: 'create_artifact',
         description:
             'Creates a document, a folder, a whiteboard or a Kanban board. '
-            'For an open question use ask_question instead.',
+            'For an open question use ask_question instead. A document can '
+            'get a type (its status starts at the type\'s first unless given) '
+            'and field values (see list_fields).',
         inputSchema: Schema.object(
           properties: {
             'title': Schema.string(),
@@ -127,11 +264,14 @@ base class StormcenterMcpServer extends MCPServer with ToolsSupport {
             ),
             'body': Schema.string(description: 'Markdown.'),
             'tags': Schema.list(items: Schema.string()),
+            'type': Schema.string(description: 'idea, question, or a type of the project (list_fields).'),
+            'status': Schema.string(description: 'One of the type\'s statuses; default its first.'),
+            'fields': Schema.object(description: 'Field values by key, e.g. {"priority": "P1"}.'),
             'template': Schema.string(
               description:
                   'Kanban only: priority (Now/Next/Later, default), questions '
-                  '(Open/Answered/Decided tied to the question, answered and '
-                  'decided tags, showing this folder) or empty.',
+                  '(Open/Leaning/Answered: the questions in this folder by '
+                  'status) or empty.',
             ),
           },
           required: ['title'],
@@ -144,7 +284,8 @@ base class StormcenterMcpServer extends MCPServer with ToolsSupport {
         name: 'update_artifact',
         description:
             'Changes title, tags (the full new list), or replaces the whole '
-            'body. For partial body changes use edit_body.',
+            'body. For partial body changes use edit_body. For type, status '
+            'and fields use set_fields.',
         inputSchema: Schema.object(
           properties: {
             'id': Schema.string(),
@@ -156,6 +297,123 @@ base class StormcenterMcpServer extends MCPServer with ToolsSupport {
         ),
       ),
       _update,
+    ),
+    (
+      Tool(
+        name: 'set_fields',
+        description:
+            'Sets a document\'s type, status and field values, checked '
+            'against the project\'s schema (list_fields): a status changes '
+            'only by one of its type\'s transitions (moving a question to '
+            'answered needs its answer written first), and each value must '
+            'suit its field. A new type starts at its first status unless '
+            'status is given. A field set to null is removed.',
+        inputSchema: Schema.object(
+          properties: {
+            'id': Schema.string(),
+            'type': Schema.string(description: 'A type key; "" makes it a plain document again.'),
+            'status': Schema.string(),
+            'fields': Schema.object(description: 'Field values by key; null removes one.'),
+          },
+          required: ['id'],
+        ),
+      ),
+      _setFields,
+    ),
+    (
+      Tool(
+        name: 'list_fields',
+        description:
+            'The project\'s schema: each document type with its statuses (and '
+            'what they mean) and the moves allowed between them, then each '
+            'field with its kind, options and the types it applies to.',
+        inputSchema: Schema.object(properties: {}),
+        annotations: ToolAnnotations(readOnlyHint: true),
+      ),
+      _listFields,
+    ),
+    (
+      Tool(
+        name: 'define_type',
+        description:
+            'Adds or replaces a document type (redefining idea or question '
+            'changes them for this project). statuses are in order, the '
+            'first being where new documents start unless initial says '
+            'otherwise; transitions list the moves allowed (omit them to '
+            'allow any). remove: true removes the type (a built-in one goes '
+            'back to its default).',
+        inputSchema: Schema.object(
+          properties: {
+            'key': Schema.string(description: 'Lowercase words joined by -, e.g. lore-page.'),
+            'label': Schema.string(),
+            'description': Schema.string(),
+            'statuses': Schema.list(
+              items: Schema.object(
+                properties: {
+                  'value': Schema.string(),
+                  'label': Schema.string(),
+                  'description': Schema.string(),
+                  'color': Schema.string(description: 'Like #3a7bd5.'),
+                  'strike': Schema.bool(description: 'Strike the title through (rejected things).'),
+                },
+                required: ['value'],
+              ),
+            ),
+            'initial': Schema.string(),
+            'transitions': Schema.list(
+              items: Schema.object(
+                properties: {
+                  'from': Schema.list(items: Schema.string(), description: 'Statuses it leaves; omit for any.'),
+                  'to': Schema.string(),
+                  'label': Schema.string(description: 'The action, e.g. "Publish".'),
+                  'requires': Schema.string(description: '"answer": the document must hold an ## Answer section or be answered by a linked document.'),
+                },
+                required: ['to', 'label'],
+              ),
+            ),
+            'remove': Schema.bool(),
+          },
+          required: ['key'],
+        ),
+      ),
+      _defineType,
+    ),
+    (
+      Tool(
+        name: 'define_field',
+        description:
+            'Adds or replaces a field documents can carry. kind: text, number, '
+            'date (YYYY-MM-DD), choice (one option), choices (several), '
+            'checkbox or link (an artifact id). Choice fields list their '
+            'options (with colours and meanings), or are open to new values. '
+            'remove: true removes the field (documents keep their values, '
+            'unshown).',
+        inputSchema: Schema.object(
+          properties: {
+            'key': Schema.string(description: 'Lowercase words joined by -, e.g. priority.'),
+            'kind': Schema.string(),
+            'label': Schema.string(),
+            'description': Schema.string(),
+            'options': Schema.list(
+              items: Schema.object(
+                properties: {
+                  'value': Schema.string(),
+                  'label': Schema.string(),
+                  'description': Schema.string(),
+                  'color': Schema.string(),
+                },
+                required: ['value'],
+              ),
+            ),
+            'open': Schema.bool(description: 'Choice fields: accept values beyond the options.'),
+            'types': Schema.list(items: Schema.string(), description: 'The types it applies to; omit for all.'),
+            'on_cards': Schema.bool(description: 'Shown on whiteboard and Kanban cards.'),
+            'remove': Schema.bool(),
+          },
+          required: ['key'],
+        ),
+      ),
+      _defineField,
     ),
     (
       Tool(
@@ -198,7 +456,7 @@ base class StormcenterMcpServer extends MCPServer with ToolsSupport {
         description:
             'Moves an artifact (a folder with its contents when recursive) to the '
             "project's trash, with its relations, comments and board "
-            'placements. Ask the user before deleting their content.',
+            'placements. Links to it elsewhere then show as broken.',
         inputSchema: Schema.object(
           properties: {'id': Schema.string(), 'recursive': Schema.bool()},
           required: ['id'],
@@ -349,9 +607,12 @@ base class StormcenterMcpServer extends MCPServer with ToolsSupport {
       Tool(
         name: 'ask_question',
         description:
-            'Records an open question as its own document tagged question, '
+            'Records an open question as its own document (type question, '
+            'status open), '
             'linked (type questions) to the document or block it is about. '
-            'It goes in that document\'s folder unless parent says otherwise.',
+            'It goes in that document\'s folder unless parent says otherwise. '
+            'Always set about to where the question was raised. The only way '
+            'to create a question (see guide questions).',
         inputSchema: Schema.object(
           properties: {
             'question': Schema.string(description: 'The question, as its title.'),
@@ -369,9 +630,12 @@ base class StormcenterMcpServer extends MCPServer with ToolsSupport {
       Tool(
         name: 'answer_question',
         description:
-            'Marks a question answered (tag question becomes answered). '
-            'Write the answer into the question with answer, and/or point at '
-            'a document that answers it with answered_by (linked as answers).',
+            'Moves a question to status answered. The '
+            'answer belongs in the question\'s own document: pass it as answer '
+            '(written under "## Answer"), or write it with edit_body first and '
+            'omit answer. Use answered_by only when an existing document '
+            'already answers it (linked as answers). Without either, the '
+            'question must already hold its answer.',
         inputSchema: Schema.object(
           properties: {
             'id': Schema.string(description: 'The question.'),
@@ -398,8 +662,9 @@ base class StormcenterMcpServer extends MCPServer with ToolsSupport {
       Tool(
         name: 'list_tags',
         description:
-            'Every tag in use, with how many artifacts carry it and its '
-            'colour if one was chosen. Find tagged artifacts with search tag:x.',
+            'Every tag in use, with how many artifacts carry it, its colour if '
+            'one was chosen and its description. Find tagged artifacts with '
+            'search tag:x.',
         inputSchema: Schema.object(properties: {}),
         annotations: ToolAnnotations(readOnlyHint: true),
       ),
@@ -423,6 +688,20 @@ base class StormcenterMcpServer extends MCPServer with ToolsSupport {
     ),
     (
       Tool(
+        name: 'describe_tag',
+        description: 'Sets what a tag means, shown when hovering it in the app, or removes the description.',
+        inputSchema: Schema.object(
+          properties: {
+            'tag': Schema.string(),
+            'description': Schema.string(description: 'One or two sentences. Omit to remove it.'),
+          },
+          required: ['tag'],
+        ),
+      ),
+      _describeTag,
+    ),
+    (
+      Tool(
         name: 'rename_tag',
         description:
             'Renames a tag on every artifact, with its colour and the Kanban '
@@ -434,6 +713,23 @@ base class StormcenterMcpServer extends MCPServer with ToolsSupport {
         ),
       ),
       _renameTag,
+    ),
+    (
+      Tool(
+        name: 'tag_artifacts',
+        description:
+            'Adds tags to and/or removes tags from many artifacts in one call. '
+            'Other tags are kept.',
+        inputSchema: Schema.object(
+          properties: {
+            'ids': Schema.list(items: Schema.string()),
+            'add': Schema.list(items: Schema.string()),
+            'remove': Schema.list(items: Schema.string()),
+          },
+          required: ['ids'],
+        ),
+      ),
+      _tagArtifacts,
     ),
     (
       Tool(
@@ -529,9 +825,12 @@ base class StormcenterMcpServer extends MCPServer with ToolsSupport {
         description:
             'Sets the columns, left to right, by title (pass existing titles '
             'or ids to keep their cards; cards of dropped plain columns move '
-            'to the first plain column). End a title with #tag to tie the '
-            'column to that tag, e.g. "Open #question"; tying a plain column '
-            'tags its cards.',
+            'to the first plain column). End a title with #tie to tie the '
+            'column: a tag ("Combat #combat"), a status ("Open #status:open"), '
+            'a type ("Ideas #type:idea") or a choice field\'s value ("Now '
+            '#priority:P1"). Tying a plain column gives its cards that value; '
+            'moving a card into a status column follows its type\'s '
+            'transitions.',
         inputSchema: Schema.object(
           properties: {
             'kanban': Schema.string(),
@@ -547,13 +846,14 @@ base class StormcenterMcpServer extends MCPServer with ToolsSupport {
         name: 'set_kanban_scope',
         description:
             'Limits what a Kanban\'s tied columns show: documents inside a '
-            'folder (at any depth) and/or carrying a tag. Omit both to show '
-            'the whole project.',
+            'folder (at any depth), carrying a tag, of a type. Omit all to '
+            'show the whole project.',
         inputSchema: Schema.object(
           properties: {
             'kanban': Schema.string(),
             'folder': Schema.string(description: 'Folder id.'),
             'tag': Schema.string(),
+            'type': Schema.string(),
           },
           required: ['kanban'],
         ),
@@ -578,8 +878,13 @@ base class StormcenterMcpServer extends MCPServer with ToolsSupport {
         description:
             'Adds nodes to a whiteboard. A node shows an artifact (give '
             '"artifact"; boards nest), or is text, a shape (rect, ellipse, '
-            'diamond) or a sticky note. Without x/y, nodes are laid out to '
-            'the right of the existing content.',
+            'diamond), a sticky note or a frame (a titled area; its text is '
+            'the title). Without x/y, nodes are laid out to the right of the '
+            'existing content. A node placed in the area of a frame, or given '
+            'frame, joins that frame. Without w and h, a document card is '
+            'sized to its text (estimated; wider for a long one). To frame '
+            'nodes already placed, use '
+            'frame_on_board.',
         inputSchema: Schema.object(
           properties: {
             'board': Schema.string(),
@@ -587,7 +892,7 @@ base class StormcenterMcpServer extends MCPServer with ToolsSupport {
               items: Schema.object(
                 properties: {
                   'type': Schema.string(
-                    description: 'artifact, text, shape or sticky.',
+                    description: 'artifact, text, shape, sticky or frame.',
                   ),
                   'artifact': Schema.string(),
                   'text': Schema.string(),
@@ -597,6 +902,9 @@ base class StormcenterMcpServer extends MCPServer with ToolsSupport {
                   'y': Schema.num(),
                   'w': Schema.num(),
                   'h': Schema.num(),
+                  'frame': Schema.string(
+                    description: 'A frame to put it in. Without x/y it goes in a row under what the frame holds.',
+                  ),
                 },
               ),
             ),
@@ -610,9 +918,14 @@ base class StormcenterMcpServer extends MCPServer with ToolsSupport {
       Tool(
         name: 'connect_on_board',
         description:
-            'Draws a connector between two nodes. Between two artifact nodes '
-            'it also creates a relation (type "related" unless given), '
-            'unless as_relation is false.',
+            'Draws connectors between nodes: one (from, to) or many '
+            '(connections). Between two artifact cards a connector stands for '
+            'a relation: an existing relation between the two documents (of '
+            'relation_type, when given) is reused and its direction followed; '
+            'otherwise one is created (type "related" unless given), unless '
+            'as_relation is false. A relation is drawn once per board. To draw '
+            'every relation between the cards already placed, use '
+            'draw_relations.',
         inputSchema: Schema.object(
           properties: {
             'board': Schema.string(),
@@ -621,16 +934,150 @@ base class StormcenterMcpServer extends MCPServer with ToolsSupport {
             'label': Schema.string(),
             'relation_type': Schema.string(),
             'as_relation': Schema.bool(),
+            'connections': Schema.list(
+              description: 'Several connectors at once, each with the same fields.',
+              items: Schema.object(
+                properties: {
+                  'from': Schema.string(),
+                  'to': Schema.string(),
+                  'label': Schema.string(),
+                  'relation_type': Schema.string(),
+                  'as_relation': Schema.bool(),
+                },
+                required: ['from', 'to'],
+              ),
+            ),
           },
-          required: ['board', 'from', 'to'],
+          required: ['board'],
         ),
       ),
       _connect,
     ),
     (
       Tool(
+        name: 'draw_relations',
+        description:
+            'Draws on a whiteboard the relations between the documents it '
+            'shows: plain connectors already joining two cards are tied to '
+            'their relation, and relations not yet drawn get a connector. '
+            'Optionally only some relation types.',
+        inputSchema: Schema.object(
+          properties: {
+            'board': Schema.string(),
+            'types': Schema.list(items: Schema.string()),
+          },
+          required: ['board'],
+        ),
+      ),
+      _drawRelations,
+    ),
+    (
+      Tool(
+        name: 'frame_on_board',
+        description:
+            'Groups nodes already on a whiteboard in a titled frame: they '
+            'become its members. A frame is drawn under everything, always '
+            'fits around its members (growing and shrinking as they move or '
+            'resize), and moving it moves them.',
+        inputSchema: Schema.object(
+          properties: {
+            'board': Schema.string(),
+            'nodes': Schema.list(items: Schema.string(), description: 'Node ids.'),
+            'title': Schema.string(),
+            'color': Schema.string(description: 'yellow, orange, pink, green, blue, purple or gray.'),
+          },
+          required: ['board', 'nodes', 'title'],
+        ),
+      ),
+      _frame,
+    ),
+    (
+      Tool(
+        name: 'arrange_on_board',
+        description:
+            'Lays nodes out in a grid, evenly spaced, in reading order, from '
+            'the top left of where they are; a frame among them moves with '
+            'what it holds. Give a single frame to lay out what it holds and '
+            'fit the frame around it.',
+        inputSchema: Schema.object(
+          properties: {
+            'board': Schema.string(),
+            'nodes': Schema.list(items: Schema.string(), description: 'Node ids.'),
+            'columns': Schema.int(description: 'Default: about as wide as tall.'),
+            'gap': Schema.num(description: 'Space between nodes; default 40.'),
+          },
+          required: ['board', 'nodes'],
+        ),
+      ),
+      _arrange,
+    ),
+    (
+      Tool(
+        name: 'tidy_board',
+        description:
+            'Spreads apart whatever overlaps on a whiteboard, moving as little '
+            'as it can: inside each frame first (frames grow to hold their '
+            'contents), then frames and loose nodes. Run it after placing '
+            'many nodes.',
+        inputSchema: Schema.object(
+          properties: {
+            'board': Schema.string(),
+            'gap': Schema.num(description: 'Space kept between nodes; default 40.'),
+          },
+          required: ['board'],
+        ),
+      ),
+      _tidy,
+    ),
+    (
+      Tool(
+        name: 'arrange_by_connections',
+        description:
+            'Lays a whiteboard out by its connectors, inside one frame or over '
+            'the whole board: a node whose only connector leads to something '
+            'in the same frame goes right below it, and the rest are ordered '
+            'so that connected things sit side by side and connectors cross '
+            'as little as it can find (columns inside frames, rows of frames '
+            'and loose nodes at the top level). Frames keep their members and '
+            'fit them. Running it again on its own result moves nothing.',
+        inputSchema: Schema.object(
+          properties: {
+            'board': Schema.string(),
+            'frame': Schema.string(description: 'Only inside this frame (and the frames it holds). Default: the whole board.'),
+            'gap': Schema.num(description: 'Space kept between nodes; default 40, twice that between frames.'),
+          },
+          required: ['board'],
+        ),
+      ),
+      _arrangeByLinks,
+    ),
+    (
+      Tool(
+        name: 'fold_answered_questions',
+        description:
+            'Sets whether a whiteboard shows answered questions as cards. '
+            'Folded: an answered question whose answer has a card on the board '
+            'leaves it (the answer stands for it), now and whenever one gets '
+            'answered; the question stays in the project and its Kanban. '
+            'Unfolded: they come back under the card that answers them, and '
+            'their frames are arranged by connections.',
+        inputSchema: Schema.object(
+          properties: {'board': Schema.string(), 'fold': Schema.bool()},
+          required: ['board', 'fold'],
+        ),
+      ),
+      _foldAnswered,
+    ),
+    (
+      Tool(
         name: 'update_board_nodes',
-        description: 'Moves, resizes or edits existing board nodes.',
+        description:
+            'Moves, resizes or edits existing board nodes. Moving a frame '
+            'moves what it holds. A node moved into the area of a frame joins '
+            'that frame, and one moved out of the area of its frame leaves it; '
+            'frame (a frame id, or null for none) sets that outright. Frames '
+            'always fit what they hold, so the x/y/w/h of a frame only matter '
+            'while it is empty.',
         inputSchema: Schema.object(
           properties: {
             'board': Schema.string(),
@@ -645,6 +1092,7 @@ base class StormcenterMcpServer extends MCPServer with ToolsSupport {
                   'text': Schema.string(),
                   'color': Schema.string(),
                   'shape': Schema.string(),
+                  'frame': Schema.string(description: 'Frame to put the node in; null takes it out of its frame.'),
                 },
                 required: ['id'],
               ),
@@ -704,7 +1152,7 @@ base class StormcenterMcpServer extends MCPServer with ToolsSupport {
       ..writeln('# ${project.name}')
       ..writeln('${all.length} artifacts (${counts((a) => a.kind)})')
       ..writeln(
-        'tagged: ${[for (final t in BuiltInTag.all) '$t ${all.where((a) => a.hasTag(t)).length}'].join(', ')}',
+        'by type: ${[for (final t in project.schema.types.values) if (all.where((a) => a.type == t.key).toList() case final of when of.isNotEmpty) '${t.key} ${of.length} (${[for (final s in t.statuses) if (of.where((a) => a.status == s.value).length case final n when n > 0) '${s.value} $n'].join(', ')})'].join('; ')}',
       )
       ..writeln(
         '${project.relations.length} relations, $openThreads open comment threads',
@@ -731,15 +1179,22 @@ base class StormcenterMcpServer extends MCPServer with ToolsSupport {
   }
 
   CallToolResult _search(Map<String, Object?> args) {
-    // Accept `kind:board` and `tag:x` inside the query too.
+    // Accept `kind:board`, `tag:x`, `status:open`, `priority:P1`... inside
+    // the query too.
     final filters = <String, Object?>{...args};
+    final where = <String, String>{
+      'type': ?_optString(args, 'type'),
+      'status': ?_optString(args, 'status'),
+    };
     final words = <String>[];
     for (final word in (_optString(args, 'query') ?? '').split(
       RegExp(r'\s+'),
     )) {
-      final m = RegExp(r'^(kind|tag):(\S+)$').firstMatch(word);
-      if (m != null) {
+      final m = RegExp(r'^([a-z][a-z0-9-]*):(\S+)$').firstMatch(word);
+      if (m != null && (m[1] == 'kind' || m[1] == 'tag')) {
         filters[m[1]!] = m[2];
+      } else if (m != null && (m[1] == 'type' || m[1] == 'status' || project.schema.fields.containsKey(m[1]))) {
+        where[m[1]!] = m[2]!;
       } else if (word.isNotEmpty) {
         words.add(word);
       }
@@ -748,6 +1203,7 @@ base class StormcenterMcpServer extends MCPServer with ToolsSupport {
       words.join(' '),
       kind: _optKind(filters),
       tag: _optString(filters, 'tag'),
+      where: where,
       limit: _optInt(args, 'limit') ?? 20,
     );
     if (hits.isEmpty) return _text('No matches.');
@@ -828,6 +1284,9 @@ base class StormcenterMcpServer extends MCPServer with ToolsSupport {
       parent: parent,
       body: _optString(args, 'body') ?? '',
       tags: _optStrings(args, 'tags')?.map(Project.normalizeTag).toList(),
+      type: _optString(args, 'type'),
+      status: _optString(args, 'status'),
+      fields: _optMap(args, 'fields'),
       kanbanTemplate: switch (_optString(args, 'template')) {
         null || 'priority' => KanbanTemplate.priority,
         'questions' => KanbanTemplate.questions,
@@ -850,6 +1309,87 @@ base class StormcenterMcpServer extends MCPServer with ToolsSupport {
       tags: _optStrings(args, 'tags')?.map(Project.normalizeTag).toList(),
     );
     return _text('Updated ${_line(a)}');
+  }
+
+  CallToolResult _setFields(Map<String, Object?> args) {
+    final type = _optString(args, 'type');
+    final a = project.setFields(
+      _string(args, 'id'),
+      type: type == null || type.isEmpty ? null : type,
+      clearType: type != null && type.isEmpty,
+      status: _optString(args, 'status'),
+      values: _optMap(args, 'fields'),
+    );
+    final moves = project.schema.type(a.type)?.movesFrom(a.status) ?? const [];
+    return _text(
+      'Updated ${_line(a)}${moves.isEmpty ? '' : '\nnext: ${moves.map((m) => '${m.label} (${m.to})').join(', ')}'}',
+    );
+  }
+
+  CallToolResult _listFields(Map<String, Object?> args) {
+    final s = project.schema;
+    final b = StringBuffer('# Types\n');
+    for (final t in s.types.values) {
+      b.writeln('\n## ${t.key}${t.label == null ? '' : ' (${t.label})'}${ProjectSchema.builtInTypes.containsKey(t.key) ? ', built in' : ''}');
+      if (t.description != null) b.writeln(t.description);
+      for (final st in t.statuses) {
+        b.writeln('- status ${st.value}${st.value == t.start ? ' (initial)' : ''}${st.description == null ? '' : ': ${st.description}'}');
+      }
+      if (t.transitions == null) {
+        if (t.statuses.isNotEmpty) b.writeln('moves: any');
+      } else {
+        for (final m in t.transitions!) {
+          b.writeln('- move "${m.label}": ${m.from.isEmpty ? 'any' : m.from.join('/')} -> ${m.to}${m.requires == null ? '' : ' (requires ${m.requires})'}');
+        }
+      }
+    }
+    b.writeln('\n# Fields');
+    if (s.fields.isEmpty) b.writeln('None yet (define_field).');
+    for (final f in s.fields.values) {
+      b.writeln(
+        '\n## ${f.key}: ${f.kind.name}${f.types.isEmpty ? '' : ', for ${f.types.join(', ')}'}${f.onCards ? ', on cards' : ''}${f.open ? ', open' : ''}',
+      );
+      if (f.description != null) b.writeln(f.description);
+      for (final o in f.options) {
+        b.writeln('- ${o.value}${o.description == null ? '' : ': ${o.description}'}');
+      }
+    }
+    return _text(b.toString());
+  }
+
+  CallToolResult _defineType(Map<String, Object?> args) {
+    final key = _string(args, 'key');
+    if (args['remove'] == true) {
+      project.removeType(key);
+      return _text('Removed type $key.');
+    }
+    final json = <String, Object?>{
+      for (final k in const ['label', 'description', 'statuses', 'initial', 'transitions'])
+        if (args[k] != null) k: args[k],
+    };
+    project.defineType(TypeDef.fromJson(key, json));
+    return _text('Type $key is defined.');
+  }
+
+  CallToolResult _defineField(Map<String, Object?> args) {
+    final key = _string(args, 'key');
+    if (args['remove'] == true) {
+      project.removeField(key);
+      return _text('Removed field $key.');
+    }
+    final kind = _string(args, 'kind');
+    if (FieldKind.parse(kind) == null) {
+      throw _ArgumentError('kind must be one of ${FieldKind.values.map((k) => k.name).join(', ')}');
+    }
+    project.defineField(
+      FieldDef.fromJson(key, {
+        'type': kind,
+        for (final k in const ['label', 'description', 'options', 'open', 'types'])
+          if (args[k] != null) k: args[k],
+        if (args['on_cards'] != null) 'onCards': args['on_cards'],
+      }),
+    );
+    return _text('Field $key is defined.');
   }
 
   CallToolResult _editBody(Map<String, Object?> args) {
@@ -898,6 +1438,19 @@ base class StormcenterMcpServer extends MCPServer with ToolsSupport {
       title: _optString(args, 'title'),
     );
     return _text('Imported ${_line(a)}');
+  }
+
+  CallToolResult _guide(Map<String, Object?> args) {
+    final topic = _optString(args, 'topic')?.trim().toLowerCase();
+    if (topic == null || topic.isEmpty) return _text(guideIndex);
+    if (topic == 'all') return _text(guideTopics.values.join('\n\n'));
+    final text = guideTopics[topic];
+    if (text == null) {
+      throw ProjectException(
+        'No guide topic "$topic". Topics: ${guideTopics.keys.join(', ')}, all.',
+      );
+    }
+    return _text(text);
   }
 
   CallToolResult _promote(Map<String, Object?> args) {
@@ -1027,8 +1580,16 @@ base class StormcenterMcpServer extends MCPServer with ToolsSupport {
     final colors = project.tagColors;
     return _text([
       for (final e in counts.entries)
-        '#${e.key}: ${e.value}${colors[e.key] == null ? '' : ' (${colors[e.key]})'}',
+        '#${e.key}: ${e.value}${colors[e.key] == null ? '' : ' (${colors[e.key]})'}'
+            '${project.tagDescription(e.key) == null ? '' : ': ${project.tagDescription(e.key)}'}',
     ].join('\n'));
+  }
+
+  CallToolResult _describeTag(Map<String, Object?> args) {
+    final tag = Project.normalizeTag(_string(args, 'tag'));
+    project.setTagDescription(tag, _optString(args, 'description'));
+    final now = project.tagDescription(tag);
+    return _text(now == null ? '#$tag has no description.' : '#$tag: $now');
   }
 
   CallToolResult _setTagColor(Map<String, Object?> args) {
@@ -1080,10 +1641,11 @@ base class StormcenterMcpServer extends MCPServer with ToolsSupport {
         'Shows:',
         if (folder != null) 'inside ${folder.title} [${folder.id}]',
         if (k.scope.tag != null) 'tagged #${k.scope.tag}',
+        if (k.scope.type != null) 'of type ${k.scope.type}',
       ].join(' '));
     }
     for (final c in k.columns) {
-      final tied = c.tag == null ? '' : ' tied to #${c.tag}';
+      final tied = c.tie == null ? '' : ' tied to #${c.tie}';
       b.writeln('\n## ${c.title} {${c.id}}$tied (${c.cards.length})');
       for (final card in c.cards) {
         final a = project.artifact(card);
@@ -1134,6 +1696,7 @@ base class StormcenterMcpServer extends MCPServer with ToolsSupport {
       id,
       folder: _optString(args, 'folder'),
       tag: _optString(args, 'tag'),
+      type: _optString(args, 'type'),
     );
     return _text(_kanbanText(id, k));
   }
@@ -1154,6 +1717,7 @@ base class StormcenterMcpServer extends MCPServer with ToolsSupport {
               : _line(a).substring(2);
         }(),
         BoardNodeType.shape => '${n.shape ?? 'rect'} "${n.text ?? ''}"',
+        BoardNodeType.frame => '"${n.text ?? ''}" holding ${(n.members ?? const []).join(', ')}',
         _ => '"${n.text ?? ''}"',
       };
       final pins = project
@@ -1198,7 +1762,15 @@ base class StormcenterMcpServer extends MCPServer with ToolsSupport {
             BoardNodeType.sticky => (180.0, 180.0),
             BoardNodeType.shape => (160.0, 100.0),
             BoardNodeType.text => (240.0, 60.0),
+            BoardNodeType.frame => (800.0, 600.0),
           };
+          // A document card is sized to its text, unless told: as tall as
+          // it needs, or wider for a long one.
+          final doc = switch (project.artifact(s['artifact'] as String? ?? '')) {
+            final a? when a.kind == ArtifactKind.document => a,
+            _ => null,
+          };
+          final fitted = doc == null || s['w'] != null ? null : estimateCardSize(doc);
           return BoardNode(
             id: '',
             type: type,
@@ -1210,29 +1782,112 @@ base class StormcenterMcpServer extends MCPServer with ToolsSupport {
             color: s['color'] as String?,
             x: (s['x'] as num?)?.toDouble() ?? double.nan,
             y: (s['y'] as num?)?.toDouble() ?? double.nan,
-            w: (s['w'] as num?)?.toDouble() ?? w,
-            h: (s['h'] as num?)?.toDouble() ?? h,
+            w: (s['w'] as num?)?.toDouble() ?? fitted?.$1 ?? w,
+            h: (s['h'] as num?)?.toDouble() ??
+                fitted?.$2 ??
+                (doc == null ? h : estimateCardHeight(doc, width: (s['w'] as num).toDouble())),
           );
         }(),
     ];
-    final placed = project.placeOnBoard(_string(args, 'board'), nodes);
+    final board = _string(args, 'board');
+    final placed = project.placeOnBoard(board, nodes);
+    // Nodes given a frame go in it: under what it holds unless placed.
+    for (var i = 0; i < placed.length; i++) {
+      final s = specs[i].cast<String, Object?>();
+      final frame = s['frame'] as String?;
+      if (frame == null || frame.isEmpty) continue;
+      project.addToFrame(board, frame, [placed[i].id], below: s['x'] == null || s['y'] == null);
+    }
     return _text(
-      'Placed: ${placed.map((n) => '${n.id} @(${n.x.round()}, ${n.y.round()})').join(', ')}',
+      'Placed: ${placed.map((n) => '${n.id} @(${n.x.round()}, ${n.y.round()}) ${n.w.round()}x${n.h.round()}').join(', ')}',
     );
   }
 
   CallToolResult _connect(Map<String, Object?> args) {
-    final e = project.connectOnBoard(
+    final board = _string(args, 'board');
+    final specs = [
+      if (args['from'] != null || args['to'] != null) args,
+      for (final c in (args['connections'] as List? ?? const []).cast<Map>())
+        c.cast<String, Object?>(),
+    ];
+    if (specs.isEmpty) {
+      throw ProjectException('Give from and to, or connections');
+    }
+    final lines = [
+      for (final c in specs)
+        () {
+          final e = project.connectOnBoard(
+            board,
+            _string(c, 'from'),
+            _string(c, 'to'),
+            label: _optString(c, 'label'),
+            relationType: _optString(c, 'relation_type'),
+            asRelation: c['as_relation'] != false,
+          );
+          return 'Connector ${e.id} ${e.from} -> ${e.to}'
+              '${e.relation == null ? '' : ' (relation ${e.relation})'}';
+        }(),
+    ];
+    return _text(lines.join('\n'));
+  }
+
+  CallToolResult _drawRelations(Map<String, Object?> args) {
+    final types = _optStrings(args, 'types')?.toSet();
+    final r = project.drawRelations(_string(args, 'board'), types: types);
+    return _text('Tied ${r.tied} existing connector(s) to their relation and drew ${r.added} new one(s).');
+  }
+
+  CallToolResult _frame(Map<String, Object?> args) {
+    final f = project.frameNodes(
       _string(args, 'board'),
-      _string(args, 'from'),
-      _string(args, 'to'),
-      label: _optString(args, 'label'),
-      relationType: _optString(args, 'relation_type'),
-      asRelation: args['as_relation'] != false,
+      _optStrings(args, 'nodes') ?? const [],
+      title: _optString(args, 'title'),
+      color: _optString(args, 'color'),
     );
+    return _text('Frame ${f.id} @(${f.x.round()}, ${f.y.round()}) ${f.w.round()}x${f.h.round()}');
+  }
+
+  CallToolResult _arrange(Map<String, Object?> args) {
+    final ids = _optStrings(args, 'nodes') ?? const [];
+    project.arrangeNodes(
+      _string(args, 'board'),
+      ids,
+      columns: (args['columns'] as num?)?.toInt(),
+      gap: (args['gap'] as num?)?.toDouble() ?? 40,
+    );
+    return _text('Arranged ${ids.length} node(s). read_board shows where they are now.');
+  }
+
+  CallToolResult _tidy(Map<String, Object?> args) {
+    final moved = project.tidyBoard(_string(args, 'board'), gap: (args['gap'] as num?)?.toDouble() ?? 40);
+    return _text(moved == 0 ? 'Nothing overlapped.' : 'Moved $moved node(s).');
+  }
+
+  CallToolResult _foldAnswered(Map<String, Object?> args) {
+    final fold = args['fold'] == true;
+    final n = project.foldAnswered(_string(args, 'board'), fold);
     return _text(
-      'Connector ${e.id}${e.relation == null ? '' : ' (relation ${e.relation})'}',
+      fold ? 'Answered questions fold into their answers: $n card(s) left the board.' : 'Answered questions show as cards: $n came back.',
     );
+  }
+
+  CallToolResult _arrangeByLinks(Map<String, Object?> args) {
+    final moved = project.arrangeByLinks(
+      _string(args, 'board'),
+      frameId: args['frame'] as String?,
+      gap: (args['gap'] as num?)?.toDouble() ?? 40,
+    );
+    return _text(moved == 0 ? 'Already arranged: nothing moved.' : 'Moved $moved node(s).');
+  }
+
+  CallToolResult _tagArtifacts(Map<String, Object?> args) {
+    final ids = _optStrings(args, 'ids') ?? const [];
+    final n = project.tagArtifacts(
+      ids,
+      add: _optStrings(args, 'add') ?? const [],
+      remove: _optStrings(args, 'remove') ?? const [],
+    );
+    return _text('Changed the tags of $n of ${ids.length} artifact(s).');
   }
 
   CallToolResult _updateNodes(Map<String, Object?> args) {
@@ -1257,7 +1912,9 @@ base class StormcenterMcpServer extends MCPServer with ToolsSupport {
   String _line(Artifact a) {
     final extra = [
       if (a.kind != ArtifactKind.document) a.kind.name,
+      if (a.type != null) a.status == null ? a.type! : '${a.type}: ${a.status}',
       if (a.tags.isNotEmpty) a.tags.map((t) => '#$t').join(' '),
+      for (final e in a.fields.entries) '${e.key} ${e.value is List ? (e.value as List).join('+') : e.value}',
     ];
     return '- ${a.title} [${a.id}]${extra.isEmpty ? '' : ' (${extra.join(', ')})'}';
   }
@@ -1399,6 +2056,12 @@ String? _optAnchor(Map<String, Object?> args, String key) =>
 
 int? _optInt(Map<String, Object?> args, String key) =>
     (args[key] as num?)?.toInt();
+
+Map<String, Object?> _optMap(Map<String, Object?> args, String key) => switch (args[key]) {
+  null => const {},
+  final Map m => m.cast<String, Object?>(),
+  _ => throw _ArgumentError('$key must be an object'),
+};
 
 List<String>? _optStrings(Map<String, Object?> args, String key) =>
     (args[key] as List?)?.map((e) => e.toString()).toList();

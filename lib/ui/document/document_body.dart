@@ -142,7 +142,7 @@ class _DocumentBodyState extends State<DocumentBody> {
     final ws = WorkspaceScope.read(context);
     await createFlow(
       context,
-      idea: BuiltInTag.question,
+      idea: ProjectSchema.question,
       parent: defaultPlace(ws.project, artifact),
       about: artifact.id,
       aboutAnchor: anchor,
@@ -861,17 +861,14 @@ class _EmbedCardState extends State<EmbedCard> {
                     color: scheme.onSurfaceVariant,
                   ),
                   const SizedBox(width: 4),
-                  artifactIcon(target, scheme),
+                  artifactIcon(context, target),
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
                       target.title,
                       overflow: TextOverflow.ellipsis,
-                      style: titleStyleFor(
-                        target,
-                        Theme.of(context).textTheme.titleMedium,
-                        scheme,
-                      ),
+                      style: titleStyleFor(context, target,
+                        Theme.of(context).textTheme.titleMedium),
                     ),
                   ),
                   if (childCount > 0)

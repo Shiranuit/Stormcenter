@@ -280,14 +280,10 @@ class _Toolbar extends StatelessWidget {
                 ),
               const Divider(height: 8),
               MenuItemButton(
-                leadingIcon: Icon(
-                  builtInTagIcon(BuiltInTag.question),
-                  size: 18,
-                  color: builtInTagColors[BuiltInTag.question],
-                ),
+                leadingIcon: const Icon(questionIcon, size: 18, color: questionColor),
                 onPressed: () => createFlow(
                   context,
-                  idea: BuiltInTag.question,
+                  idea: ProjectSchema.question,
                   about: ws.current?.kind == ArtifactKind.folder ? null : ws.current?.id,
                 ),
                 child: Text(
@@ -297,10 +293,10 @@ class _Toolbar extends StatelessWidget {
                 ),
               ),
               MenuItemButton(
-                leadingIcon: Icon(builtInTagIcon(BuiltInTag.parked), size: 18),
+                leadingIcon: const Icon(parkedIcon, size: 18),
                 onPressed: () => createFlow(
                   context,
-                  idea: BuiltInTag.parked,
+                  idea: ProjectSchema.parked,
                   about: ws.current?.kind == ArtifactKind.folder ? null : ws.current?.id,
                 ),
                 child: const Text('Parked idea'),

@@ -45,6 +45,8 @@ class EdgeGeometry {
     required this.label,
     required this.isRelation,
     required this.selected,
+    this.faded = false,
+    this.count = 1,
   });
 
   final String id;
@@ -53,6 +55,13 @@ class EdgeGeometry {
   final String? label;
   final bool isRelation;
   final bool selected;
+
+  /// Drawn faint: it leads away from what is in focus.
+  final bool faded;
+
+  /// How many connectors it stands for: more than one when the connectors
+  /// between two groups shown as tiles are drawn as one.
+  final int count;
 
   /// Segment between the two rectangles' borders, along their centres.
   (Offset, Offset) get segment =>
@@ -99,67 +108,141 @@ class EdgePainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
+    // Lines and dashes are gathered per style and drawn in one call each:
+    // a board with a hundred dashed connectors would otherwise issue
+    // thousands of separate draws per frame.
+    final view = (Offset.zero & size).inflate(40);
+    final segments = <(Color, double), List<Offset>>{};
+    final heads = <Color, Path>{};
+    final labels = <(Offset, String, Color)>[];
     for (final e in edges) {
       final (a, b) = e.segment;
-      final color = e.selected
+      if (!Rect.fromPoints(a, b).inflate(12).overlaps(view)) continue;
+      final base = e.selected
           ? selectedColor
           : e.isRelation
           ? relationColor
           : drawingColor;
-      final width = (e.selected ? 2.6 : 1.8) * math.max(0.6, math.min(zoom, 1.4));
-      final paint = Paint()
-        ..color = color
-        ..strokeWidth = width
-        ..style = PaintingStyle.stroke
-        ..strokeCap = StrokeCap.round;
+      final color = e.faded && !e.selected
+          ? base.withValues(alpha: base.a * 0.22)
+          : e.id.startsWith('bundle:')
+          ? base.withValues(alpha: base.a * 0.5)
+          : base;
+      final width = (e.selected ? 2.6 : 1.8) * math.max(0.6, math.min(zoom, 1.4)) * (1 + math.log(e.count) / math.ln2 * 0.9);
+      final points = segments.putIfAbsent((color, width), () => []);
       if (e.isRelation) {
-        canvas.drawLine(a, b, paint);
+        points
+          ..add(a)
+          ..add(b);
       } else {
-        _dashed(canvas, a, b, paint, 7 * zoom.clamp(0.5, 1.5), 5 * zoom.clamp(0.5, 1.5));
+        _dashed(points, a, b, 7 * zoom.clamp(0.5, 1.5), 5 * zoom.clamp(0.5, 1.5), view);
       }
-      _arrow(canvas, a, b, color, width);
-      if (e.label != null && e.label!.isNotEmpty && zoom > 0.3) {
-        _label(canvas, (a + b) / 2, e.label!, color);
+      // A bundle of connectors has no one direction.
+      if (e.count == 1) _arrow(heads.putIfAbsent(color, Path.new), a, b);
+      if (e.label != null && e.label!.isNotEmpty && (zoom > 0.3 || e.count > 1) && !e.faded) {
+        labels.add(((a + b) / 2, e.label!, color));
       }
+    }
+    for (final MapEntry(key: (color, width), value: points) in segments.entries) {
+      canvas.drawPoints(
+        PointMode.lines,
+        points,
+        Paint()
+          ..color = color
+          ..strokeWidth = width
+          ..strokeCap = StrokeCap.round,
+      );
+    }
+    for (final MapEntry(key: color, value: path) in heads.entries) {
+      canvas.drawPath(path, Paint()..color = color);
+    }
+    for (final (at, text, color) in labels) {
+      _label(canvas, at, text, color);
     }
   }
 
-  void _dashed(Canvas canvas, Offset a, Offset b, Paint paint, double dash, double gap) {
+  /// Adds the dashes of the line from [a] to [b] that fall within [view]
+  /// to [points], as pairs of ends.
+  void _dashed(List<Offset> points, Offset a, Offset b, double dash, double gap, Rect view) {
     final total = (b - a).distance;
     if (total == 0) return;
     final dir = (b - a) / total;
-    var d = 0.0;
-    while (d < total) {
-      final end = math.min(d + dash, total);
-      canvas.drawLine(a + dir * d, a + dir * end, paint);
-      d = end + gap;
+    // Only the stretch of the line inside the view gets dashes.
+    var from = 0.0, to = total;
+    if (!view.contains(a) || !view.contains(b)) {
+      final (t0, t1) = _clip(a, b, view);
+      if (t0 >= t1) return;
+      from = (t0 * total / (dash + gap)).floor() * (dash + gap);
+      to = t1 * total;
+    }
+    for (var d = from; d < to; d += dash + gap) {
+      points
+        ..add(a + dir * d)
+        ..add(a + dir * math.min(d + dash, total));
     }
   }
 
-  void _arrow(Canvas canvas, Offset a, Offset b, Color color, double width) {
+  /// The part of segment [a]–[b] inside [r], as fractions along it.
+  static (double, double) _clip(Offset a, Offset b, Rect r) {
+    var t0 = 0.0, t1 = 1.0;
+    final d = b - a;
+    bool edge(double p, double q) {
+      if (p == 0) return q >= 0;
+      final t = q / p;
+      if (p < 0) {
+        if (t > t1) return false;
+        if (t > t0) t0 = t;
+      } else {
+        if (t < t0) return false;
+        if (t < t1) t1 = t;
+      }
+      return true;
+    }
+
+    if (edge(-d.dx, a.dx - r.left) && edge(d.dx, r.right - a.dx) && edge(-d.dy, a.dy - r.top) && edge(d.dy, r.bottom - a.dy)) {
+      return (t0, t1);
+    }
+    return (1, 0);
+  }
+
+  void _arrow(Path path, Offset a, Offset b) {
     final d = b - a;
     if (d.distance < 4) return;
     final angle = math.atan2(d.dy, d.dx);
     final size = 9 * math.max(0.7, math.min(zoom, 1.4));
-    final path = Path()
+    path
       ..moveTo(b.dx, b.dy)
       ..lineTo(b.dx - size * math.cos(angle - 0.42), b.dy - size * math.sin(angle - 0.42))
       ..lineTo(b.dx - size * math.cos(angle + 0.42), b.dy - size * math.sin(angle + 0.42))
       ..close();
-    canvas.drawPath(path, Paint()..color = color);
   }
 
+  /// Laid-out labels, by text, colour and scale: a board shows the same
+  /// few relation types many times, on every frame of a zoom.
+  static final _labels = <(String, Color, double), TextPainter>{};
+
   void _label(Canvas canvas, Offset at, String text, Color color) {
-    final style = labelStyle.copyWith(
-      fontSize: (labelStyle.fontSize ?? 12) * zoom.clamp(0.6, 1.4),
-      color: color,
+    // Scale in steps of 0.05, so labels are laid out again only when it
+    // shows.
+    final scale = (zoom.clamp(0.6, 1.4) * 20).round() / 20;
+    if (_labels.length > 400) {
+      for (final tp in _labels.values) {
+        tp.dispose();
+      }
+      _labels.clear();
+    }
+    final tp = _labels.putIfAbsent(
+      (text, color, scale),
+      () => TextPainter(
+        text: TextSpan(
+          text: text,
+          style: labelStyle.copyWith(fontSize: (labelStyle.fontSize ?? 12) * scale, color: color),
+        ),
+        textDirection: TextDirection.ltr,
+        maxLines: 2,
+        ellipsis: '…',
+      )..layout(maxWidth: 220 * scale),
     );
-    final tp = TextPainter(
-      text: TextSpan(text: text, style: style),
-      textDirection: TextDirection.ltr,
-      maxLines: 2,
-      ellipsis: '…',
-    )..layout(maxWidth: 220 * zoom.clamp(0.6, 1.4));
     final rect = Rect.fromCenter(center: at, width: tp.width + 10, height: tp.height + 4);
     canvas.drawRRect(
       RRect.fromRectAndRadius(rect, const Radius.circular(4)),

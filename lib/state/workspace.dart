@@ -124,9 +124,20 @@ class Workspace extends ChangeNotifier {
 
   Artifact? get current => _selected == null ? null : project.artifact(_selected!);
 
-  void open(String id, {String? anchor, bool record = true}) {
+  /// Set while a document window is open: links followed inside it open
+  /// there when it accepts them (it returns true).
+  bool Function(String id)? openInWindow;
+
+  /// Opens [id] as the page, or in the open document window when it takes
+  /// it, unless [page].
+  void open(String id, {String? anchor, bool record = true, bool page = false}) {
     if (project.artifact(id) == null) {
       onError('That artifact no longer exists.');
+      return;
+    }
+    if (!page && openInWindow?.call(id) == true) {
+      _focus = anchor == null ? null : FocusRequest(id, anchor, ++_focusSerial);
+      notifyListeners();
       return;
     }
     if (record && _selected != null && _selected != id) {
@@ -266,4 +277,8 @@ class WorkspaceScope extends InheritedNotifier<Workspace> {
   /// For callbacks: reads the workspace without subscribing to changes.
   static Workspace read(BuildContext context) =>
       context.getInheritedWidgetOfExactType<WorkspaceScope>()!.notifier!;
+
+  /// Like [read], for widgets that may be built outside a workspace.
+  static Workspace? maybeRead(BuildContext context) =>
+      context.getInheritedWidgetOfExactType<WorkspaceScope>()?.notifier;
 }

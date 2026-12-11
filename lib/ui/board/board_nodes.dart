@@ -1,6 +1,8 @@
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:stormcenter_core/stormcenter_core.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
@@ -23,12 +25,25 @@ const stickyColors = {
   'gray': Color(0xFFE6E6E1),
 };
 
+/// A colour by name (see [stickyColors]); anything else is no colour.
 Color? namedColor(String? name) => stickyColors[name];
 
+/// A font size, in board units, that reads as about 13 px on screen at
+/// [zoom] (between 11 and 16 px); in steps of 1.5x, so cards are rebuilt
+/// only a few times over a whole zoom.
+double readableSize(double zoom) {
+  final want = (13 / zoom).clamp(13.0, 160.0);
+  final step = (math.log(want / 13) / math.log(1.5)).round();
+  return (13 * math.pow(1.5, step)).toDouble();
+}
+
 /// A card's accent: the colour set on the card on this board, else the
-/// colour of its first tag, else none.
-Color? cardAccent(Project project, BoardNode node, Artifact a) =>
-    namedColor(node.color) ?? (a.tags.isEmpty ? null : tagColor(project, a.tags.first));
+/// colour of its first tag, else of its status, else none.
+Color? cardAccent(Project project, BoardNode node, Artifact a) {
+  if (namedColor(node.color) case final c?) return c;
+  if (a.tags.firstOrNull case final topic?) return tagColor(project, topic);
+  return hexColor(statusOf(project.schema, a)?.color);
+}
 
 /// A block being dragged out of a document card ([nodeId]) on a board.
 class BlockDrag {
@@ -42,12 +57,34 @@ class BlockDrag {
   final String body;
 }
 
+/// How much of a card to draw, from its size on screen. It only changes
+/// when a threshold is crossed, so zooming does not rebuild cards.
+enum CardDetail {
+  /// Everything: tags and content.
+  full,
+
+  /// Too small to read content: a large title only.
+  title,
+
+  /// Too small to read anything: a block in the card's colour.
+  swatch;
+
+  static CardDetail of(double screenWidth, double screenHeight) {
+    // A title needs room for about ten characters a line to read.
+    if (screenWidth < 80 || screenHeight < 50) return swatch;
+    if (screenWidth < 150 || screenHeight < 70) return title;
+    return full;
+  }
+}
+
 /// Content of a board node at world size (the canvas scales it).
 class BoardNodeView extends StatelessWidget {
   const BoardNodeView({
     super.key,
     required this.node,
-    required this.zoom,
+    required this.detail,
+    this.readable = 13,
+    this.frameTint,
     required this.depth,
     required this.ancestors,
     required this.editing,
@@ -63,11 +100,18 @@ class BoardNodeView extends StatelessWidget {
   /// Show a drag handle beside each block of a document card.
   final bool blockHandles;
 
+  /// A font size that reads on screen at the current zoom, from
+  /// [readableSize].
+  final double readable;
+
+  /// A frame's colour (its own, or its cards' topic); null for none.
+  final Color? frameTint;
+
   /// Called when a press lands on a block handle, before the canvas sees it.
   final VoidCallback? onBlockPointerDown;
 
   final BoardNode node;
-  final double zoom;
+  final CardDetail detail;
   final int depth;
   final Set<String> ancestors;
   final bool editing;
@@ -82,7 +126,7 @@ class BoardNodeView extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     switch (node.type) {
       case BoardNodeType.artifact:
-        return _ArtifactCard(node: node, zoom: zoom, depth: depth, ancestors: ancestors,
+        return _ArtifactCard(node: node, detail: detail, readable: readable, depth: depth, ancestors: ancestors,
             nestedFocused: nestedFocused, onNestedViewChanged: onNestedViewChanged, onExitNested: onExitNested,
             blockHandles: blockHandles, onBlockPointerDown: onBlockPointerDown);
       case BoardNodeType.sticky:
@@ -126,11 +170,46 @@ class BoardNodeView extends StatelessWidget {
             ),
           ),
         );
+      case BoardNodeType.frame:
+        // The title is drawn by the canvas at a size that reads at any
+        // zoom (see FrameLabel); here only while it is being edited.
+        // A translucent wash of its colour, outlined in it.
+        final tint = frameTint;
+        return Container(
+          decoration: BoxDecoration(
+            color: (tint ?? scheme.onSurface).withValues(alpha: tint == null ? 0.05 : 0.14),
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(
+              color: (tint ?? scheme.outline).withValues(alpha: 0.8),
+              width: (readable / 7).clamp(2.0, 14.0),
+            ),
+          ),
+          padding: const EdgeInsets.fromLTRB(28, 22, 28, 0),
+          alignment: Alignment.topLeft,
+          child: editing
+              ? _NodeText(
+                  text: node.text ?? '',
+                  editing: true,
+                  maxLines: 1,
+                  style: TextStyle(fontSize: 28, fontWeight: FontWeight.w700, color: tint ?? scheme.onSurface),
+                  onCommit: onCommitText,
+                  onCancel: onCancelEdit,
+                )
+              : null,
+        );
       case BoardNodeType.text:
+        // "# Title" and "## Title" read as headings, without the marks.
+        final heading = RegExp(r'^(#{1,6})\s+').firstMatch(node.text ?? '');
+        final level = heading?[1]!.length ?? 0;
         return _NodeText(
-          text: node.text ?? '',
+          text: editing || heading == null ? node.text ?? '' : node.text!.substring(heading.end),
           editing: editing,
-          style: TextStyle(fontSize: 18, fontWeight: FontWeight.w500, height: 1.3, color: scheme.onSurface),
+          style: TextStyle(
+            fontSize: switch (level) { 1 => 34, 2 => 28, 3 => 23, _ => 18 },
+            fontWeight: level == 0 ? FontWeight.w500 : FontWeight.w700,
+            height: 1.3,
+            color: scheme.onSurface,
+          ),
           onCommit: onCommitText,
           onCancel: onCancelEdit,
         );
@@ -146,12 +225,14 @@ class _NodeText extends StatefulWidget {
     required this.onCommit,
     required this.onCancel,
     this.center = false,
+    this.maxLines,
   });
 
   final String text;
   final bool editing;
   final TextStyle style;
   final bool center;
+  final int? maxLines;
   final void Function(String text) onCommit;
   final VoidCallback onCancel;
 
@@ -212,7 +293,8 @@ class _NodeTextState extends State<_NodeText> {
         widget.text.isEmpty ? ' ' : widget.text,
         textAlign: align,
         style: widget.style,
-        overflow: TextOverflow.fade,
+        maxLines: widget.maxLines,
+        overflow: widget.maxLines == null ? TextOverflow.fade : TextOverflow.ellipsis,
       );
     }
     return CallbackShortcuts(
@@ -239,7 +321,8 @@ class _NodeTextState extends State<_NodeText> {
 class _ArtifactCard extends StatelessWidget {
   const _ArtifactCard({
     required this.node,
-    required this.zoom,
+    required this.detail,
+    required this.readable,
     required this.depth,
     required this.ancestors,
     required this.nestedFocused,
@@ -250,7 +333,8 @@ class _ArtifactCard extends StatelessWidget {
   });
 
   final BoardNode node;
-  final double zoom;
+  final CardDetail detail;
+  final double readable;
   final int depth;
   final Set<String> ancestors;
   final bool nestedFocused;
@@ -267,9 +351,14 @@ class _ArtifactCard extends StatelessWidget {
     final accent = a == null ? null : cardAccent(ws.project, node, a);
     final border = nestedFocused ? scheme.primary : (accent?.withValues(alpha: 0.6) ?? scheme.outlineVariant);
 
+    // Zoomed out to titles, the whole card takes its colour, as a block
+    // does further out: a thin stripe is lost at that size.
+    final tinted = detail != CardDetail.full && accent != null && !nestedFocused;
     Widget frame(Widget child) => Container(
       decoration: BoxDecoration(
-        color: scheme.surfaceContainerLowest,
+        color: tinted
+            ? Color.alphaBlend(accent.withValues(alpha: 0.30), scheme.surfaceContainerLowest)
+            : scheme.surfaceContainerLowest,
         borderRadius: BorderRadius.circular(10),
         border: Border.all(color: border, width: nestedFocused ? 2 : 1),
         boxShadow: [
@@ -277,7 +366,7 @@ class _ArtifactCard extends StatelessWidget {
         ],
       ),
       clipBehavior: Clip.antiAlias,
-      child: accent == null
+      child: accent == null || tinted
           ? child
           : Stack(
               children: [
@@ -293,10 +382,31 @@ class _ArtifactCard extends StatelessWidget {
       );
     }
 
-    // Zoomed far out, a title reads better than unreadable content.
-    // Only text gets unreadable; images, PDFs and boards still show.
-    final compact = (a.kind == ArtifactKind.document || a.kind == ArtifactKind.kanban) && (node.w * zoom < 150 || node.h * zoom < 70);
+    // Zoomed far out, a title reads better than unreadable content, and
+    // further out a block of colour is all that can be seen. Images and
+    // PDFs still show; boards and Kanbans become blocks too, since drawing
+    // their contents that small costs the most.
+    final textual = a.kind == ArtifactKind.document || a.kind == ArtifactKind.kanban || a.kind == ArtifactKind.board;
+    if (textual && detail == CardDetail.swatch && !nestedFocused) {
+      // The topic's colour, outlined in the status colour when there is one.
+      final status = statusOf(ws.project.schema, a);
+      return Container(
+        decoration: BoxDecoration(
+          color: Color.alphaBlend((accent ?? scheme.outline).withValues(alpha: 0.35), scheme.surfaceContainerLowest),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(
+            color: status == null ? border : statusColor(status, scheme),
+            width: status == null ? 3 : 8,
+          ),
+        ),
+      );
+    }
+    final compact = (a.kind == ArtifactKind.document || a.kind == ArtifactKind.kanban) && detail != CardDetail.full;
     final threads = ws.project.threadsFor(a.id).length;
+    // Zoomed out, the title grows to stay readable and fills the card.
+    // ...but keeps a dozen characters a line, so words do not break.
+    final titleSize = compact ? math.min(readable, (node.w - 40) / 6.6).clamp(22.0, 72.0) : 15.0;
+    final titleLines = compact ? math.max(1, ((node.h - 24) / (titleSize * 1.25)).floor()) : 2;
     final header = Padding(
       padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
       child: Column(
@@ -305,23 +415,23 @@ class _ArtifactCard extends StatelessWidget {
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Padding(padding: const EdgeInsets.only(top: 2), child: artifactIcon(a, scheme, size: 16)),
+              Padding(
+                padding: EdgeInsets.only(top: compact ? titleSize * 0.15 : 2),
+                child: artifactIcon(context, a, size: compact ? titleSize * 0.9 : 16),
+              ),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
                   a.title,
-                  maxLines: compact ? 4 : 2,
+                  maxLines: titleLines,
                   overflow: TextOverflow.ellipsis,
-                  style: titleStyleFor(
-                    a,
+                  style: titleStyleFor(context, a,
                     TextStyle(
-                      fontSize: compact ? 22 : 15,
+                      fontSize: titleSize,
                       fontWeight: FontWeight.w600,
                       height: 1.25,
                       color: scheme.onSurface,
-                    ),
-                    scheme,
-                  ),
+                    )),
                 ),
               ),
               if (threads > 0)
@@ -351,13 +461,15 @@ class _ArtifactCard extends StatelessWidget {
                 ),
             ],
           ),
-          if (a.tags.isNotEmpty && !compact)
+          if ((a.tags.isNotEmpty || a.status != null) && !compact)
             Padding(
               padding: const EdgeInsets.only(top: 6, left: 24),
               child: Wrap(
                 spacing: 4,
                 runSpacing: 4,
+                crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
+                  if (statusOf(ws.project.schema, a) case final status?) StatusBadge(status: status),
                   for (final t in a.tags) TagChip(tag: t, color: tagColor(ws.project, t), dense: true),
                 ],
               ),
@@ -366,6 +478,7 @@ class _ArtifactCard extends StatelessWidget {
       ),
     );
     if (compact) return frame(Align(alignment: Alignment.topLeft, child: header));
+    final measuredHeader = _ReportHeight(onHeight: (h) => _headerHeights[node.id] = h, child: header);
 
     Widget body;
     switch (a.kind) {
@@ -394,19 +507,21 @@ class _ArtifactCard extends StatelessWidget {
             ? Image.file(file, fit: BoxFit.cover, width: double.infinity)
             : Center(child: Icon(Icons.broken_image_outlined, color: scheme.outline));
       case ArtifactKind.document:
+        // Clipped to the card; when the text does not all fit (the card is
+        // too short, or the document longer than a card shows) it fades
+        // out above a note that it goes on.
         body = Padding(
           padding: const EdgeInsets.fromLTRB(6, 0, 12, 10),
-          child: ShaderMask(
-            shaderCallback: (r) => const LinearGradient(
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
-              stops: [0.8, 1],
-              colors: [Colors.white, Colors.transparent],
-            ).createShader(r),
-            blendMode: BlendMode.dstIn,
-            child: OverflowBox(
-              alignment: Alignment.topLeft,
-              maxHeight: double.infinity,
+          child: _FadeOverflow(
+            truncated: a.body.length > cardTextLimit,
+            note: 'Continues: double-click to read it all',
+            noteColor: scheme.primary,
+            child: _ReportHeight(
+              onHeight: (h) {
+                final head = _headerHeights[node.id];
+                // The body's padding and a little air below.
+                if (head != null) contentHeights[node.id] = (width: node.w, height: head + h + 22);
+              },
               child: _blocks(ws.project, a, scheme),
             ),
           ),
@@ -427,7 +542,7 @@ class _ArtifactCard extends StatelessWidget {
                         padding: const EdgeInsets.only(bottom: 4),
                         child: Row(
                           children: [
-                            artifactIcon(c, scheme, size: 14),
+                            artifactIcon(context, c, size: 14),
                             const SizedBox(width: 6),
                             Expanded(
                               child: Text(c.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12.5)),
@@ -461,7 +576,7 @@ class _ArtifactCard extends StatelessWidget {
       Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          header,
+          measuredHeader,
           if (a.kind != ArtifactKind.document) const Divider(height: 1),
           Expanded(child: ClipRect(child: body)),
         ],
@@ -475,7 +590,7 @@ class _ArtifactCard extends StatelessWidget {
     final doc = MarkdownDoc(a.body);
     final rows = <Widget>[];
     var shown = 0;
-    for (var i = 0; i < doc.blocks.length && shown < 1600; i++) {
+    for (var i = 0; i < doc.blocks.length && shown < cardTextLimit; i++) {
       final b = doc.blocks[i];
       final text = doc.blockText(b);
       shown += text.length;
@@ -530,7 +645,7 @@ class _ArtifactCard extends StatelessWidget {
 
   /// First part of a body, with embeds shown as their titles.
   static String _preview(String body) {
-    final text = body.length > 1600 ? body.substring(0, 1600) : body;
+    final text = body.length > cardTextLimit ? body.substring(0, cardTextLimit) : body;
     return text.replaceAllMapped(
       RegExp(r'^\s*!\[\[([a-z0-9]+)(?:\|([^\]]*))?\]\]\s*$', multiLine: true),
       (m) => '- [[${m[1]}${m[2] == null ? '' : '|${m[2]}'}]]',
@@ -564,5 +679,266 @@ class _BlockFeedback extends StatelessWidget {
         ),
       ),
     );
+  }
+}
+
+/// A frame's title, drawn by the canvas over the board at a size that
+/// reads at any zoom.
+class FrameLabel extends StatelessWidget {
+  const FrameLabel({super.key, required this.node, required this.size, this.tint});
+  final BoardNode node;
+  final double size;
+  final Color? tint;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final title = node.text ?? '';
+    return Text(
+      title.isEmpty ? 'Frame' : title,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: TextStyle(
+        fontSize: size,
+        height: 1.2,
+        fontWeight: FontWeight.w700,
+        color: (tint == null ? scheme.onSurfaceVariant : Color.lerp(tint, scheme.onSurface, 0.25)!)
+            .withValues(alpha: title.isEmpty ? 0.5 : 1),
+      ),
+    );
+  }
+}
+
+/// The most of a document a card shows, in characters: past that, double-
+/// click to read it.
+const cardTextLimit = 6000;
+
+/// The height a document card needs to show all it can, by node id, as
+/// last drawn in full at that width (see "Fit to content").
+final contentHeights = <String, ({double width, double height})>{};
+final _headerHeights = <String, double>{};
+
+/// Lays its child out at its natural height and clips it to its own;
+/// when the child is taller, or [truncated], the child fades out above a
+/// one-line [note]. Decided at layout, so it is right on the first frame.
+class _FadeOverflow extends SingleChildRenderObjectWidget {
+  const _FadeOverflow({required this.truncated, required this.note, required this.noteColor, super.child});
+  final bool truncated;
+  final String note;
+  final Color noteColor;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) => _RenderFadeOverflow(truncated, note, noteColor);
+
+  @override
+  void updateRenderObject(BuildContext context, _RenderFadeOverflow r) => r
+    ..truncated = truncated
+    ..note = note
+    ..noteColor = noteColor;
+}
+
+class _RenderFadeOverflow extends RenderProxyBox {
+  _RenderFadeOverflow(this._truncated, this._note, this._noteColor);
+
+  static const _noteHeight = 22.0;
+
+  bool _truncated;
+  set truncated(bool v) {
+    if (v == _truncated) return;
+    _truncated = v;
+    markNeedsCompositingBitsUpdate();
+    markNeedsPaint();
+  }
+
+  String _note;
+  set note(String v) {
+    if (v == _note) return;
+    _note = v;
+    _label = null;
+    markNeedsPaint();
+  }
+
+  Color _noteColor;
+  set noteColor(Color v) {
+    if (v == _noteColor) return;
+    _noteColor = v;
+    _label = null;
+    markNeedsPaint();
+  }
+
+  TextPainter? _label;
+  bool _cut = false;
+  final _clip = LayerHandle<ClipRectLayer>();
+  final _mask = LayerHandle<ShaderMaskLayer>();
+
+  @override
+  void performLayout() {
+    final c = child;
+    size = constraints.biggest.isFinite ? constraints.biggest : constraints.smallest;
+    if (c == null) return;
+    c.layout(constraints.copyWith(minHeight: 0, maxHeight: double.infinity), parentUsesSize: true);
+    if (!constraints.hasBoundedHeight) size = constraints.constrain(c.size);
+    final cut = _truncated || c.size.height > size.height + 1;
+    if (cut != _cut) {
+      _cut = cut;
+      markNeedsCompositingBitsUpdate();
+    }
+  }
+
+  // The fade is a layer of its own: the clip around it must be one too, or
+  // it would not apply to what the fade draws.
+  @override
+  bool get alwaysNeedsCompositing => child != null && (_cut || _truncated);
+
+  @override
+  bool hitTestChildren(BoxHitTestResult result, {required Offset position}) =>
+      (Offset.zero & size).contains(position) && super.hitTestChildren(result, position: position);
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    final c = child;
+    if (c == null) return;
+    final cut = _cut || _truncated;
+    final visible = Size(size.width, math.max(0, size.height - (cut ? _noteHeight : 0)));
+    _clip.layer = context.pushClipRect(needsCompositing, offset, Offset.zero & visible, (context, offset) {
+      if (!cut) {
+        context.paintChild(c, offset);
+        return;
+      }
+      final layer = _mask.layer ?? ShaderMaskLayer();
+      layer
+        ..shader = const LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          stops: [0.75, 1],
+          colors: [Color(0xFFFFFFFF), Color(0x00FFFFFF)],
+        ).createShader(Offset.zero & visible)
+        ..maskRect = offset & visible
+        ..blendMode = BlendMode.dstIn;
+      _mask.layer = layer;
+      context.pushLayer(layer, (context, offset) => context.paintChild(c, offset), offset);
+    }, oldLayer: _clip.layer);
+    if (!cut) {
+      _mask.layer = null;
+      return;
+    }
+    final label = _label ??= TextPainter(
+      text: TextSpan(children: [
+        TextSpan(
+          text: String.fromCharCode(Icons.more_horiz_rounded.codePoint),
+          style: TextStyle(fontFamily: Icons.more_horiz_rounded.fontFamily, fontSize: 15, color: _noteColor),
+        ),
+        TextSpan(text: '  $_note', style: TextStyle(fontSize: 12, color: _noteColor)),
+      ]),
+      textDirection: TextDirection.ltr,
+      maxLines: 1,
+      ellipsis: '…',
+    );
+    label.layout(maxWidth: math.max(0, size.width - 28));
+    label.paint(context.canvas, offset + Offset(28, size.height - label.height));
+  }
+
+  @override
+  void dispose() {
+    _clip.layer = null;
+    _mask.layer = null;
+    _label?.dispose();
+    super.dispose();
+  }
+}
+
+/// Reports its child's height after each layout.
+class _ReportHeight extends SingleChildRenderObjectWidget {
+  const _ReportHeight({required this.onHeight, super.child});
+  final void Function(double height) onHeight;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) => _RenderReportHeight(onHeight);
+
+  @override
+  void updateRenderObject(BuildContext context, _RenderReportHeight renderObject) => renderObject.onHeight = onHeight;
+}
+
+class _RenderReportHeight extends RenderProxyBox {
+  _RenderReportHeight(this.onHeight);
+  void Function(double height) onHeight;
+
+  @override
+  void performLayout() {
+    super.performLayout();
+    onHeight(size.height);
+  }
+}
+
+/// A card's title in full, over the board, for a card too small to read.
+class CardTitleTip extends StatelessWidget {
+  const CardTitleTip({super.key, required this.artifact});
+  final Artifact artifact;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 320),
+      child: Material(
+        elevation: 3,
+        color: scheme.inverseSurface,
+        borderRadius: BorderRadius.circular(6),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              artifactIcon(context, artifact, size: 14),
+              const SizedBox(width: 6),
+              Flexible(
+                child: Text(
+                  artifact.title,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: scheme.onInverseSurface),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// When [enabled], [child] receives hover (tooltips, mouse regions) and
+/// nothing else: presses, taps and drags go to what lies around it, as
+/// with [IgnorePointer]. Otherwise [child] behaves normally.
+class HoverOnly extends SingleChildRenderObjectWidget {
+  const HoverOnly({super.key, required this.enabled, super.child});
+  final bool enabled;
+
+  @override
+  RenderHoverOnly createRenderObject(BuildContext context) => RenderHoverOnly(enabled);
+
+  @override
+  void updateRenderObject(BuildContext context, RenderHoverOnly renderObject) => renderObject.enabled = enabled;
+}
+
+class RenderHoverOnly extends RenderProxyBox {
+  RenderHoverOnly(this.enabled);
+  bool enabled;
+
+  @override
+  bool hitTest(BoxHitTestResult result, {required Offset position}) {
+    if (!enabled) return super.hitTest(result, position: position);
+    if (!size.contains(position) || child == null) return false;
+    // Only the mouse regions under the pointer that leave the cursor alone
+    // (a tooltip's) join the hit: they drive hover, and presses reaching
+    // them do nothing. Links and buttons would set their own cursor.
+    final inner = BoxHitTestResult();
+    child!.hitTest(inner, position: position);
+    for (final entry in inner.path) {
+      if (entry.target case final RenderMouseRegion region when region.cursor == MouseCursor.defer) {
+        result.add(HitTestEntry(region));
+      }
+    }
+    return false;
   }
 }

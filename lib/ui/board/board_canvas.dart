@@ -10,14 +10,19 @@ import '../../state/workspace.dart';
 import '../comments_panel.dart';
 import '../dialogs.dart';
 import '../style.dart';
+import '../document/document_view.dart';
 import 'board_nodes.dart';
 import 'board_painters.dart';
 
-enum BoardTool { select, note, sticky, text, rect, ellipse, diamond }
+enum BoardTool { select, note, frame, sticky, text, rect, ellipse, diamond }
 
-enum _Drag { none, pan, move, resize, connect, marquee }
+enum _Drag { none, pan, move, resize, connect, marquee, frame }
 
-const _minZoom = 0.08;
+const _minZoom = 0.03;
+
+/// Below this zoom, groups are drawn as tiles: their name and what they
+/// hold, without their cards.
+const _tileZoom = 0.2;
 const _maxZoom = 4.0;
 
 /// An interactive whiteboard. The same widget renders nested boards inside
@@ -81,6 +86,43 @@ class BoardCanvasState extends State<BoardCanvas> {
 
   String? _editing;
   String? _focusedNested;
+
+  /// The card under the mouse: its connectors stand out, and its title
+  /// shows when the card is too small to read.
+  String? _hovered;
+
+  /// Zoomed out, the group tile each hidden node is drawn under (see
+  /// [_tileZoom]), by node id; set on each build.
+  Map<String, BoardNode> _tileOf = const {};
+
+  /// The outermost groups with members, drawn as tiles, by id.
+  Set<String> _tiles = const {};
+
+  void _computeTiles(Board board) {
+    if (_zoom >= _tileZoom || widget.depth > 0) {
+      _tileOf = const {};
+      _tiles = const {};
+      return;
+    }
+    final of = <String, BoardNode>{};
+    final tiles = <String>{};
+    for (final f in board.nodes) {
+      if (!_fitted(f) || board.frameOf(f.id) != null) continue;
+      tiles.add(f.id);
+      for (final n in board.inside(f)) {
+        of[n.id] = f;
+      }
+    }
+    _tileOf = of;
+    _tiles = tiles;
+  }
+
+  /// The frame a drag would drop the moved nodes into, shown outlined.
+  String? _dropFrame;
+
+  /// Document cards drawn unseen in full this frame, to measure their text
+  /// (see [fitCards]).
+  Map<String, BoardNode> _measuring = const {};
   Timer? _nestedViewSave;
 
   /// The current press is a right-click (a menu unless it pans).
@@ -97,6 +139,9 @@ class BoardCanvasState extends State<BoardCanvas> {
 
   double get zoom => _zoom;
   BoardTool get tool => _tool;
+
+  /// The ids of the selected nodes.
+  Set<String> get selection => Set.unmodifiable(_selected);
   Workspace get _ws => WorkspaceScope.read(context);
 
   set tool(BoardTool value) {
@@ -121,17 +166,144 @@ class BoardCanvasState extends State<BoardCanvas> {
       Rect.fromLTWH(n.x * _zoom + _pan.dx, n.y * _zoom + _pan.dy, n.w * _zoom, n.h * _zoom);
 
   BoardNode? _hitNode(Offset world, {String? except}) {
-    final nodes = _board?.nodes ?? const <BoardNode>[];
+    final nodes = [
+      for (final n in _board?.nodes ?? const <BoardNode>[])
+        if (!_tileOf.containsKey(n.id)) n,
+    ];
     for (var i = nodes.length - 1; i >= 0; i--) {
       final n = nodes[i];
-      if (n.id != except && _worldRect(n).contains(world)) return n;
+      if (n.type != BoardNodeType.frame && n.id != except && _worldRect(n).contains(world)) return n;
+    }
+    // A group drawn as a tile is picked up anywhere.
+    for (final n in nodes) {
+      if (_tiles.contains(n.id) && n.id != except && _worldRect(n).contains(world)) return n;
+    }
+    // Frames lie under everything, and are picked up by their title or
+    // their edge: inside them is free for panning and selecting.
+    final frames = [
+      for (final n in nodes)
+        if (n.type == BoardNodeType.frame && n.id != except && _worldRect(n).contains(world)) n,
+    ]..sort((a, b) => (a.w * a.h).compareTo(b.w * b.h));
+    final edge = 10 / _zoom;
+    for (final f in frames) {
+      final r = _worldRect(f);
+      if (world.dy < r.top + Project.frameTitleBand || !r.deflate(edge).contains(world)) return f;
+    }
+    // A title drawn above its frame, zoomed out.
+    final screen = world * _zoom + _pan;
+    for (var i = nodes.length - 1; i >= 0; i--) {
+      final n = nodes[i];
+      if (n.type == BoardNodeType.frame && n.id != except && _frameLabel(n).rect.contains(screen)) return n;
     }
     return null;
+  }
+
+  /// Where frame [f]'s title goes on screen, and its font size: in the
+  /// frame's title band when it fits there, else just above the frame.
+  ({Rect rect, double size}) _frameLabel(BoardNode f) {
+    final r = _screenRect(f);
+    final size = (28 * _zoom).clamp(13.0, 40.0);
+    final height = size * 1.2;
+    final band = Project.frameTitleBand * _zoom;
+    final inside = band >= height + 8;
+    final top = inside ? r.top + (band - height) / 2 : r.top - height - 4;
+    final left = r.left + (inside ? 28 * _zoom : 2);
+    return (rect: Rect.fromLTWH(left, top, math.max(0, r.right - left - 8), height), size: size);
+  }
+
+  /// A frame that holds something: it fits its members, not a size of its
+  /// own.
+  bool _fitted(BoardNode n) => n.type == BoardNodeType.frame && (n.members?.isNotEmpty ?? false);
+
+  /// The frame the dragged selection would join if dropped now: the
+  /// innermost one under the first dragged node's anchor, as frames lay
+  /// before the drag (null if that is the frame it is already in).
+  String? _frameUnder(Board board) {
+    final moved = board.nodes.where((n) => _selected.contains(n.id)).firstOrNull;
+    if (moved == null) return null;
+    final (ax, ay) = Board.anchorOf(moved);
+    BoardNode? best;
+    for (final f in board.nodes) {
+      if (f.type != BoardNodeType.frame || _origin.containsKey(f.id)) continue;
+      if (!_worldRect(f).contains(Offset(ax, ay))) continue;
+      if (best == null || f.w * f.h < best.w * best.h) best = f;
+    }
+    return best == null || board.frameOf(moved.id) == best ? null : best.id;
+  }
+
+  /// A frame's colour: its own, else that of the topic most of its cards
+  /// share.
+  Color? _frameTint(Board board, BoardNode f) {
+    if (namedColor(f.color) case final c?) return c;
+    final counts = <String, int>{};
+    for (final n in board.inside(f)) {
+      final a = _ws.project.artifact(n.artifact ?? '');
+      final topic = a?.tags.firstOrNull;
+      if (topic != null) counts.update(topic, (c) => c + 1, ifAbsent: () => 1);
+    }
+    if (counts.isEmpty) return null;
+    final top = counts.entries.reduce((a, b) => b.value > a.value ? b : a).key;
+    return tagColor(_ws.project, top);
+  }
+
+  /// [nodes] with what the frames among them hold.
+  Set<String> _withContents(Iterable<BoardNode> nodes) {
+    final board = _board;
+    return {
+      for (final n in nodes) ...[
+        n.id,
+        if (n.type == BoardNodeType.frame && board != null) ...board.inside(n).map((c) => c.id),
+      ],
+    };
   }
 
   List<EdgeGeometry> _edgeGeometry() {
     final board = _board;
     if (board == null) return const [];
+    // With a selection, its connectors stand out and the rest fade; without
+    // one, connectors between frames fade so each frame's own read.
+    final hovered = _hovered == null ? null : board.node(_hovered!);
+    final focus = hovered != null ? {hovered.id} : _withContents(board.nodes.where((n) => _selected.contains(n.id)));
+    // Zoomed far out, every connector is faint until a card is in focus.
+    final far = _zoom < 0.3;
+    final frameOf = <String, BoardNode>{};
+    for (final f in board.nodes) {
+      if (f.type != BoardNodeType.frame) continue;
+      for (final n in board.inside(f)) {
+        final had = frameOf[n.id];
+        if (had == null || had.w * had.h > f.w * f.h) frameOf[n.id] = f;
+      }
+    }
+    bool faded(BoardEdge e) =>
+        focus.isNotEmpty ? !focus.contains(e.from) && !focus.contains(e.to) : far || frameOf[e.from] != frameOf[e.to];
+    if (_tileOf.isNotEmpty) {
+      // Groups as tiles: the connectors between two of them as one line,
+      // and none inside one.
+      final bundles = <(String, String), int>{};
+      final ends = <String, BoardNode>{};
+      for (final e in board.edges) {
+        final a = _tileOf[e.from] ?? board.node(e.from);
+        final b = _tileOf[e.to] ?? board.node(e.to);
+        if (a == null || b == null || a.id == b.id) continue;
+        ends[a.id] = a;
+        ends[b.id] = b;
+        final key = a.id.compareTo(b.id) < 0 ? (a.id, b.id) : (b.id, a.id);
+        bundles.update(key, (c) => c + 1, ifAbsent: () => 1);
+      }
+      return [
+        for (final MapEntry(key: (a, b), value: count) in bundles.entries)
+          EdgeGeometry(
+            id: 'bundle:$a:$b',
+            from: _screenRect(ends[a]!),
+            to: _screenRect(ends[b]!),
+            label: count > 1 ? '$count links' : null,
+            isRelation: true,
+            selected: false,
+            faded: focus.isNotEmpty && !focus.contains(a) && !focus.contains(b),
+            count: count,
+          ),
+      ];
+    }
     return [
       for (final e in board.edges)
         if (board.node(e.from) case final from?)
@@ -143,12 +315,14 @@ class BoardCanvasState extends State<BoardCanvas> {
               label: e.label ?? (e.relation == null ? null : _ws.project.relation(e.relation!)?.type),
               isRelation: e.relation != null,
               selected: e.id == _selectedEdge,
+              faded: e.id != _selectedEdge && faded(e),
             ),
     ];
   }
 
   BoardEdge? _hitEdge(Offset screen) {
     for (final g in _edgeGeometry().reversed) {
+      if (g.count > 1 || g.id.startsWith('bundle:')) continue;
       final (a, b) = g.segment;
       if (distanceToSegment(screen, a, b) < 6) {
         return _board!.edges.firstWhere((e) => e.id == g.id);
@@ -205,6 +379,67 @@ class BoardCanvasState extends State<BoardCanvas> {
     _viewChanged();
   }
 
+  /// Whether a connector is selected (F follows it).
+  bool get edgeSelected => _selectedEdge != null;
+
+  /// Follows the selected connector to the card it points to (with [back],
+  /// the one it comes from), or, from a single selected card with one
+  /// connector, to the card at its other end: centres the view on it and
+  /// selects it. Returns whether there was somewhere to go.
+  bool followLink({bool back = false}) {
+    final board = _board;
+    if (board == null) return false;
+    String? target;
+    if (_selectedEdge case final id?) {
+      final e = board.edges.where((e) => e.id == id).firstOrNull;
+      target = e == null ? null : (back ? e.from : e.to);
+    } else if (_selected.length == 1) {
+      final from = _selected.single;
+      final ends = [
+        for (final e in board.edges)
+          if (e.from == from)
+            e.to
+          else if (e.to == from)
+            e.from,
+      ];
+      if (ends.length == 1) target = ends.single;
+    }
+    final n = target == null ? null : board.node(target);
+    if (n == null) return false;
+    setState(() {
+      _selectedEdge = null;
+      _selected
+        ..clear()
+        ..add(n.id);
+      if (_zoom < 0.35) _zoom = 0.6;
+      _pan = Offset(_size.width / 2, _size.height / 2) - _worldRect(n).center * _zoom;
+    });
+    _viewChanged();
+    return true;
+  }
+
+  /// Fits the view to world rectangle [r].
+  void showRect(Rect r) {
+    if (_size.isEmpty) return;
+    final b = r.inflate(40);
+    setState(() {
+      _zoom = math.min(_size.width / b.width, _size.height / b.height).clamp(_minZoom, 1.2);
+      _pan = Offset(_size.width / 2, _size.height / 2) - b.center * _zoom;
+    });
+    _viewChanged();
+  }
+
+  /// Centres the view on node [id] at [zoom].
+  void showNode(String id, {double zoom = 1}) {
+    final n = _board?.node(id);
+    if (n == null) return;
+    setState(() {
+      _zoom = zoom.clamp(_minZoom, _maxZoom);
+      _pan = Offset(_size.width / 2, _size.height / 2) - _worldRect(n).center * _zoom;
+    });
+    _viewChanged();
+  }
+
   void zoomBy(double factor, [Offset? around]) {
     final at = around ?? Offset(_size.width / 2, _size.height / 2);
     final next = (_zoom * factor).clamp(_minZoom, _maxZoom);
@@ -239,6 +474,7 @@ class BoardCanvasState extends State<BoardCanvas> {
     }
     final ids = {for (final n in _board?.nodes ?? const <BoardNode>[]) n.id};
     _selected.retainAll(ids);
+    _nodeViews.removeWhere((id, _) => !ids.contains(id));
     if (_editing != null && !ids.contains(_editing)) _editing = null;
     if (_focusedNested != null && !ids.contains(_focusedNested)) _focusedNested = null;
     if (_selectedEdge != null && !(_board?.edges.any((e) => e.id == _selectedEdge) ?? false)) {
@@ -249,12 +485,22 @@ class BoardCanvasState extends State<BoardCanvas> {
   /// Writes the given nodes' and edges' in-memory edits onto the board as
   /// it is on disk, so changes made meanwhile by Claude (another process)
   /// are kept instead of being overwritten by a stale copy.
-  void _save({Iterable<String> nodes = const [], Iterable<String> edges = const [], String label = 'Board change'}) {
+  void _save({
+    Iterable<String> nodes = const [],
+    Iterable<String> edges = const [],
+    Iterable<String> regroup = const [],
+    String label = 'Board change',
+  }) {
     final local = _board;
     if (local == null) return;
     final ws = _ws;
     ws.mutate(label: label, (p) {
       final disk = p.readBoard(widget.boardId);
+      // Where the frames were before the move: dropping is judged on that.
+      final frames = {
+        for (final f in disk.nodes)
+          if (f.type == BoardNodeType.frame) f.id: Board.boxOf(f),
+      };
       for (final id in nodes) {
         final from = local.node(id);
         final to = disk.node(id);
@@ -274,6 +520,7 @@ class BoardCanvasState extends State<BoardCanvas> {
         final to = disk.edges.where((e) => e.id == id).firstOrNull;
         if (from != null && to != null) to.label = from.label;
       }
+      disk.regroup(regroup, frames: frames);
       p.writeBoard(widget.boardId, disk);
     });
   }
@@ -311,7 +558,13 @@ class BoardCanvasState extends State<BoardCanvas> {
       ArtifactKind.image => (320.0, 260.0),
       _ => (300.0, 220.0),
     };
-    place([BoardNode(id: '', type: BoardNodeType.artifact, artifact: artifactId, w: w, h: h)], world: world);
+    final placed = place([
+      BoardNode(id: '', type: BoardNodeType.artifact, artifact: artifactId, w: w, h: h),
+    ], world: world);
+    // A document card is as tall as its text.
+    if (a.kind == ArtifactKind.document && placed.isNotEmpty) {
+      fitCards([placed.first.id], tidy: false, label: 'Fit to content');
+    }
   }
 
   Future<void> _createWithTool(Offset world) async {
@@ -344,6 +597,238 @@ class BoardCanvasState extends State<BoardCanvas> {
     if (node == null) return;
     final placed = place([node], world: world);
     if (placed.isNotEmpty) setState(() => _editing = placed.first.id);
+  }
+
+  /// Draws a frame around the selection and starts editing its title.
+  void frameSelection() {
+    final ids = _selected.toList();
+    if (ids.isEmpty) return;
+    final frame = _ws.mutate(label: 'Frame', (p) => p.frameNodes(widget.boardId, ids, title: ''));
+    if (frame == null) return;
+    setState(() {
+      _selected
+        ..clear()
+        ..add(frame.id);
+      _editing = frame.id;
+    });
+    widget.onStateChanged?.call();
+  }
+
+  /// Lays the selection out in a grid; a single frame lays out what it holds.
+  void arrangeSelection() {
+    final ids = _selected.toList();
+    if (ids.isEmpty) return;
+    _ws.mutate(label: 'Arrange', (p) => p.arrangeNodes(widget.boardId, ids));
+  }
+
+  /// Sizes document cards [ids] to show their whole text (as far as a
+  /// card shows): each is drawn once unseen, in full, to measure it. Then,
+  /// with [tidy], spreads apart what that made overlap.
+  /// Widths a long document's card may grow to, to show it all.
+  static const _fitWidths = [480.0, 640.0, 800.0, 1040.0, 1280.0];
+
+  /// Sizes the document cards among [ids] to their text: as tall as it
+  /// needs; a card that would be over 1000 tall widens instead, to the
+  /// narrowest of [_fitWidths] at which it is no taller than about 1.3
+  /// times its width (else the widest). Then tidies the board, if [tidy].
+  Future<void> fitCards(Iterable<String> ids, {bool tidy = true, String label = 'Fit to content'}) async {
+    final board = _board;
+    if (board == null) return;
+    final docs = [
+      for (final id in ids)
+        if (board.node(id) case final n? when n.type == BoardNodeType.artifact)
+          if (_ws.project.artifact(n.artifact ?? '')?.kind == ArtifactKind.document) n,
+    ];
+    if (docs.isEmpty) return;
+    double clampH(double h) => h.clamp(120.0, 2400.0).roundToDouble();
+    final first = await _measure({for (final n in docs) n.id: (n, n.w)});
+    final size = <String, (double, double)>{
+      for (final n in docs)
+        if (first[n.id] case final h?) n.id: (n.w, h),
+    };
+    final long = [
+      for (final n in docs)
+        if ((size[n.id]?.$2 ?? 0) > 1000) n,
+    ];
+    if (long.isNotEmpty) {
+      final wide = await _measure({
+        for (final n in long)
+          for (final w in _fitWidths)
+            if (w > n.w) '${n.id}@$w': (n, w),
+      });
+      for (final n in long) {
+        final options = [
+          for (final w in _fitWidths)
+            if (wide['${n.id}@$w'] case final h?) (w, h),
+        ];
+        if (options.isEmpty) continue;
+        size[n.id] = options.firstWhere((o) => o.$2 <= o.$1 * 1.3, orElse: () => options.last);
+      }
+    }
+    if (!mounted) return;
+    final live = _board;
+    if (live == null) return;
+    final changes = [
+      for (final MapEntry(key: id, value: (w, h)) in size.entries)
+        if (live.node(id) case final n?)
+          if ((clampH(h) - n.h).abs() > 2 || w != n.w) {'id': id, 'w': w, 'h': clampH(h)},
+    ];
+    if (changes.isEmpty) return;
+    _ws.mutate(label: label, (p) {
+      p.updateBoardNodes(widget.boardId, changes);
+      if (tidy) p.tidyBoard(widget.boardId);
+    });
+  }
+
+  /// Draws the cards of [jobs] unseen, each at its width and in full, and
+  /// returns the height each needs, by job key.
+  Future<Map<String, double>> _measure(Map<String, (BoardNode, double)> jobs) async {
+    final views = {
+      for (final MapEntry(key: key, value: (n, w)) in jobs.entries)
+        key: BoardNode(id: key, type: n.type, artifact: n.artifact, w: w, h: n.h, color: n.color),
+    };
+    for (final key in views.keys) {
+      contentHeights.remove(key);
+    }
+    setState(() => _measuring = views);
+    await WidgetsBinding.instance.endOfFrame;
+    if (mounted) setState(() => _measuring = const {});
+    return {
+      for (final MapEntry(key: key, value: n) in views.entries)
+        if (contentHeights.remove(key) case final m? when m.width == n.w) key: m.height,
+    };
+  }
+
+  void fitSelection() => fitCards(_selected.toList());
+
+  /// Group [f] drawn as a tile: its name and what it holds.
+  Widget _tile(Board board, BoardNode f, Workspace ws, {required bool text}) {
+    final scheme = Theme.of(context).colorScheme;
+    final tint = _frameTint(board, f) ?? scheme.outline;
+    var cards = 0, open = 0, decided = 0;
+    for (final n in board.inside(f)) {
+      if (n.type == BoardNodeType.frame) continue;
+      cards++;
+      final a = ws.project.artifact(n.artifact ?? '');
+      if (a == null) continue;
+      if (a.isOpenQuestion) open++;
+      if (a.isA(ProjectSchema.idea) && a.status == ProjectSchema.decided) decided++;
+    }
+    if (!text) {
+      return DecoratedBox(
+        decoration: BoxDecoration(
+          color: tint.withValues(alpha: 0.30),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: tint.withValues(alpha: 0.9), width: 2),
+        ),
+      );
+    }
+    final r = _screenRect(f);
+    final title = (f.text ?? '').trim().isEmpty ? 'Untitled group' : f.text!.trim();
+    // As large as fits: the longest word on one line, the title in about
+    // three.
+    final longest = title.split(RegExp(r'\s+')).map((w) => w.length).reduce(math.max);
+    final size = [
+      22.0,
+      (r.width - 16) / (longest * 0.62 + 0.5),
+      (r.width - 16) * 3 / (title.length * 0.6 + 2),
+      r.height / 4,
+    ].reduce(math.min).clamp(9.0, 22.0);
+    // Too small a tile for its longest word: the title spills past its
+    // sides rather than break a word.
+    final needed = longest * 0.62 * size + 16;
+    return OverflowBox(
+      maxWidth: math.max(r.width, needed),
+      maxHeight: double.infinity,
+      child: Padding(
+        padding: const EdgeInsets.all(8),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              title,
+              textAlign: TextAlign.center,
+              maxLines: 3,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: size,
+                height: 1.15,
+                fontWeight: FontWeight.w700,
+                color: Color.lerp(tint, scheme.onSurface, 0.55),
+                shadows: [
+                  Shadow(color: scheme.surface, blurRadius: 6),
+                  Shadow(color: scheme.surface, blurRadius: 3),
+                ],
+              ),
+            ),
+            if (r.height > size * 3)
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Text(
+                  ['$cards cards', if (open > 0) '$open open', if (decided > 0) '$decided decided'].join(' · '),
+                  textAlign: TextAlign.center,
+                  maxLines: 2,
+                  style: TextStyle(
+                    fontSize: math.max(10, size * 0.6),
+                    color: scheme.onSurfaceVariant,
+                    shadows: [Shadow(color: scheme.surface, blurRadius: 4)],
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// The full title of the card under the mouse, above it, when the card
+  /// is too small to read.
+  Widget? _hoverTip(Board board, Workspace ws) {
+    final h = _hovered == null ? null : board.node(_hovered!);
+    if (h == null || CardDetail.of(h.w * _zoom, h.h * _zoom) == CardDetail.full) return null;
+    final a = ws.project.artifact(h.artifact ?? '');
+    if (a == null) return null;
+    final r = _screenRect(h);
+    return Positioned(
+      left: r.left,
+      bottom: _size.height - r.top + 4,
+      child: IgnorePointer(child: CardTitleTip(artifact: a)),
+    );
+  }
+
+  /// Turns the selected rectangles into frames (see Project.shapesToFrames).
+  void rectanglesToFrames() {
+    final ids = _selected.toList();
+    final frames = _ws.mutate(label: 'Turn into frames', (p) => p.shapesToFrames(widget.boardId, ids));
+    if (frames == null || frames.isEmpty) return;
+    setState(() {
+      _selected.clear();
+      if (frames.length == 1) _selected.add(frames.single.id);
+    });
+    widget.onStateChanged?.call();
+  }
+
+  /// Spreads apart whatever overlaps on the board.
+  void tidy() {
+    final moved = _ws.mutate(label: 'Tidy up', (p) => p.tidyBoard(widget.boardId));
+    if (!mounted) return;
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      SnackBar(content: Text(moved == null || moved == 0 ? 'Nothing overlaps.' : 'Moved $moved items apart.')),
+    );
+  }
+
+  /// Lays the board, or frame [frameId] alone, out by its connectors.
+  void arrangeByLinks([String? frameId]) {
+    final moved = _ws.mutate(
+      label: 'Arrange by connections',
+      (p) => p.arrangeByLinks(widget.boardId, frameId: frameId),
+    );
+    if (!mounted) return;
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      SnackBar(
+        content: Text(moved == null || moved == 0 ? 'Already arranged.' : 'Moved $moved items. Ctrl+Z puts them back.'),
+      ),
+    );
   }
 
   void deleteSelection() {
@@ -398,8 +883,11 @@ class BoardCanvasState extends State<BoardCanvas> {
         _focusedNested = node.id;
         _selected.clear();
       });
-    } else {
+    } else if (a.kind == ArtifactKind.board || a.kind == ArtifactKind.folder) {
       _ws.open(a.id);
+    } else {
+      // Read or edit it over the board, and click outside to come back.
+      showArtifactWindow(context, a.id);
     }
   }
 
@@ -417,10 +905,7 @@ class BoardCanvasState extends State<BoardCanvas> {
     _pendingViews[nodeId] = view;
     _board?.node(nodeId)?.view = view;
     _nestedViewSave?.cancel();
-    _nestedViewSave = Timer(
-      const Duration(milliseconds: 600),
-      () => _saveView(nodeId),
-    );
+    _nestedViewSave = Timer(const Duration(milliseconds: 600), () => _saveView(nodeId));
   }
 
   /// Saves only a nested board's viewport (no geometry from a stale copy).
@@ -484,24 +969,34 @@ class BoardCanvasState extends State<BoardCanvas> {
           if (threads > 0) item('comments', Icons.mode_comment_outlined, 'Show its comments ($threads)'),
           const PopupMenuDivider(),
           item('tag', Icons.sell_outlined, 'Add a tag…'),
-          for (final t in const [BuiltInTag.question, BuiltInTag.parked, BuiltInTag.decided, BuiltInTag.dropped])
-            item(
-              'toggle:$t',
-              builtInTagIcon(t)!,
-              a.hasTag(t) ? 'Remove #$t' : 'Tag #$t',
-              color: builtInTagColors[t],
-            ),
+          for (final m in statusMoves(_ws.project.schema, a))
+            item(m.value, statusMoveIcon(m), m.label, color: statusMoveColor(m, Theme.of(context).colorScheme)),
           const PopupMenuDivider(),
           item('remove', Icons.delete_outline_rounded, 'Remove from board'),
         ] else if (node != null) ...[
+          if (node.type == BoardNodeType.shape && (node.shape ?? 'rect') == 'rect')
+            item('toFrame', Icons.crop_free_rounded, 'Turn into a frame'),
           item('pin', Icons.add_comment_outlined, 'Comment here'),
-          item('edit', Icons.edit_outlined, 'Edit text'),
+          item('edit', Icons.edit_outlined, node.type == BoardNodeType.frame ? 'Rename' : 'Edit text'),
+          if (node.type == BoardNodeType.frame && (node.members?.isNotEmpty ?? false))
+            item('linksFrame', Icons.hub_outlined, 'Arrange by connections'),
           const PopupMenuDivider(),
           item('remove', Icons.delete_outline_rounded, 'Remove from board'),
         ] else ...[
           item('pinPoint', Icons.add_comment_outlined, 'Comment here'),
           item('document', Icons.note_add_outlined, 'New document here'),
           item('sticky', Icons.sticky_note_2_outlined, 'Sticky note here'),
+          item('frame', Icons.crop_free_rounded, 'Frame here'),
+          const PopupMenuDivider(),
+          item('tidy', Icons.auto_awesome_mosaic_outlined, 'Tidy up: spread out what overlaps'),
+          item('links', Icons.hub_outlined, 'Arrange by connections: linked cards side by side'),
+          item('fitAll', Icons.height_rounded, 'Fit every card to its text'),
+          if (_board?.foldAnswered ?? false)
+            item('unfold', Icons.unfold_more_rounded, 'Show answered questions as cards')
+          else
+            item('fold', Icons.unfold_less_rounded, 'Fold answered questions into their answers'),
+          if (_board?.nodes.any((n) => n.type == BoardNodeType.shape && (n.shape ?? 'rect') == 'rect') ?? false)
+            item('allToFrames', Icons.crop_free_rounded, 'Turn every rectangle into a frame'),
         ],
       ],
     );
@@ -521,12 +1016,8 @@ class BoardCanvasState extends State<BoardCanvas> {
         if (tag != null) {
           _ws.mutate(label: 'Tag', (p) => p.updateArtifact(a.id, tags: [...a.tags, tag]));
         }
-      case final String c when c.startsWith('toggle:'):
-        final tag = c.substring(7);
-        _ws.mutate(
-          label: 'Tag',
-          (p) => p.updateArtifact(a!.id, tags: a.hasTag(tag) ? ([...a.tags]..remove(tag)) : [...a.tags, tag]),
-        );
+      case final String c when a != null && applyStatusMove(_ws, a.id, c):
+        break;
       case 'remove':
         deleteSelection();
       case 'pin':
@@ -541,6 +1032,46 @@ class BoardCanvasState extends State<BoardCanvas> {
       case 'sticky':
         _tool = BoardTool.sticky;
         await _createWithTool(world);
+      case 'frame':
+        final placed = place([BoardNode(id: '', type: BoardNodeType.frame, w: 900, h: 600, text: '')], world: world);
+        if (placed.isNotEmpty) setState(() => _editing = placed.first.id);
+      case 'tidy':
+        tidy();
+      case 'links':
+        arrangeByLinks();
+      case 'fold' || 'unfold':
+        final fold = choice == 'fold';
+        final n = _ws.mutate(
+          label: fold ? 'Fold answered questions' : 'Show answered questions',
+          (p) => p.foldAnswered(widget.boardId, fold),
+        );
+        if (mounted) {
+          ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+            SnackBar(
+              content: Text(
+                fold
+                    ? 'Answered questions now fold into the card that answers them${n == 0 ? '' : ' ($n left the board)'}. They stay in the project.'
+                    : 'Answered questions show as cards${n == 0 ? '' : ' ($n came back)'}.',
+              ),
+            ),
+          );
+        }
+      case 'linksFrame':
+        arrangeByLinks(node!.id);
+      case 'fitAll':
+        fitCards([for (final n in _board?.nodes ?? const <BoardNode>[]) n.id], label: 'Fit every card');
+      case 'toFrame':
+        rectanglesToFrames();
+      case 'allToFrames':
+        setState(() {
+          _selected
+            ..clear()
+            ..addAll([
+              for (final n in _board?.nodes ?? const <BoardNode>[])
+                if (n.type == BoardNodeType.shape) n.id,
+            ]);
+        });
+        rectanglesToFrames();
     }
   }
 
@@ -552,7 +1083,7 @@ class BoardCanvasState extends State<BoardCanvas> {
     if (about == null) return;
     final q = await createFlow(
       context,
-      idea: BuiltInTag.question,
+      idea: ProjectSchema.question,
       about: about.id,
       parent: defaultPlace(ws.project, about),
     );
@@ -702,7 +1233,8 @@ class BoardCanvasState extends State<BoardCanvas> {
     }
     if (_focusedNested != null) _exitNested();
 
-    final isDouble = _lastDownTime != null &&
+    final isDouble =
+        _lastDownTime != null &&
         e.timeStamp - _lastDownTime! < const Duration(milliseconds: 380) &&
         (local - _lastDownPos!).distance < 6;
     _lastDownTime = isDouble ? null : e.timeStamp;
@@ -714,6 +1246,14 @@ class BoardCanvasState extends State<BoardCanvas> {
       _drag = _Drag.pan;
       return;
     }
+    // The group tool: drag around cards to group them, or click for an
+    // empty group.
+    if (_tool == BoardTool.frame) {
+      _drag = _Drag.frame;
+      _marqueeStart = local;
+      setState(() => _marquee = Rect.fromPoints(local, local));
+      return;
+    }
     if (_tool != BoardTool.select) {
       _createWithTool(world);
       return;
@@ -721,7 +1261,7 @@ class BoardCanvasState extends State<BoardCanvas> {
 
     if (_selected.length == 1) {
       final n = board.node(_selected.first);
-      if (n != null) {
+      if (n != null && !_fitted(n)) {
         final r = _screenRect(n);
         if (OverlayPainter.resizeHandle(r).contains(local)) {
           _drag = _Drag.resize;
@@ -741,7 +1281,11 @@ class BoardCanvasState extends State<BoardCanvas> {
     final node = _hitNode(world);
     if (node != null) {
       if (isDouble) {
-        _activate(node);
+        if (_tiles.contains(node.id)) {
+          showRect(_worldRect(node));
+        } else {
+          _activate(node);
+        }
         return;
       }
       setState(() {
@@ -756,11 +1300,13 @@ class BoardCanvasState extends State<BoardCanvas> {
       });
       _drag = _Drag.move;
       _dragStart = world;
+      // A frame carries what it holds.
+      final moving = _withContents(board.nodes.where((n) => _selected.contains(n.id)));
       _origin
         ..clear()
         ..addAll({
           for (final n in board.nodes)
-            if (_selected.contains(n.id)) n.id: Offset(n.x, n.y),
+            if (moving.contains(n.id)) n.id: Offset(n.x, n.y),
         });
       widget.onStateChanged?.call();
       return;
@@ -817,6 +1363,7 @@ class BoardCanvasState extends State<BoardCanvas> {
                 ..y = (o.dy + delta.dy).roundToDouble();
             }
           }
+          _dropFrame = _frameUnder(board);
         });
       case _Drag.resize:
         final n = board.node(_selected.first);
@@ -833,6 +1380,8 @@ class BoardCanvasState extends State<BoardCanvas> {
           _connectTo = e.localPosition;
           _connectTarget = _hitNode(world, except: _connectFrom)?.id;
         });
+      case _Drag.frame:
+        setState(() => _marquee = Rect.fromPoints(_marqueeStart!, e.localPosition));
       case _Drag.marquee:
         final rect = Rect.fromPoints(_marqueeStart!, e.localPosition);
         setState(() {
@@ -841,7 +1390,11 @@ class BoardCanvasState extends State<BoardCanvas> {
             ..clear()
             ..addAll([
               for (final n in board.nodes)
-                if (rect.overlaps(_screenRect(n))) n.id,
+                if (!_tileOf.containsKey(n.id) &&
+                    (n.type == BoardNodeType.frame
+                        ? rect.contains(_screenRect(n).topLeft) && rect.contains(_screenRect(n).bottomRight)
+                        : rect.overlaps(_screenRect(n))))
+                  n.id,
             ]);
         });
       case _Drag.none:
@@ -854,7 +1407,10 @@ class BoardCanvasState extends State<BoardCanvas> {
     _drag = _Drag.none;
     switch (drag) {
       case _Drag.move:
-        if (_dragMoved) _save(nodes: _origin.keys.toList(), label: 'Move on board');
+        setState(() => _dropFrame = null);
+        // The dragged nodes (not what frames carry) join the frame they are
+        // dropped on, or leave theirs.
+        if (_dragMoved) _save(nodes: _origin.keys.toList(), regroup: _selected.toList(), label: 'Move on board');
       case _Drag.resize:
         if (_dragMoved) _save(nodes: _selected.toList(), label: 'Resize');
       case _Drag.pan:
@@ -875,9 +1431,59 @@ class BoardCanvasState extends State<BoardCanvas> {
       case _Drag.marquee:
         setState(() => _marquee = null);
         widget.onStateChanged?.call();
+      case _Drag.frame:
+        final drawn = _marquee;
+        setState(() => _marquee = null);
+        tool = BoardTool.select;
+        if (drawn != null) _drawFrame(drawn);
       case _Drag.none:
         break;
     }
+  }
+
+  /// Makes a group from a rectangle drawn on screen with the group tool:
+  /// around the nodes that lie in it (those not in a group that does too),
+  /// or, around nothing, an empty group that size (a click: a default one
+  /// there). Then its title is edited.
+  void _drawFrame(Rect screen) {
+    final board = _board;
+    if (board == null) return;
+    final area = Rect.fromPoints(_toWorld(screen.topLeft), _toWorld(screen.bottomRight));
+    final inside = [
+      for (final n in board.nodes)
+        if (area.contains(Offset(Board.anchorOf(n).$1, Board.anchorOf(n).$2)) &&
+            (n.type != BoardNodeType.frame || area.contains(_worldRect(n).bottomRight)))
+          n,
+    ];
+    final ids = {for (final n in inside) n.id};
+    final top = [
+      for (final n in inside)
+        if (!board.framesOf(n).any((f) => ids.contains(f.id))) n.id,
+    ];
+    BoardNode? frame;
+    if (top.isNotEmpty) {
+      frame = _ws.mutate(label: 'Group', (p) => p.frameNodes(widget.boardId, top, title: ''));
+    } else {
+      final small = screen.width < 12 && screen.height < 12;
+      final placed = place([
+        BoardNode(
+          id: '',
+          type: BoardNodeType.frame,
+          w: small ? 900 : math.max(200, area.width).roundToDouble(),
+          h: small ? 600 : math.max(160, area.height).roundToDouble(),
+          text: '',
+        ),
+      ], world: area.center);
+      frame = placed.firstOrNull;
+    }
+    if (frame == null) return;
+    setState(() {
+      _selected
+        ..clear()
+        ..add(frame!.id);
+      _editing = frame.id;
+    });
+    widget.onStateChanged?.call();
   }
 
   void _onHover(PointerHoverEvent e) {
@@ -886,7 +1492,7 @@ class BoardCanvasState extends State<BoardCanvas> {
       cursor = SystemMouseCursors.precise;
     } else if (_selected.length == 1) {
       final n = _board?.node(_selected.first);
-      if (n != null) {
+      if (n != null && !_fitted(n)) {
         final r = _screenRect(n);
         if (OverlayPainter.resizeHandle(r).contains(e.localPosition)) {
           cursor = SystemMouseCursors.resizeDownRight;
@@ -896,6 +1502,9 @@ class BoardCanvasState extends State<BoardCanvas> {
       }
     }
     if (cursor != _cursor) setState(() => _cursor = cursor);
+    final over = _tool == BoardTool.select && _drag == _Drag.none ? _hitNode(_toWorld(e.localPosition)) : null;
+    final hovered = over?.type == BoardNodeType.artifact ? over!.id : null;
+    if (hovered != _hovered) setState(() => _hovered = hovered);
   }
 
   void _onSignal(PointerSignalEvent e) {
@@ -933,6 +1542,13 @@ class BoardCanvasState extends State<BoardCanvas> {
       }
       return KeyEventResult.handled;
     }
+    if (key == LogicalKeyboardKey.keyG && HardwareKeyboard.instance.isControlPressed && _selected.isNotEmpty) {
+      frameSelection();
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.keyF && !HardwareKeyboard.instance.isControlPressed && followLink(back: HardwareKeyboard.instance.isShiftPressed)) {
+      return KeyEventResult.handled;
+    }
     if (key == LogicalKeyboardKey.keyA && HardwareKeyboard.instance.isControlPressed) {
       setState(() => _selected.addAll(_board?.nodes.map((n) => n.id) ?? const []));
       return KeyEventResult.handled;
@@ -949,7 +1565,9 @@ class BoardCanvasState extends State<BoardCanvas> {
     _reload(ws);
     final board = _board;
     if (board == null) {
-      return Center(child: Text('Whiteboard unavailable', style: TextStyle(color: scheme.onSurfaceVariant)));
+      return Center(
+        child: Text('Whiteboard unavailable', style: TextStyle(color: scheme.onSurfaceVariant)),
+      );
     }
 
     return LayoutBuilder(
@@ -957,7 +1575,14 @@ class BoardCanvasState extends State<BoardCanvas> {
         _size = constraints.biggest;
         _initView(ws);
         final visible = (Offset.zero & _size).inflate(200);
+        _computeTiles(board);
         final single = _selected.length == 1 ? board.node(_selected.first) : null;
+        final ancestors = {...widget.ancestors, widget.boardId};
+        Widget node(BoardNode n) => Positioned.fromRect(
+          key: ValueKey(n.id),
+          rect: _screenRect(n),
+          child: FittedBox(fit: BoxFit.fill, child: _nodeView(n, single, ws, ancestors)),
+        );
 
         final canvas = Stack(
           clipBehavior: Clip.hardEdge,
@@ -967,6 +1592,17 @@ class BoardCanvasState extends State<BoardCanvas> {
                 painter: GridPainter(pan: _pan, zoom: _zoom, color: scheme.outlineVariant),
               ),
             ),
+            // Frames under the connectors, cards over them; zoomed out,
+            // groups as tiles, their contents hidden.
+            for (final n in board.nodes)
+              if (n.type == BoardNodeType.frame && !_tileOf.containsKey(n.id) && _screenRect(n).overlaps(visible))
+                _tiles.contains(n.id)
+                    ? Positioned.fromRect(
+                        key: ValueKey('tile-${n.id}'),
+                        rect: _screenRect(n),
+                        child: IgnorePointer(child: _tile(board, n, ws, text: false)),
+                      )
+                    : node(n),
             Positioned.fill(
               child: CustomPaint(
                 painter: EdgePainter(
@@ -981,36 +1617,55 @@ class BoardCanvasState extends State<BoardCanvas> {
               ),
             ),
             for (final n in board.nodes)
-              if (_screenRect(n).overlaps(visible))
-                Positioned.fromRect(
-                  key: ValueKey(n.id),
-                  rect: _screenRect(n),
-                  child: FittedBox(
-                    fit: BoxFit.fill,
-                    child: SizedBox(
-                      width: n.w,
-                      height: n.h,
-                      child: IgnorePointer(
-                        // A card with block handles takes presses on them.
-                        ignoring: _editing != n.id && _focusedNested != n.id && !_handlesOn(n, single, ws),
-                        child: BoardNodeView(
-                          node: n,
-                          zoom: _zoom,
-                          depth: widget.depth,
-                          ancestors: {...widget.ancestors, widget.boardId},
-                          editing: _editing == n.id,
-                          onCommitText: (text) => _commitText(n, text),
-                          onCancelEdit: () => setState(() => _editing = null),
-                          nestedFocused: _focusedNested == n.id,
-                          onNestedViewChanged: (v) => _nestedViewChanged(n.id, v),
-                          onExitNested: _exitNested,
-                          blockHandles: _handlesOn(n, single, ws),
-                          onBlockPointerDown: () => _blockPress = true,
-                        ),
-                      ),
+              if (n.type != BoardNodeType.frame && !_tileOf.containsKey(n.id) && _screenRect(n).overlaps(visible))
+                node(n),
+            for (final n in board.nodes)
+              if (n.type == BoardNodeType.frame &&
+                  _editing != n.id &&
+                  !_tiles.contains(n.id) &&
+                  !_tileOf.containsKey(n.id) &&
+                  _screenRect(n).overlaps(visible))
+                () {
+                  final label = _frameLabel(n);
+                  return Positioned.fromRect(
+                    key: ValueKey('label-${n.id}'),
+                    rect: label.rect,
+                    child: IgnorePointer(
+                      child: FrameLabel(node: n, size: label.size, tint: _frameTint(board, n)),
                     ),
+                  );
+                }(),
+            for (final id in _tiles)
+              if (board.node(id) case final n? when _screenRect(n).overlaps(visible))
+                Positioned.fromRect(
+                  key: ValueKey('tile-text-$id'),
+                  rect: _screenRect(n),
+                  child: IgnorePointer(child: _tile(board, n, ws, text: true)),
+                ),
+            ?_hoverTip(board, ws),
+            // Cards measured unseen, in full (see fitCards).
+            for (final n in _measuring.values)
+              Positioned(
+                key: ValueKey('measure-${n.id}'),
+                left: 0,
+                top: 0,
+                width: n.w,
+                height: n.h,
+                child: Offstage(
+                  child: BoardNodeView(
+                    node: n,
+                    detail: CardDetail.full,
+                    depth: widget.depth,
+                    ancestors: ancestors,
+                    editing: false,
+                    onCommitText: (_) {},
+                    onCancelEdit: () {},
+                    nestedFocused: false,
+                    onNestedViewChanged: (_) {},
+                    onExitNested: () {},
                   ),
                 ),
+              ),
             Positioned.fill(
               child: IgnorePointer(
                 child: CustomPaint(
@@ -1019,7 +1674,7 @@ class BoardCanvasState extends State<BoardCanvas> {
                       for (final n in board.nodes)
                         if (_selected.contains(n.id)) _screenRect(n),
                     ],
-                    handlesFor: single == null || !widget.interactive || _editing != null
+                    handlesFor: single == null || !widget.interactive || _editing != null || _fitted(single)
                         ? null
                         : _screenRect(single),
                     marquee: _marquee,
@@ -1027,7 +1682,9 @@ class BoardCanvasState extends State<BoardCanvas> {
                         ? null
                         : _screenRect(board.node(_connectFrom!)!).center,
                     connectTo: _connectTo,
-                    connectTarget: _connectTarget == null || board.node(_connectTarget!) == null
+                    connectTarget: _dropFrame != null && board.node(_dropFrame!) != null
+                        ? _screenRect(board.node(_dropFrame!)!)
+                        : _connectTarget == null || board.node(_connectTarget!) == null
                         ? null
                         : _screenRect(board.node(_connectTarget!)!),
                     color: scheme.primary,
@@ -1060,6 +1717,9 @@ class BoardCanvasState extends State<BoardCanvas> {
             onPointerSignal: _onSignal,
             onPointerPanZoomUpdate: _onPanZoom,
             child: MouseRegion(
+              onExit: (_) {
+                if (_hovered != null) setState(() => _hovered = null);
+              },
               cursor: _drag == _Drag.pan ? SystemMouseCursors.grabbing : _cursor,
               child: ColoredBox(color: Colors.transparent, child: canvas),
             ),
@@ -1096,12 +1756,7 @@ class BoardCanvasState extends State<BoardCanvas> {
                   ),
                 if (widget.depth == 0) ..._pins(board, scheme),
                 ..._selectionBar(scheme),
-                if (widget.depth > 0)
-                  Positioned(
-                    right: 8,
-                    top: 8,
-                    child: _NestedBadge(onExit: widget.onExit),
-                  ),
+                if (widget.depth > 0) Positioned(right: 8, top: 8, child: _NestedBadge(onExit: widget.onExit)),
               ],
             ),
           ),
@@ -1109,6 +1764,64 @@ class BoardCanvasState extends State<BoardCanvas> {
       },
     );
   }
+
+  /// The scaled content of node [n]. The same widget is handed back while
+  /// nothing it shows has changed, so panning and zooming only move and
+  /// scale cards instead of rebuilding them (the card still rebuilds when
+  /// the project changes, through the workspace it listens to). Each card
+  /// paints into its own layer, so moving one does not repaint the rest.
+  Widget _nodeView(BoardNode n, BoardNode? single, Workspace ws, Set<String> ancestors) {
+    final handles = _handlesOn(n, single, ws);
+    final key0 = CardDetail.of(n.w * _zoom, n.h * _zoom);
+    final key = (
+      n,
+      n.w,
+      n.h,
+      n.text,
+      n.color,
+      n.shape,
+      key0,
+      _editing == n.id,
+      _focusedNested == n.id,
+      handles,
+      ancestors.length,
+      n.type == BoardNodeType.frame || key0 == CardDetail.title ? readableSize(_zoom) : 0.0,
+      n.type == BoardNodeType.frame ? _frameTint(_board!, n) : null,
+    );
+    final cached = _nodeViews[n.id];
+    if (cached != null && cached.$1 == key) return cached.$2;
+    final view = RepaintBoundary(
+      child: SizedBox(
+        width: n.w,
+        height: n.h,
+        child: HoverOnly(
+          // A card with block handles takes presses on them; the others
+          // only hover (tag descriptions), presses being the canvas's.
+          enabled: _editing != n.id && _focusedNested != n.id && !handles,
+          child: BoardNodeView(
+            node: n,
+            detail: key.$7,
+            readable: key.$12,
+            frameTint: key.$13,
+            depth: widget.depth,
+            ancestors: ancestors,
+            editing: _editing == n.id,
+            onCommitText: (text) => _commitText(n, text),
+            onCancelEdit: () => setState(() => _editing = null),
+            nestedFocused: _focusedNested == n.id,
+            onNestedViewChanged: (v) => _nestedViewChanged(n.id, v),
+            onExitNested: _exitNested,
+            blockHandles: handles,
+            onBlockPointerDown: () => _blockPress = true,
+          ),
+        ),
+      ),
+    );
+    _nodeViews[n.id] = (key, view);
+    return view;
+  }
+
+  final _nodeViews = <String, (Object, Widget)>{};
 
   /// Whether node [n] shows drag handles on its blocks: a document card,
   /// selected on its own, on an interactive top-level board.
@@ -1154,18 +1867,54 @@ class BoardCanvasState extends State<BoardCanvas> {
             ),
           );
         }
-        children.add(_BarButton(icon: Icons.label_outline_rounded, tooltip: 'Label', onPressed: () => _editEdgeLabel(edge)));
+        children.add(
+          _BarButton(icon: Icons.label_outline_rounded, tooltip: 'Label', onPressed: () => _editEdgeLabel(edge)),
+        );
       }
     } else if (_selected.isNotEmpty && _drag == _Drag.none && _editing == null) {
       anchor = _selectionBounds();
       final nodes = board.nodes.where((n) => _selected.contains(n.id)).toList();
       final cards = nodes.every((n) => n.type == BoardNodeType.artifact);
-      final colorable = cards || nodes.every((n) => n.type == BoardNodeType.sticky || n.type == BoardNodeType.shape);
+      final colorable =
+          cards ||
+          nodes.every(
+            (n) => n.type == BoardNodeType.sticky || n.type == BoardNodeType.shape || n.type == BoardNodeType.frame,
+          );
+      final oneFrame = nodes.length == 1 && nodes.first.type == BoardNodeType.frame;
+      if (nodes.length > 1 || oneFrame) {
+        children.add(
+          _BarButton(
+            icon: Icons.grid_view_rounded,
+            tooltip: oneFrame ? 'Arrange what it holds in a grid' : 'Arrange in a grid',
+            onPressed: arrangeSelection,
+          ),
+        );
+      }
+      if (oneFrame && (nodes.first.members?.isNotEmpty ?? false)) {
+        children.add(
+          _BarButton(
+            icon: Icons.hub_outlined,
+            tooltip: 'Arrange by connections',
+            onPressed: () => arrangeByLinks(nodes.first.id),
+          ),
+        );
+      }
+      if (!oneFrame) {
+        children.add(_BarButton(icon: Icons.crop_free_rounded, tooltip: 'Frame (Ctrl+G)', onPressed: frameSelection));
+      }
+      if (nodes.any((n) => n.type == BoardNodeType.shape && (n.shape ?? 'rect') == 'rect')) {
+        children.add(
+          _BarButton(icon: Icons.select_all_rounded, tooltip: 'Turn into a frame', onPressed: rectanglesToFrames),
+        );
+      }
+      if (nodes.any((n) => _ws.project.artifact(n.artifact ?? '')?.kind == ArtifactKind.document)) {
+        children.add(_BarButton(icon: Icons.height_rounded, tooltip: 'Fit to content', onPressed: fitSelection));
+      }
       if (cards) {
         children.add(
           _BarButton(
             icon: Icons.format_color_reset_outlined,
-            tooltip: 'Colour from the first tag',
+            tooltip: 'Colour from its tags',
             selected: nodes.every((n) => n.color == null),
             onPressed: () {
               for (final n in nodes) {
@@ -1196,7 +1945,10 @@ class BoardCanvasState extends State<BoardCanvas> {
                   decoration: BoxDecoration(
                     color: entry.value,
                     shape: BoxShape.circle,
-                    border: Border.all(color: scheme.outline, width: nodes.every((n) => n.color == entry.key) ? 2 : 0.5),
+                    border: Border.all(
+                      color: scheme.outline,
+                      width: nodes.every((n) => n.color == entry.key) ? 2 : 0.5,
+                    ),
                   ),
                 ),
               ),
@@ -1227,16 +1979,40 @@ class BoardCanvasState extends State<BoardCanvas> {
       if (nodes.length == 1 && nodes.first.type == BoardNodeType.artifact) {
         final a = _ws.project.artifact(nodes.first.artifact ?? '');
         if (a != null && a.kind == ArtifactKind.board && widget.depth < 3) {
-          children.add(_BarButton(icon: Icons.zoom_in_map_rounded, tooltip: 'Enter board (double-click)', onPressed: () => enterNested(nodes.first.id)));
+          children.add(
+            _BarButton(
+              icon: Icons.zoom_in_map_rounded,
+              tooltip: 'Enter board (double-click)',
+              onPressed: () => enterNested(nodes.first.id),
+            ),
+          );
         }
         if (a != null) {
           children.add(_BarButton(icon: Icons.open_in_new_rounded, tooltip: 'Open', onPressed: () => _ws.open(a.id)));
-          children.add(_BarButton(icon: Icons.help_outline_rounded, tooltip: 'Ask a question about it', onPressed: () => _askAbout(nodes.first)));
-          children.add(_BarButton(icon: Icons.add_comment_outlined, tooltip: 'Comment on it', onPressed: () => commentDialog(context, a)));
+          children.add(
+            _BarButton(
+              icon: Icons.help_outline_rounded,
+              tooltip: 'Ask a question about it',
+              onPressed: () => _askAbout(nodes.first),
+            ),
+          );
+          children.add(
+            _BarButton(
+              icon: Icons.add_comment_outlined,
+              tooltip: 'Comment on it',
+              onPressed: () => commentDialog(context, a),
+            ),
+          );
         }
       }
       if (nodes.length == 1 && nodes.first.type != BoardNodeType.artifact) {
-        children.add(_BarButton(icon: Icons.edit_outlined, tooltip: 'Edit text (double-click)', onPressed: () => _activate(nodes.first)));
+        children.add(
+          _BarButton(
+            icon: Icons.edit_outlined,
+            tooltip: 'Edit text (double-click)',
+            onPressed: () => _activate(nodes.first),
+          ),
+        );
         children.add(
           _BarButton(
             icon: Icons.add_comment_outlined,
@@ -1247,7 +2023,9 @@ class BoardCanvasState extends State<BoardCanvas> {
       }
     }
     if (anchor == null) return const [];
-    children.add(_BarButton(icon: Icons.delete_outline_rounded, tooltip: 'Remove from board (Del)', onPressed: deleteSelection));
+    children.add(
+      _BarButton(icon: Icons.delete_outline_rounded, tooltip: 'Remove from board (Del)', onPressed: deleteSelection),
+    );
 
     const barHeight = 40.0;
     // Above the selection, clear of the tool palette; below it when there
@@ -1264,7 +2042,10 @@ class BoardCanvasState extends State<BoardCanvas> {
         right: 0,
         child: Center(
           child: Transform.translate(
-            offset: Offset((anchor.center.dx - _size.width / 2).clamp(-_size.width / 2 + 160, _size.width / 2 - 160), 0),
+            offset: Offset(
+              (anchor.center.dx - _size.width / 2).clamp(-_size.width / 2 + 160, _size.width / 2 - 160),
+              0,
+            ),
             child: Material(
               elevation: 3,
               color: scheme.surfaceContainerLowest,

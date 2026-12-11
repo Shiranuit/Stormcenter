@@ -1,12 +1,15 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:path/path.dart' as p;
 import 'package:yaml/yaml.dart';
 
 import 'board.dart';
+import 'card_size.dart';
+import 'schema.dart';
 import 'frontmatter.dart';
 import 'ids.dart';
 import 'journal.dart';
@@ -38,8 +41,11 @@ class ChangeSet {
   /// Whether the tag colours ([Project.tagsFile]) changed.
   bool tags = false;
 
+  /// Whether the types and fields ([Project.fieldsFile]) changed.
+  bool schema = false;
+
   bool get isEmpty =>
-      artifacts.isEmpty && relations.isEmpty && threads.isEmpty && !tags;
+      artifacts.isEmpty && relations.isEmpty && threads.isEmpty && !tags && !schema;
 }
 
 class SearchHit {
@@ -140,8 +146,8 @@ class Project {
         ).listSync().whereType<File>())
           if (!p.basename(f.path).contains('.tmp-'))
             f.path: f.readAsBytesSync(),
-    if (File(p.join(root, tagsFile)).existsSync())
-      p.join(root, tagsFile): File(p.join(root, tagsFile)).readAsBytesSync(),
+    for (final name in [tagsFile, fieldsFile])
+      if (File(p.join(root, name)).existsSync()) p.join(root, name): File(p.join(root, name)).readAsBytesSync(),
   };
 
   /// Records everything that changed since [before] (typically another
@@ -249,20 +255,201 @@ class Project {
       ..artifacts.addAll(_items.refresh(problems))
       ..relations.addAll(_relations.refresh(problems))
       ..threads.addAll(_threads.refresh(problems))
-      ..tags = _refreshTags();
+      ..tags = _refreshTags()
+      ..schema = _refreshSchema();
+  }
+
+  // ---------------------------------------------------------------- schema
+
+  /// Types, statuses and fields (see [ProjectSchema]): `{"version": 1, "types":
+  /// {...}, "fields": {...}}`. Without it, the built-in types and no fields.
+  static const fieldsFile = 'fields.json';
+
+  ProjectSchema _schema = ProjectSchema.fromJson(null);
+  DateTime? _schemaStamp;
+
+  ProjectSchema get schema => _schema;
+
+  bool _refreshSchema() {
+    final file = File(p.join(root, fieldsFile));
+    final stamp = file.existsSync() ? file.lastModifiedSync() : null;
+    if (stamp == _schemaStamp) return false;
+    _schemaStamp = stamp;
+    var next = ProjectSchema.fromJson(null);
+    if (stamp != null) {
+      try {
+        next = ProjectSchema.fromJson((jsonDecode(file.readAsStringSync()) as Map).cast());
+      } catch (e) {
+        problems.add(Problem(file.path, 'Unreadable types and fields: $e'));
+      }
+    }
+    _schema = next;
+    return true;
+  }
+
+  void _saveSchema(ProjectSchema schema) {
+    _journalled(p.join(root, fieldsFile), _prettyJson.convert(schema.toJson()));
+    _schema = ProjectSchema.fromJson((jsonDecode(_prettyJson.convert(schema.toJson())) as Map).cast());
+    _schemaStamp = File(p.join(root, fieldsFile)).lastModifiedSync();
+  }
+
+  static final _key = RegExp(r'^[a-z][a-z0-9-]*$');
+
+  /// Adds or replaces type [type]. A built-in type replaced is changed for
+  /// this project; documents keep their status, even one the type no
+  /// longer has.
+  void defineType(TypeDef type) {
+    if (!_key.hasMatch(type.key)) throw ProjectException('A type key is lowercase words joined by -, like "lore-page"');
+    final values = {for (final s in type.statuses) s.value};
+    if (values.length != type.statuses.length) throw ProjectException('Two statuses of ${type.key} share a value');
+    if (type.initial != null && !values.contains(type.initial)) {
+      throw ProjectException('Initial status "${type.initial}" is not one of ${values.join(', ')}');
+    }
+    for (final t in type.transitions ?? const <Transition>[]) {
+      final unknown = [t.to, ...t.from].where((v) => !values.contains(v));
+      if (unknown.isNotEmpty) throw ProjectException('Transition "${t.label}" names unknown statuses: ${unknown.join(', ')}');
+    }
+    _saveSchema(ProjectSchema(types: {..._schema.types, type.key: type}, fields: _schema.fields));
+  }
+
+  /// Removes type [key] (a built-in one goes back to its default). Its
+  /// documents keep it, shown as an unknown type.
+  void removeType(String key) {
+    final types = {..._schema.types}..remove(key);
+    if (ProjectSchema.builtInTypes[key] case final t?) types[key] = t;
+    _saveSchema(ProjectSchema(types: types, fields: _schema.fields));
+  }
+
+  /// Adds or replaces field [field].
+  void defineField(FieldDef field) {
+    if (!_key.hasMatch(field.key) || ProjectSchema.reserved.contains(field.key)) {
+      throw ProjectException('"${field.key}" can\'t be a field: use lowercase words joined by -, not ${ProjectSchema.reserved.join(', ')}');
+    }
+    if (field.isChoice && field.options.isEmpty && !field.open) {
+      throw ProjectException('A choice field needs options, or to be open to new values');
+    }
+    final unknown = field.types.where((t) => !_schema.types.containsKey(t));
+    if (unknown.isNotEmpty) throw ProjectException('Unknown types: ${unknown.join(', ')}');
+    _saveSchema(ProjectSchema(types: _schema.types, fields: {..._schema.fields, field.key: field}));
+  }
+
+  /// Removes field [key]; documents keep their values, unshown.
+  void removeField(String key) =>
+      _saveSchema(ProjectSchema(types: _schema.types, fields: {..._schema.fields}..remove(key)));
+
+  /// Sets what [id] is ([type]), where it stands ([status]) and field
+  /// [values] (null removes one), checking each against the schema:
+  /// - a new type puts the document in [status], or its type's first;
+  /// - a status change must be one of the type's transitions (any, for a
+  ///   type without), and meet what the transition requires;
+  /// - each value must suit its field.
+  /// [clearType] makes the document plain again. Returns the artifact.
+  Artifact setFields(
+    String id, {
+    String? type,
+    bool clearType = false,
+    String? status,
+    Map<String, Object?> values = const {},
+  }) {
+    final a = require(id);
+    final s = _schema;
+    final newType = clearType ? null : type ?? a.type;
+    final def = s.type(newType);
+    if (newType != null && def == null) {
+      throw ProjectException('There is no type "$newType". Types: ${s.types.keys.join(', ')}');
+    }
+    String? newStatus = a.status;
+    if (newType != a.type) {
+      newStatus = status ?? def?.start;
+      if (newStatus != null && def?.status(newStatus) == null) {
+        throw ProjectException('${def?.name ?? 'A plain document'} has no status "$newStatus"');
+      }
+    } else if (status != null && status != a.status) {
+      if (def == null) throw ProjectException('"${a.title}" has no type, so no status');
+      if (def.status(status) == null) {
+        throw ProjectException('${def.name} has no status "$status": ${def.statuses.map((x) => x.value).join(', ')}');
+      }
+      final move = def.movesFrom(a.status).where((t) => t.to == status).firstOrNull;
+      if (move == null) {
+        final allowed = def.movesFrom(a.status).map((t) => t.to);
+        throw ProjectException(
+          '${def.name}: "${a.status}" can\'t become "$status"${allowed.isEmpty ? '' : '; it can become ${allowed.join(', ')}'}',
+        );
+      }
+      if (move.requires case final r?) _checkRequirement(a, r, move);
+      newStatus = status;
+    }
+    for (final e in values.entries) {
+      if (s.check(e.key, e.value, newType, exists: (x) => artifact(x) != null) case final why?) {
+        throw ProjectException(why);
+      }
+    }
+    final changedStatus = newStatus != a.status;
+    a
+      ..type = newType
+      ..status = newType == null ? null : newStatus;
+    for (final e in values.entries) {
+      e.value == null ? a.fields.remove(e.key) : a.fields[e.key] = e.value;
+    }
+    _saveArtifact(a);
+    if (changedStatus && a.isQuestion && a.status == ProjectSchema.answered) _foldEverywhere();
+    return a;
+  }
+
+  /// Moves [id] to [status] (see [setFields]).
+  Artifact setStatus(String id, String status) => setFields(id, status: status);
+
+  /// Whether [a] holds an answer: an `## Answer` section in its body, or a
+  /// document linked as answering it.
+  bool hasAnswer(Artifact a) =>
+      RegExp(r'^## Answer\s*$', multiLine: true).hasMatch(a.body) || answersTo(a.id).isNotEmpty;
+
+  void _checkRequirement(Artifact a, String requirement, Transition move) {
+    switch (requirement) {
+      case 'answer':
+        if (!hasAnswer(a)) {
+          throw ProjectException(
+            '${move.label}: "${a.title}" has no answer yet. Write it under "## Answer" in the question, '
+            'or link what answers it.',
+          );
+        }
+      default:
+        throw ProjectException('Unknown requirement "$requirement" on ${move.label}');
+    }
+  }
+
+  /// Whether [a] carries [value] in field [key]: `type`, `status`, `tags`,
+  /// or one of the project's fields (one of a list's values for a choices
+  /// field).
+  static bool carries(Artifact a, String key, String value) {
+    final v = switch (key) {
+      'type' => a.type,
+      'status' => a.status,
+      'tags' || 'tag' => a.tags,
+      _ => a.fields[key],
+    };
+    return v is List ? v.any((x) => '$x' == value) : v != null && '$v' == value;
   }
 
   // ------------------------------------------------------------------ tags
 
-  /// Tag colours, `{"version": 1, "colors": {"combat": "#d9534f"}}`. Tags
-  /// without an entry get a colour derived from their name by the app.
+  /// Tag colours and descriptions, `{"version": 1, "colors": {"combat":
+  /// "#d9534f"}, "descriptions": {"combat": "Fights and weapons"}}`. Tags
+  /// without a colour get one derived from their name by the app.
   static const tagsFile = 'tags.json';
 
   Map<String, String> _tagColors = {};
+  Map<String, String> _tagDescriptions = {};
   DateTime? _tagsStamp;
 
   /// Colours chosen for tags, as `#rrggbb`.
   Map<String, String> get tagColors => Map.unmodifiable(_tagColors);
+
+  /// Descriptions written for tags.
+  Map<String, String> get tagDescriptions => Map.unmodifiable(_tagDescriptions);
+
+  /// What [tag] means, if described.
+  String? tagDescription(String tag) => _tagDescriptions[tag];
 
   bool _refreshTags() {
     final file = File(p.join(root, tagsFile));
@@ -270,6 +457,7 @@ class Project {
     if (stamp == _tagsStamp) return false;
     _tagsStamp = stamp;
     var colors = <String, String>{};
+    var descriptions = <String, String>{};
     if (stamp != null) {
       try {
         final json = jsonDecode(file.readAsStringSync()) as Map;
@@ -278,13 +466,18 @@ class Project {
             if (e.value is String && _hexColor.hasMatch(e.value as String))
               '${e.key}': e.value as String,
         };
+        descriptions = {
+          for (final e in (json['descriptions'] as Map? ?? {}).entries)
+            if (e.value is String && (e.value as String).trim().isNotEmpty) '${e.key}': (e.value as String).trim(),
+        };
       } catch (e) {
         // Malformed JSON, or JSON of the wrong shape: keep the defaults.
         problems.add(Problem(file.path, 'Unreadable tag colours: $e'));
       }
     }
-    final changed = !_sameMap(colors, _tagColors);
+    final changed = !_sameMap(colors, _tagColors) || !_sameMap(descriptions, _tagDescriptions);
     _tagColors = colors;
+    _tagDescriptions = descriptions;
     return changed;
   }
 
@@ -320,7 +513,15 @@ class Project {
     }
     final next = Map.of(_tagColors);
     color == null ? next.remove(tag) : next[tag] = color.toLowerCase();
-    _saveTags(next);
+    _saveTags(next, _tagDescriptions);
+  }
+
+  /// Sets what [tag] means, or removes its description with null or ''.
+  void setTagDescription(String tag, String? description) {
+    final next = Map.of(_tagDescriptions);
+    final text = description?.trim() ?? '';
+    text.isEmpty ? next.remove(tag) : next[tag] = text;
+    _saveTags(_tagColors, next);
   }
 
   /// Renames [from] to [to] on every artifact (merging with [to] if it is
@@ -339,10 +540,15 @@ class Project {
       changed++;
     }
     final color = _tagColors[from];
-    if (color != null) {
-      _saveTags(Map.of(_tagColors)
-        ..remove(from)
-        ..putIfAbsent(target, () => color));
+    final description = _tagDescriptions[from];
+    if (color != null || description != null) {
+      _saveTags(
+        {...Map.of(_tagColors)..remove(from), if (color != null && !_tagColors.containsKey(target)) target: color},
+        {
+          ...Map.of(_tagDescriptions)..remove(from),
+          if (description != null && !_tagDescriptions.containsKey(target)) target: description,
+        },
+      );
     }
     for (final k in artifacts.where((x) => x.kind == ArtifactKind.kanban).toList()) {
       final data = _readKanbanFile(k);
@@ -360,16 +566,18 @@ class Project {
     return changed;
   }
 
-  void _saveTags(Map<String, String> colors) {
-    final keys = colors.keys.toList()..sort();
+  void _saveTags(Map<String, String> colors, Map<String, String> descriptions) {
+    Map<String, String> sorted(Map<String, String> m) => {for (final k in m.keys.toList()..sort()) k: m[k]!};
     _journalled(
       p.join(root, tagsFile),
       _prettyJson.convert({
         'version': 1,
-        'colors': {for (final k in keys) k: colors[k]},
+        'colors': sorted(colors),
+        if (descriptions.isNotEmpty) 'descriptions': sorted(descriptions),
       }),
     );
     _tagColors = colors;
+    _tagDescriptions = descriptions;
     _tagsStamp = File(p.join(root, tagsFile)).lastModifiedSync();
   }
 
@@ -415,8 +623,8 @@ class Project {
       bool relevant(String path) {
         final name = p.basename(path);
         if (name.contains('.tmp-')) return false;
-        // The root is watched for the tag colours only.
-        return !p.equals(p.dirname(path), root) || name == tagsFile;
+        // The root is watched for the tag colours and the schema only.
+        return !p.equals(p.dirname(path), root) || name == tagsFile || name == fieldsFile;
       }
 
       if (!paths.any(relevant)) return;
@@ -562,6 +770,7 @@ class Project {
     String query, {
     ArtifactKind? kind,
     String? tag,
+    Map<String, String> where = const {},
     int limit = 20,
   }) {
     final terms = query
@@ -573,6 +782,7 @@ class Project {
     for (final a in artifacts) {
       if (kind != null && a.kind != kind) continue;
       if (tag != null && !a.tags.contains(tag)) continue;
+      if (!where.entries.every((e) => carries(a, e.key, e.value))) continue;
       if (terms.isEmpty) {
         hits.add(SearchHit(a, 0, null, null));
         continue;
@@ -617,12 +827,27 @@ class Project {
     String? parent,
     String body = '',
     List<String>? tags,
+    String? type,
+    String? status,
+    Map<String, Object?> fields = const {},
     double? order,
     KanbanTemplate kanbanTemplate = KanbanTemplate.priority,
   }) {
     _requireFolder(parent);
     if (kind.hasFilePayload) {
       throw ProjectException('Use importFile to create ${kind.name} artifacts');
+    }
+    // What it is and where it stands, checked before anything is written.
+    final def = _schema.type(type);
+    if (type != null && def == null) throw ProjectException('There is no type "$type". Types: ${_schema.types.keys.join(', ')}');
+    if (type == null && status != null) throw ProjectException('A status needs a type');
+    if (status != null && def!.status(status) == null) {
+      throw ProjectException('${def.name} has no status "$status": ${def.statuses.map((x) => x.value).join(', ')}');
+    }
+    for (final e in fields.entries) {
+      if (_schema.check(e.key, e.value, type, exists: (x) => artifact(x) != null) case final why?) {
+        throw ProjectException(why);
+      }
     }
     final now = nowIso();
     final a = Artifact(
@@ -632,6 +857,12 @@ class Project {
       parent: parent,
       order: order ?? _nextOrder(parent),
       tags: tags,
+      type: type,
+      status: status ?? def?.start,
+      fields: {
+        for (final e in fields.entries)
+          if (e.value != null) e.key: e.value,
+      },
       created: now,
       updated: now,
       body: body,
@@ -695,11 +926,24 @@ class Project {
     String? title,
     String? body,
     List<String>? tags,
+    String? type,
+    String? status,
+    Map<String, Object?> fields = const {},
   }) {
     final a = require(id);
     if (title != null && title.trim().isNotEmpty) a.title = title.trim();
     if (body != null) a.body = body;
     if (tags != null) a.tags = tags;
+    if (type != null || status != null || fields.isNotEmpty) {
+      // Checked like setFields; nothing is saved if they don't fit.
+      final before = a.copy();
+      try {
+        return setFields(id, type: type, status: status, values: fields);
+      } on ProjectException {
+        _items.values[id] = before;
+        rethrow;
+      }
+    }
     _saveArtifact(a);
     return a;
   }
@@ -1013,7 +1257,7 @@ class Project {
   /// Relation type from an answer to the question it answers.
   static const answersRelation = 'answers';
 
-  /// Creates a document tagged `question` titled [question], in [parent]
+  /// Creates a question (type `question`, status `open`) titled [question], in [parent]
   /// (a folder, or the top level), linked `questions` to [about] when given.
   /// [details] becomes its body.
   Artifact ask(
@@ -1027,19 +1271,19 @@ class Project {
     final q = createArtifact(
       title: question,
       parent: parent,
-      tags: [BuiltInTag.question],
+      type: ProjectSchema.question,
       body: text.isEmpty ? '' : '$text\n',
     );
     if (about != null) link(Endpoint(q.id), about, type: questionsRelation);
     return q;
   }
 
-  /// Marks [questionId] answered: `question` becomes `answered`. [text] is
-  /// written into the question under an `## Answer` heading; [by] is a
-  /// document linked to it as its answer. Either, both or neither (when it
-  /// was answered elsewhere).
+  /// Moves question [questionId] to `answered`. [text] is written into it
+  /// under an `## Answer` heading; [by] is a document linked to it as its
+  /// answer. Without either, the question must already hold its answer.
   Artifact answer(String questionId, {String? text, String? by}) {
     final q = require(questionId);
+    if (!q.isQuestion) throw ProjectException('"${q.title}" is not a question');
     if (by != null) {
       require(by);
       if (by == questionId) {
@@ -1065,34 +1309,86 @@ class Project {
         '$answer\n',
       ].join();
     }
-    q.tags = [
-      for (final t in q.tags)
-        if (t != BuiltInTag.question) t,
-      if (!q.hasTag(BuiltInTag.answered)) BuiltInTag.answered,
-    ];
     _saveArtifact(q);
-    return q;
+    return q.status == ProjectSchema.answered ? q : setStatus(q.id, ProjectSchema.answered);
   }
 
-  /// Opens [questionId] again: `answered` becomes `question`. Its answers
-  /// stay linked.
-  Artifact reopen(String questionId) {
-    final q = require(questionId);
-    q.tags = [
-      for (final t in q.tags)
-        if (t != BuiltInTag.answered) t,
-      if (!q.hasTag(BuiltInTag.question)) BuiltInTag.question,
-    ];
-    _saveArtifact(q);
-    return q;
+  /// Boards that fold answered questions take the cards of answered ones off.
+  void _foldEverywhere() {
+    for (final b in artifacts.where((a) => a.kind == ArtifactKind.board).toList()) {
+      if (readBoard(b.id).foldAnswered) _foldAnswered(b.id);
+    }
   }
+
+  /// The answered questions on [board] that a card on it answers, each
+  /// with the node of the first such card.
+  Map<BoardNode, BoardNode> _answeredOn(Board board) {
+    final nodeOf = <String, BoardNode>{
+      for (final n in board.nodes.reversed)
+        if (n.artifact != null) n.artifact!: n,
+    };
+    return {
+      for (final n in board.nodes)
+        if (artifact(n.artifact ?? '') case final a? when a.isQuestion && a.status == ProjectSchema.answered)
+          n: ?answersTo(n.artifact!).map((a) => nodeOf[a.id]).nonNulls.firstOrNull,
+    };
+  }
+
+  int _foldAnswered(String boardId) {
+    final folded = _answeredOn(readBoard(boardId)).keys.map((n) => n.id).toList();
+    if (folded.isNotEmpty) removeFromBoard(boardId, folded);
+    return folded.length;
+  }
+
+  /// Sets whether board [boardId] shows answered questions as cards. Folded,
+  /// an answered question whose answer has a card on the board leaves it
+  /// (the answer's card stands for it), now and whenever one is answered.
+  /// Unfolded, each answered question that something on the board answers
+  /// comes back under that card, in its frame, and the frame (or the board)
+  /// is arranged by connections. Returns how many cards left or came back.
+  int foldAnswered(String boardId, bool fold) {
+    final board = readBoard(boardId);
+    if (board.foldAnswered == fold) return 0;
+    board.foldAnswered = fold;
+    writeBoard(boardId, board);
+    if (fold) return _foldAnswered(boardId);
+
+    final shown = {for (final n in board.nodes) ?n.artifact};
+    final byFrame = <String?, List<String>>{};
+    for (final answering in board.nodes.where((n) => n.artifact != null).toList()) {
+      for (final r in relations) {
+        if (r.type != answersRelation || r.from.artifact != answering.artifact) continue;
+        final q = artifact(r.to.artifact);
+        if (q == null || !q.isQuestion || q.status != ProjectSchema.answered || !shown.add(q.id)) continue;
+        final (w, h) = estimateCardSize(q);
+        final placed = placeOnBoard(boardId, [
+          BoardNode(
+            id: '',
+            type: BoardNodeType.artifact,
+            artifact: q.id,
+            x: answering.x,
+            y: answering.y + answering.h + 40,
+            w: w,
+            h: h,
+          ),
+        ]).single;
+        final frame = readBoard(boardId).frameOf(answering.id)?.id;
+        if (frame != null) addToFrame(boardId, frame, [placed.id]);
+        (byFrame[frame] ??= []).add(placed.id);
+      }
+    }
+    drawRelations(boardId, types: {answersRelation});
+    for (final frame in byFrame.keys) {
+      arrangeByLinks(boardId, frameId: frame);
+    }
+    return byFrame.values.fold(0, (n, ids) => n + ids.length);
+  }
+
+  /// Opens answered question [questionId] again. Its answers stay linked.
+  Artifact reopen(String questionId) => setStatus(questionId, ProjectSchema.open);
 
   /// Questions (open or answered) linked as being about [id], newest first.
-  List<Artifact> questionsAbout(String id) => _linkedFrom(
-    id,
-    questionsRelation,
-    (a) => a.hasTag(BuiltInTag.question) || a.hasTag(BuiltInTag.answered),
-  );
+  List<Artifact> questionsAbout(String id) => _linkedFrom(id, questionsRelation, (a) => a.isQuestion);
 
   /// Documents linked as answering [questionId], oldest first.
   List<Artifact> answersTo(String questionId) =>
@@ -1216,6 +1512,10 @@ class Project {
       throw ProjectException('"${a.title}" is not a whiteboard');
     }
     final before = a.file == null ? null : _tryReadBoard(a);
+    // Frames always wrap what they hold.
+    board
+      ..pruneFrames()
+      ..fitFrames();
     a.file ??= 'boards/${a.id}.board.json';
     _writeBoardFile(a.file!, board);
     _saveArtifact(a);
@@ -1261,7 +1561,10 @@ class Project {
           80;
       top = board.nodes.map((n) => n.y).reduce((a, b) => a < b ? a : b);
     }
+    // Nodes without a position go in rows of four, each row below the
+    // tallest of the one before.
     var auto = 0;
+    var rowTop = top, rowHeight = 0.0;
     final taken = {for (final n in board.nodes) n.id};
     final placed = <BoardNode>[];
     for (final n in nodes) {
@@ -1277,17 +1580,30 @@ class Project {
         shape: n.shape,
         color: n.color,
         view: n.view,
+        members: n.type == BoardNodeType.frame ? [...?n.members] : null,
       );
       if (n.x.isNaN || n.y.isNaN) {
+        if (auto > 0 && auto % 4 == 0) {
+          rowTop += rowHeight + 60;
+          rowHeight = 0;
+        }
         node
-          ..x = right + (auto % 4) * 360
-          ..y = top + (auto ~/ 4) * 280;
+          ..x = right + (auto % 4) * 380
+          ..y = rowTop;
+        if (node.h > rowHeight) rowHeight = node.h;
         auto++;
       }
       taken.add(node.id);
-      board.nodes.add(node);
+      // Frames go under the rest.
+      if (node.type == BoardNodeType.frame) {
+        board.nodes.insert(0, node);
+      } else {
+        board.nodes.add(node);
+      }
       placed.add(node);
     }
+    // Placed on a frame, a node joins it.
+    board.regroup([for (final n in placed) n.id]);
     writeBoard(boardId, board);
     return placed;
   }
@@ -1314,21 +1630,36 @@ class Project {
     if (relationId != null && relation(relationId) == null) {
       throw ProjectException('No relation with id "$relationId"');
     }
+    var (a, b) = (fromNode, toNode);
     if (relationId == null &&
         from.artifact != null &&
         to.artifact != null &&
         (asRelation || relationType != null)) {
-      relationId = link(
-        Endpoint(from.artifact!),
-        Endpoint(to.artifact!),
-        type: relationType ?? 'related',
-        note: label,
-      ).id;
+      // A relation that already joins the two documents is drawn, not
+      // created again; the connector follows its direction.
+      final existing = _relationBetween(from.artifact!, to.artifact!, relationType);
+      if (existing != null) {
+        relationId = existing.id;
+        if (existing.from.artifact != from.artifact) (a, b) = (b, a);
+      } else {
+        relationId = link(
+          Endpoint(from.artifact!),
+          Endpoint(to.artifact!),
+          type: relationType ?? 'related',
+          note: label,
+        ).id;
+      }
+    }
+    // The same relation is drawn once per board.
+    if (relationId != null) {
+      for (final e in board.edges) {
+        if (e.relation == relationId) return e;
+      }
     }
     final edge = BoardEdge(
       id: _freshKey({for (final e in board.edges) e.id}, 'e'),
-      from: fromNode,
-      to: toNode,
+      from: a,
+      to: b,
       label: label,
       relation: relationId,
     );
@@ -1337,14 +1668,109 @@ class Project {
     return edge;
   }
 
+  /// A relation between artifacts [x] and [y], either way round, of
+  /// [type] when given; one from [x] to [y] first.
+  Relation? _relationBetween(String x, String y, String? type) {
+    Relation? reverse;
+    for (final r in relations) {
+      if (type != null && r.type != type) continue;
+      if (r.from.artifact == x && r.to.artifact == y) return r;
+      if (r.from.artifact == y && r.to.artifact == x) reverse ??= r;
+    }
+    return reverse;
+  }
+
+  /// Draws on board [boardId] the relations between the artifacts it
+  /// shows: a plain connector already joining two cards is tied to their
+  /// relation (and turned to follow it), and a relation not yet drawn gets
+  /// a connector. Relations of [types] only, when given. Returns how many
+  /// connectors were tied and added.
+  ({int tied, int added}) drawRelations(String boardId, {Set<String>? types}) {
+    final board = readBoard(boardId);
+    final nodeOf = <String, String>{};
+    for (final n in board.nodes) {
+      if (n.artifact != null) nodeOf.putIfAbsent(n.artifact!, () => n.id);
+    }
+    final drawn = {for (final e in board.edges) ?e.relation};
+    final typeNames = {
+      for (final r in relations) r.type,
+      ...['related', 'expands', 'depends-on', 'contradicts', 'alternative-to', 'example-of'],
+      questionsRelation,
+      answersRelation,
+    };
+    var tied = 0, added = 0;
+    for (final r in relations) {
+      if (drawn.contains(r.id) || (types != null && !types.contains(r.type))) continue;
+      final from = nodeOf[r.from.artifact], to = nodeOf[r.to.artifact];
+      if (from == null || to == null || from == to) continue;
+      final plain = board.edges.where(
+        (e) => e.relation == null && ((e.from == from && e.to == to) || (e.from == to && e.to == from)),
+      ).firstOrNull;
+      if (plain != null) {
+        final i = board.edges.indexOf(plain);
+        // A label that only named a type would hide the relation's own.
+        final label = typeNames.contains(plain.label?.trim().toLowerCase()) ? null : plain.label;
+        board.edges[i] = BoardEdge(id: plain.id, from: from, to: to, label: label, relation: r.id);
+        tied++;
+      } else {
+        board.edges.add(BoardEdge(id: _freshKey({for (final e in board.edges) e.id}, 'e'), from: from, to: to, relation: r.id));
+        added++;
+      }
+      drawn.add(r.id);
+    }
+    if (tied + added > 0) writeBoard(boardId, board);
+    return (tied: tied, added: added);
+  }
+
+  /// Adds the tags [add] to, and removes [remove] from, each of [ids].
+  /// Returns how many artifacts changed.
+  int tagArtifacts(Iterable<String> ids, {List<String> add = const [], List<String> remove = const []}) {
+    final adding = [for (final t in add) normalizeTag(t)]..removeWhere((t) => t.isEmpty);
+    final removing = {for (final t in remove) normalizeTag(t)};
+    final targets = [for (final id in ids) require(id)];
+    var changed = 0;
+    for (final a in targets) {
+      final tags = [
+        for (final t in a.tags)
+          if (!removing.contains(t)) t,
+        for (final t in adding)
+          if (!a.tags.contains(t) && !removing.contains(t)) t,
+      ];
+      if (tags.length == a.tags.length && tags.every(a.tags.contains)) continue;
+      updateArtifact(a.id, tags: tags);
+      changed++;
+    }
+    return changed;
+  }
+
   /// Applies partial updates (`x`, `y`, `w`, `h`, `text`, `color`, `shape`)
   /// to existing nodes.
+  /// Applies partial updates to nodes. Moving a frame moves what it holds,
+  /// unless that is moved too. A node moved into a frame's area becomes a
+  /// member, and one moved out of it leaves; `frame` (a frame's id, or
+  /// null) sets that instead. Frames then fit what they hold.
   void updateBoardNodes(String boardId, List<Map<String, Object?>> updates) {
     final board = readBoard(boardId);
+    final named = {for (final u in updates) u['id']};
+    final frames = {
+      for (final f in board.nodes)
+        if (f.type == BoardNodeType.frame) f.id: Board.boxOf(f),
+    };
+    final moved = <String>[];
     for (final u in updates) {
       final id = u['id'] as String?;
       final node = id == null ? null : board.node(id);
       if (node == null) throw ProjectException('No node "$id" on this board');
+      final dx = u['x'] is num ? (u['x'] as num) - node.x : 0;
+      final dy = u['y'] is num ? (u['y'] as num) - node.y : 0;
+      if (node.type == BoardNodeType.frame && (dx != 0 || dy != 0)) {
+        for (final c in board.inside(node)) {
+          if (named.contains(c.id)) continue;
+          c
+            ..x += dx
+            ..y += dy;
+        }
+      }
       if (u['x'] is num) node.x = (u['x'] as num).toDouble();
       if (u['y'] is num) node.y = (u['y'] as num).toDouble();
       if (u['w'] is num) node.w = (u['w'] as num).toDouble();
@@ -1352,8 +1778,659 @@ class Project {
       if (u.containsKey('text')) node.text = u['text'] as String?;
       if (u.containsKey('color')) node.color = u['color'] as String?;
       if (u.containsKey('shape')) node.shape = u['shape'] as String?;
+      if (u.containsKey('frame')) {
+        _setFrame(board, node, u['frame'] as String?);
+      } else if (dx != 0 || dy != 0) {
+        moved.add(node.id);
+      }
+    }
+    board.regroup(moved, frames: frames);
+    writeBoard(boardId, board);
+  }
+
+  /// Moves [node] into frame [frameId], or out of any frame when null or
+  /// empty.
+  void _setFrame(Board board, BoardNode node, String? frameId) {
+    final to = frameId == null || frameId.isEmpty ? null : board.node(frameId);
+    if (frameId != null && frameId.isNotEmpty && (to == null || to.type != BoardNodeType.frame)) {
+      throw ProjectException('No frame "$frameId" on this board');
+    }
+    if (to != null && (to.id == node.id || board.inside(node).contains(to))) {
+      throw ProjectException('A frame cannot hold itself');
+    }
+    board.frameOf(node.id)?.members!.remove(node.id);
+    if (to != null) (to.members ??= []).add(node.id);
+  }
+
+  /// Puts nodes [ids] in frame [frameId] of board [boardId]. With [below],
+  /// they are laid out in a row under what the frame already holds.
+  void addToFrame(String boardId, String frameId, List<String> ids, {bool below = false}) {
+    final board = readBoard(boardId);
+    final frame = board.node(frameId);
+    if (frame == null || frame.type != BoardNodeType.frame) throw ProjectException('No frame "$frameId" on this board');
+    final held = board.inside(frame);
+    var x = frame.x + Board.framePadding;
+    final y = held.isEmpty
+        ? frame.y + Board.frameTitleBand + Board.framePadding
+        : held.map((n) => n.y + n.h).reduce(math.max) + 40;
+    for (final id in ids) {
+      final n = board.node(id) ?? (throw ProjectException('No node "$id" on this board'));
+      _setFrame(board, n, frameId);
+      if (below) {
+        n
+          ..x = x.roundToDouble()
+          ..y = y.roundToDouble();
+        x += n.w + 40;
+      }
     }
     writeBoard(boardId, board);
+  }
+
+  /// Draws a frame titled [title] around nodes [ids] of board [boardId],
+  /// which become its members, and returns it. When they were all in one
+  /// frame, the new frame goes in that one.
+  BoardNode frameNodes(
+    String boardId,
+    List<String> ids, {
+    String? title,
+    String? color,
+  }) {
+    final board = readBoard(boardId);
+    final nodes = [
+      for (final id in ids) board.node(id) ?? (throw ProjectException('No node "$id" on this board')),
+    ];
+    if (nodes.isEmpty) throw ProjectException('Give the nodes to frame');
+    final parents = {for (final n in nodes) board.frameOf(n.id)};
+    final frame = BoardNode(
+      id: _freshKey({for (final n in board.nodes) n.id}, 'n'),
+      type: BoardNodeType.frame,
+      text: title ?? '',
+      color: color,
+      members: [],
+    );
+    // Under what it frames.
+    board.nodes.insert(0, frame);
+    for (final n in nodes) {
+      _setFrame(board, n, frame.id);
+    }
+    if (parents.length == 1 && parents.single != null) parents.single!.members!.add(frame.id);
+    board.fitFrames();
+    writeBoard(boardId, board);
+    return frame;
+  }
+
+  /// Turns the rectangles among [ids] into frames, with the same place
+  /// and size, drawn under everything. The title is the rectangle's text,
+  /// else that of a text node lying in its top band, which goes. Returns
+  /// the frames.
+  List<BoardNode> shapesToFrames(String boardId, List<String> ids) {
+    final board = readBoard(boardId);
+    final frames = <BoardNode>[];
+    final gone = <String>{};
+    for (final id in ids) {
+      final s = board.node(id);
+      if (s == null || s.type != BoardNodeType.shape || (s.shape ?? 'rect') != 'rect') continue;
+      var title = (s.text ?? '').trim();
+      if (title.isEmpty) {
+        final label = board.nodes.where(
+          (t) =>
+              t.type == BoardNodeType.text &&
+              !gone.contains(t.id) &&
+              t.x >= s.x - 1 &&
+              t.x < s.x + s.w &&
+              t.y >= s.y - 1 &&
+              t.y < s.y + frameTitleBand,
+        ).firstOrNull;
+        if (label != null) {
+          title = label.text ?? '';
+          gone.add(label.id);
+        }
+      }
+      s
+        ..type = BoardNodeType.frame
+        ..text = title.replaceFirst(RegExp(r'^#+\s*'), '').trim()
+        ..shape = null;
+      // A colour only a shape knows (a code) would paint the frame solid.
+      if (s.color != null && s.color!.startsWith('#')) s.color = null;
+      frames.add(s);
+    }
+    if (frames.isEmpty) return frames;
+    board.nodes
+      ..removeWhere((n) => gone.contains(n.id) || frames.contains(n))
+      ..insertAll(0, frames);
+    board.edges.removeWhere((e) => gone.contains(e.from) || gone.contains(e.to));
+    // Each takes in what lies in it and is in no frame yet (smaller frames
+    // first, so a frame drawn inside another holds its own).
+    for (final f in frames) {
+      f.members = [];
+    }
+    final loose = [
+      for (final n in board.nodes)
+        if (board.frameOf(n.id) == null) n.id,
+    ];
+    board.regroup(loose);
+    writeBoard(boardId, board);
+    return frames;
+  }
+
+  /// Room at the top of a frame for its title, in board units.
+  static const frameTitleBand = Board.frameTitleBand;
+
+  /// Lays nodes [ids] of board [boardId] out in a grid of [columns] (about
+  /// square by default), [gap] apart, in reading order, from the top left
+  /// of where they are. A frame moves with what it holds. Given a single
+  /// frame, lays out what it holds instead (the frame then fits it).
+  void arrangeNodes(String boardId, List<String> ids, {int? columns, double gap = 40}) {
+    final board = readBoard(boardId);
+    final picked = [
+      for (final id in ids) board.node(id) ?? (throw ProjectException('No node "$id" on this board')),
+    ];
+    if (picked.isEmpty) return;
+    BoardNode? frame;
+    var units = picked;
+    if (picked.length == 1 && picked.single.type == BoardNodeType.frame) {
+      frame = picked.single;
+      units = [
+        for (final id in frame.members ?? const <String>[])
+          ?board.node(id),
+      ];
+      if (units.isEmpty) return;
+    } else {
+      units = _topLevel(board, picked);
+    }
+    units.sort((a, b) {
+      // Rows by where they sit: within 60 units counts as one row.
+      final dy = a.y - b.y;
+      if (dy.abs() > 60) return dy.sign.toInt();
+      return a.x.compareTo(b.x);
+    });
+    final b = _bounds(units);
+    final origin = frame == null
+        ? (x: b.left, y: b.top)
+        : (x: frame.x + Board.framePadding, y: frame.y + frameTitleBand + Board.framePadding);
+    final cols = (columns ?? _squareColumns(units)).clamp(1, units.length);
+    final widths = List.filled(cols, 0.0);
+    for (var i = 0; i < units.length; i++) {
+      widths[i % cols] = widths[i % cols] > units[i].w ? widths[i % cols] : units[i].w;
+    }
+    var y = origin.y;
+    for (var row = 0; row * cols < units.length; row++) {
+      var x = origin.x;
+      var tallest = 0.0;
+      for (var c = 0; c < cols && row * cols + c < units.length; c++) {
+        final n = units[row * cols + c];
+        _moveWithContents(board, n, x - n.x, y - n.y);
+        x += widths[c] + gap;
+        if (n.h > tallest) tallest = n.h;
+      }
+      y += tallest + gap;
+    }
+    writeBoard(boardId, board);
+  }
+
+  /// Spreads apart what overlaps on board [boardId], keeping its layout:
+  /// inside each frame, its members stay in their columns (and the frame
+  /// fits them), then frames and loose nodes keep their rows; [gap] apart
+  /// inside frames and twice that between them. Things only move right or
+  /// down, by as much as needed. Returns how many nodes moved.
+  int tidyBoard(String boardId, {double gap = 40}) {
+    final board = readBoard(boardId);
+    board.fitFrames();
+    final before = {for (final n in board.nodes) n.id: (n.x, n.y, n.w, n.h)};
+    void move(BoardNode n, double dx, double dy) => _moveWithContents(board, n, dx, dy);
+    // Inner frames first, so outer ones fit around them.
+    final frames = board.nodes.where((n) => n.type == BoardNodeType.frame).toList()
+      ..sort((a, b) => board.framesOf(b).length.compareTo(board.framesOf(a).length));
+    for (final f in frames) {
+      _stackColumns([
+        for (final id in f.members ?? const <String>[])
+          ?board.node(id),
+      ], gap, move);
+      board.fitFrames();
+    }
+    _reflow([for (final n in board.nodes) if (board.frameOf(n.id) == null) n], gap * 2, move);
+
+    var moved = 0;
+    for (final n in board.nodes) {
+      if (before[n.id] != (n.x, n.y, n.w, n.h)) moved++;
+    }
+    if (moved > 0) writeBoard(boardId, board);
+    return moved;
+  }
+
+  /// Lays board [boardId] out by its connectors, inside frame [frameId]
+  /// (with the frames it holds) or, without one, the whole board: inside
+  /// each frame, innermost first, then at the top level. A node with a
+  /// single connector, to something in the same frame, goes right below
+  /// what it connects to; the rest are ordered so that what is connected
+  /// ends up side by side, in balanced columns inside a frame and in rows
+  /// at the top level. Frames fit what they hold. Returns how many nodes
+  /// moved.
+  int arrangeByLinks(String boardId, {String? frameId, double gap = 40}) {
+    final board = readBoard(boardId);
+    board.fitFrames();
+    final before = {for (final n in board.nodes) n.id: (n.x, n.y)};
+    final BoardNode? only = frameId == null
+        ? null
+        : board.node(frameId) ?? (throw ProjectException('No node "$frameId" on this board'));
+    if (only != null && only.type != BoardNodeType.frame) throw ProjectException('"$frameId" is not a frame');
+    final frames = [
+      for (final f in board.nodes)
+        if (f.type == BoardNodeType.frame && (only == null || f == only || board.framesOf(f).contains(only))) f,
+    ]..sort((a, b) => board.framesOf(b).length.compareTo(board.framesOf(a).length));
+    // Frames weigh links to what is outside them where it lies now, so a
+    // few rounds let the inside and the whole settle together.
+    for (var round = 0; round < 4; round++) {
+      final start = {for (final n in board.nodes) n.id: (n.x, n.y)};
+      for (final f in frames) {
+        final items = [
+          for (final id in f.members ?? const <String>[])
+            ?board.node(id),
+        ];
+        _arrangeLinked(board, items, (x: f.x + Board.framePadding, y: f.y + frameTitleBand + Board.framePadding), gap, rows: false);
+        board.fitFrames();
+      }
+      if (only == null) {
+        final top = [for (final n in board.nodes) if (board.frameOf(n.id) == null) n];
+        if (top.isNotEmpty) {
+          final b = _bounds(top);
+          _arrangeLinked(board, top, (x: b.left, y: b.top), gap * 2, rows: true);
+        }
+      }
+      if (board.nodes.every((n) => start[n.id] == (n.x, n.y))) break;
+    }
+    var moved = 0;
+    for (final n in board.nodes) {
+      if (before[n.id] != (n.x, n.y)) moved++;
+    }
+    if (moved > 0) writeBoard(boardId, board);
+    return moved;
+  }
+
+  /// Lays [items] (siblings: the members of one frame, or the top level)
+  /// out from [origin] by their connectors; see [arrangeByLinks].
+  void _arrangeLinked(Board board, List<BoardNode> items, ({double x, double y}) origin, double gap, {required bool rows}) {
+    if (items.isEmpty) return;
+    final index = {for (var i = 0; i < items.length; i++) items[i].id: i};
+    // Which item each node on the board stands under (itself, or the item
+    // frame that holds it).
+    int? itemOf(String id) {
+      if (index[id] case final i?) return i;
+      final n = board.node(id);
+      if (n == null) return null;
+      for (final f in board.framesOf(n)) {
+        if (index[f.id] case final i?) return i;
+      }
+      return null;
+    }
+
+    final weight = List.generate(items.length, (_) => <int, int>{});
+    final degree = <String, int>{};
+    for (final e in board.edges) {
+      degree.update(e.from, (d) => d + 1, ifAbsent: () => 1);
+      degree.update(e.to, (d) => d + 1, ifAbsent: () => 1);
+      final a = itemOf(e.from), b = itemOf(e.to);
+      if (a == null || b == null || a == b) continue;
+      weight[a].update(b, (w) => w + 1, ifAbsent: () => 1);
+      weight[b].update(a, (w) => w + 1, ifAbsent: () => 1);
+    }
+
+    // Where they are now, in reading order: what has no links keeps it.
+    final reading = List.generate(items.length, (i) => i)
+      ..sort((a, b) {
+        final dy = items[a].y - items[b].y;
+        if (dy.abs() > 60) return dy.sign.toInt();
+        return items[a].x.compareTo(items[b].x);
+      });
+
+    // Satellites: a short node whose only connector leads to another item.
+    // Of two that only link each other, the first in reading order leads.
+    final satellites = <int, List<int>>{};
+    final isSatellite = <int>{};
+    for (final i in reading) {
+      final n = items[i];
+      // Only something short (a question, a note): a long document under
+      // another makes a column far taller than the rest.
+      if (n.type == BoardNodeType.frame || n.h > 700 || degree[n.id] != 1 || weight[i].length != 1) continue;
+      final host = weight[i].keys.single;
+      if (isSatellite.contains(host) || (satellites[i]?.isNotEmpty ?? false)) continue;
+      isSatellite.add(i);
+      (satellites[host] ??= []).add(i);
+    }
+    final anchors = [for (final i in reading) if (!isSatellite.contains(i)) i];
+
+    // Order: start with the most connected; then, again and again, the one
+    // most connected to the last few placed (the last counting most); when
+    // nothing left is, the next in reading order.
+    double linksOf(int i) => weight[i].values.fold(0.0, (a, b) => a + b);
+    final left = {...anchors};
+    final order = <int>[];
+    while (left.isNotEmpty) {
+      int? best;
+      var bestScore = 0.0;
+      if (order.isEmpty) {
+        for (final i in anchors) {
+          if (left.contains(i) && (best == null || linksOf(i) > bestScore)) {
+            best = i;
+            bestScore = linksOf(i);
+          }
+        }
+      } else {
+        for (final i in anchors) {
+          if (!left.contains(i)) continue;
+          var score = 0.0, decay = 1.0;
+          for (var k = order.length - 1; k >= 0 && decay > 0.01; k--, decay *= 0.5) {
+            score += (weight[i][order[k]] ?? 0) * decay;
+          }
+          if (score > bestScore) {
+            best = i;
+            bestScore = score;
+          }
+        }
+        best ??= anchors.firstWhere(left.contains);
+      }
+      order.add(best!);
+      left.remove(best);
+    }
+
+    // Lays an order out: where each item's top left goes.
+    double unitW(List<int> u) => u.map((i) => items[i].w).reduce(math.max);
+    double unitH(List<int> u) => u.map((i) => items[i].h).reduce((a, b) => a + b) + gap * (u.length - 1);
+    List<(double, double)> layout(List<int> order) {
+      final units = [
+        for (final i in order) [i, ...?satellites[i]],
+      ];
+      final at = List.filled(items.length, (0.0, 0.0));
+      void place(List<int> u, double x, double y) {
+        for (final i in u) {
+          at[i] = (x, y);
+          y += items[i].h + gap;
+        }
+      }
+
+      if (!rows) {
+        // Columns filled top to bottom in order, split where the tallest
+        // column comes out lowest.
+        var area = 0.0, width = 0.0;
+        for (final u in units) {
+          area += unitW(u) * unitH(u);
+          width += unitW(u);
+        }
+        final meanW = width / units.length;
+        final cols = math.sqrt(area / (meanW * meanW)).round().clamp(1, units.length);
+        final hs = units.map(unitH).toList();
+        final prefix = [0.0];
+        for (final h in hs) {
+          prefix.add(prefix.last + h + gap);
+        }
+        double span(int a, int b) => prefix[b] - prefix[a] - gap;
+        // best[c][j]: the lowest tallest column for the first j units in c
+        // columns; cut[c][j]: where the last of those columns starts.
+        final n = units.length;
+        final best = List.generate(cols + 1, (_) => List.filled(n + 1, double.infinity));
+        final cut = List.generate(cols + 1, (_) => List.filled(n + 1, 0));
+        best[0][0] = 0;
+        for (var c = 1; c <= cols; c++) {
+          for (var j = c; j <= n; j++) {
+            for (var k = c - 1; k < j; k++) {
+              final v = math.max(best[c - 1][k], span(k, j));
+              if (v < best[c][j]) {
+                best[c][j] = v;
+                cut[c][j] = k;
+              }
+            }
+          }
+        }
+        final starts = <int>[];
+        for (var c = cols, j = n; c > 0; c--) {
+          j = cut[c][j];
+          starts.insert(0, j);
+        }
+        var x = origin.x;
+        for (var c = 0; c < cols; c++) {
+          final end = c + 1 < cols ? starts[c + 1] : n;
+          var y = origin.y, colW = 0.0;
+          for (var k = starts[c]; k < end; k++) {
+            place(units[k], x, y);
+            y += hs[k] + gap;
+            colW = math.max(colW, unitW(units[k]));
+          }
+          x += colW + gap;
+        }
+      } else {
+        // Rows about the shape of a screen, filled in order.
+        var area = 0.0;
+        for (final u in units) {
+          area += (unitW(u) + gap) * (unitH(u) + gap);
+        }
+        final target = math.max(math.sqrt(area * 1.8), units.map(unitW).reduce(math.max));
+        var x = origin.x, y = origin.y, rowH = 0.0;
+        for (final u in units) {
+          final w = unitW(u);
+          if (x > origin.x && x - origin.x + w > target) {
+            x = origin.x;
+            y += rowH + gap;
+            rowH = 0;
+          }
+          place(u, x, y);
+          x += w + gap;
+          rowH = math.max(rowH, unitH(u));
+        }
+      }
+      return at;
+    }
+
+    // The connectors that touch these items, as (node, item or null) ends:
+    // an end in an item moves with it; one outside stays where it is.
+    final ends = <((BoardNode, int?), (BoardNode, int?))>[];
+    for (final e in board.edges) {
+      final a = board.node(e.from), b = board.node(e.to);
+      if (a == null || b == null) continue;
+      final ia = itemOf(a.id), ib = itemOf(b.id);
+      if ((ia == null && ib == null) || ia == ib) continue;
+      ends.add(((a, ia), (b, ib)));
+    }
+
+    // A layout's cost: connector length, plus a penalty for each crossing.
+    const crossingCost = 400.0;
+    double cost(List<(double, double)> at) {
+      (double, double) point((BoardNode, int?) end) {
+        final (n, i) = end;
+        var x = n.x + n.w / 2, y = n.y + n.h / 2;
+        if (i != null) {
+          x += at[i].$1 - items[i].x;
+          y += at[i].$2 - items[i].y;
+        }
+        return (x, y);
+      }
+
+      final segs = [for (final (a, b) in ends) (point(a), point(b))];
+      var total = 0.0;
+      for (final ((x1, y1), (x2, y2)) in segs) {
+        total += math.sqrt((x2 - x1) * (x2 - x1) + (y2 - y1) * (y2 - y1));
+      }
+      for (var p = 0; p < segs.length; p++) {
+        for (var q = p + 1; q < segs.length; q++) {
+          if (_crosses(segs[p], segs[q])) total += crossingCost;
+        }
+      }
+      return total;
+    }
+
+    // From that order or the one they are in now, whichever costs less
+    // (so a layout already good stays), better orders: swap any two while
+    // that lowers the cost.
+    var bestAt = layout(order);
+    var best = cost(bestAt);
+    // The order they are in now: as columns fill (column by column, down
+    // each) or as rows do.
+    final now = [for (final i in reading) if (!isSatellite.contains(i)) i];
+    if (!rows) {
+      now.sort((a, b) => items[a].x.compareTo(items[b].x));
+      final columns = <List<int>>[];
+      for (final i in now) {
+        if (columns.isNotEmpty && (items[i].x - items[columns.last.first].x).abs() < 60) {
+          columns.last.add(i);
+        } else {
+          columns.add([i]);
+        }
+      }
+      now
+        ..clear()
+        ..addAll([for (final c in columns) ...c..sort((a, b) => items[a].y.compareTo(items[b].y))]);
+    }
+    final current = now;
+    final currentAt = layout(current);
+    if (cost(currentAt) <= best) {
+      best = cost(currentAt);
+      bestAt = currentAt;
+      order
+        ..clear()
+        ..addAll(current);
+    }
+    for (var pass = 0; pass < 6; pass++) {
+      var improved = false;
+      for (var a = 0; a < order.length; a++) {
+        for (var b = a + 1; b < order.length; b++) {
+          final next = [...order];
+          final t = next[a];
+          next[a] = next[b];
+          next[b] = t;
+          final at = layout(next);
+          final c = cost(at);
+          if (c < best - 1) {
+            best = c;
+            bestAt = at;
+            order
+              ..clear()
+              ..addAll(next);
+            improved = true;
+          }
+        }
+      }
+      if (!improved) break;
+    }
+    for (var i = 0; i < items.length; i++) {
+      final n = items[i];
+      _moveWithContents(board, n, bestAt[i].$1 - n.x, bestAt[i].$2 - n.y);
+    }
+  }
+
+  /// Whether segments [s] and [t] cross (sharing an end does not count).
+  static bool _crosses(((double, double), (double, double)) s, ((double, double), (double, double)) t) {
+    final (a, b) = s;
+    final (c, d) = t;
+    if (a == c || a == d || b == c || b == d) return false;
+    bool ccw((double, double) p, (double, double) q, (double, double) r) =>
+        (r.$2 - p.$2) * (q.$1 - p.$1) > (q.$2 - p.$2) * (r.$1 - p.$1);
+    return ccw(a, c, d) != ccw(b, c, d) && ccw(a, b, c) != ccw(a, b, d);
+  }
+
+  /// Takes [units] apart in columns: units whose left edges are within half
+  /// a unit's width share a column; columns move right of the one before,
+  /// and in a column each unit moves below the one above, [gap] clear.
+  void _stackColumns(List<BoardNode> units, double gap, void Function(BoardNode, double, double) move) {
+    if (units.length < 2) return;
+    final order = [...units]..sort((a, b) => a.x.compareTo(b.x));
+    final columns = <List<BoardNode>>[];
+    for (final n in order) {
+      final column = columns.lastOrNull;
+      if (column != null && n.x < column.first.x + column.first.w / 2) {
+        column.add(n);
+      } else {
+        columns.add([n]);
+      }
+    }
+    double? edge;
+    for (final column in columns) {
+      final left = column.map((n) => n.x).reduce(math.min);
+      final dx = edge == null ? 0.0 : math.max(0.0, edge - left);
+      column.sort((a, b) => a.y.compareTo(b.y));
+      double? below;
+      for (final n in column) {
+        final dy = below == null ? 0.0 : math.max(0.0, below - n.y);
+        move(n, dx, dy);
+        below = n.y + n.h + gap;
+      }
+      final right = column.map((n) => n.x + n.w).reduce(math.max) + gap;
+      edge = edge == null ? right : math.max(edge, right);
+    }
+  }
+
+  /// Takes [units] apart, keeping their rows and order: rows (units whose
+  /// tops are within half the first one's height) move down below the row
+  /// above, and in a row each unit moves right of the one before, [gap]
+  /// clear.
+  void _reflow(List<BoardNode> units, double gap, void Function(BoardNode, double, double) move) {
+    if (units.length < 2) return;
+    final order = [...units]..sort((a, b) => a.y.compareTo(b.y));
+    final rows = <List<BoardNode>>[];
+    for (final n in order) {
+      final row = rows.lastOrNull;
+      if (row != null && n.y < row.first.y + row.first.h / 2) {
+        row.add(n);
+      } else {
+        rows.add([n]);
+      }
+    }
+    double? floor;
+    for (final row in rows) {
+      final top = row.map((n) => n.y).reduce(math.min);
+      final dy = floor == null ? 0.0 : math.max(0.0, floor - top);
+      row.sort((a, b) => a.x.compareTo(b.x));
+      double? right;
+      for (final n in row) {
+        final dx = right == null ? 0.0 : math.max(0.0, right - n.x);
+        move(n, dx, dy);
+        right = n.x + n.w + gap;
+      }
+      final bottom = row.map((n) => n.y + n.h).reduce(math.max) + gap;
+      floor = floor == null ? bottom : math.max(floor, bottom);
+    }
+  }
+
+  /// Of [nodes], those not held by a frame that is itself among them.
+  List<BoardNode> _topLevel(Board board, List<BoardNode> nodes) {
+    final held = {
+      for (final f in nodes)
+        if (f.type == BoardNodeType.frame) ...board.inside(f).map((n) => n.id),
+    };
+    return [
+      for (final n in nodes)
+        if (!held.contains(n.id)) n,
+    ];
+  }
+
+  void _moveWithContents(Board board, BoardNode n, double dx, double dy) {
+    if (dx == 0 && dy == 0) return;
+    final carried = n.type == BoardNodeType.frame ? board.inside(n) : const <BoardNode>[];
+    for (final m in [n, ...carried]) {
+      m
+        ..x = (m.x + dx).roundToDouble()
+        ..y = (m.y + dy).roundToDouble();
+    }
+  }
+
+  /// Columns for a grid of [units] about as wide as it is tall.
+  int _squareColumns(List<BoardNode> units) {
+    var w = 0.0, h = 0.0;
+    for (final n in units) {
+      w += n.w;
+      h += n.h;
+    }
+    return math.sqrt(units.length * h / w).ceil().clamp(1, units.length);
+  }
+
+  ({double left, double top, double right, double bottom}) _bounds(List<BoardNode> nodes) {
+    var left = double.infinity, top = double.infinity;
+    var right = double.negativeInfinity, bottom = double.negativeInfinity;
+    for (final n in nodes) {
+      if (n.x < left) left = n.x;
+      if (n.y < top) top = n.y;
+      if (n.x + n.w > right) right = n.x + n.w;
+      if (n.y + n.h > bottom) bottom = n.y + n.h;
+    }
+    return (left: left, top: top, right: right, bottom: bottom);
   }
 
   /// Drags block [blockIndex] (a heading takes its section) of the document
@@ -1382,12 +2459,22 @@ class Project {
     return (document: child, node: node);
   }
 
-  /// Removes nodes and/or edges. Removing a node removes its edges. A
-  /// relation created by a removed edge is deleted too, unless another
-  /// connector on this board still uses it.
+  /// Removes nodes and/or edges. Removing a node removes its edges but
+  /// keeps their relations. Removing an edge itself deletes its relation
+  /// too, unless another connector on this board still draws it.
   void removeFromBoard(String boardId, List<String> ids) {
     final board = readBoard(boardId);
     final targets = ids.toSet();
+    // What a removed frame held stays, in the frame around it if any.
+    for (final id in targets) {
+      final f = board.node(id);
+      if (f == null || f.type != BoardNodeType.frame) continue;
+      var parent = board.frameOf(id);
+      while (parent != null && targets.contains(parent.id)) {
+        parent = board.frameOf(parent.id);
+      }
+      parent?.members!.addAll(f.members ?? const []);
+    }
     final removedEdges = board.edges
         .where(
           (e) =>
@@ -1399,9 +2486,11 @@ class Project {
     board.nodes.removeWhere((n) => targets.contains(n.id));
     board.edges.removeWhere(removedEdges.contains);
     final stillUsed = {for (final e in board.edges) ?e.relation};
+    // Deleting a connector deletes its relation; taking a card off the
+    // board takes its connectors away but keeps the relations.
     for (final e in removedEdges) {
       final r = e.relation;
-      if (r != null && !stillUsed.contains(r) && relation(r) != null) {
+      if (r != null && targets.contains(e.id) && !stillUsed.contains(r) && relation(r) != null) {
         unlink(r);
       }
     }
@@ -1424,7 +2513,7 @@ class Project {
     for (final c in k.columns.where((c) => c.isTied)) {
       final members = {
         for (final a in artifacts)
-          if (a.hasTag(c.tag!) && !claimed.contains(a.id) && _onKanban(k, id, a)) a.id: a,
+          if (carries(a, c.field!, c.value!) && !claimed.contains(a.id) && _onKanban(k, id, a)) a.id: a,
       };
       final ordered = [
         for (final card in c.cards)
@@ -1445,6 +2534,7 @@ class Project {
   bool _onKanban(Kanban k, String kanbanId, Artifact a) {
     if (a.kind == ArtifactKind.folder || a.id == kanbanId) return false;
     if (k.scope.tag case final t? when !a.hasTag(t)) return false;
+    if (k.scope.type case final t? when a.type != t) return false;
     if (k.scope.folder case final f?) {
       if (!ancestors(a.id).any((x) => x.id == f)) return false;
     }
@@ -1469,11 +2559,10 @@ class Project {
         ],
       ),
       KanbanTemplate.questions => Kanban(
-        scope: KanbanScope(folder: folder),
+        scope: KanbanScope(folder: folder, type: ProjectSchema.question),
         columns: [
-          KanbanColumn(id: col(), title: 'Open', tag: BuiltInTag.question),
-          KanbanColumn(id: col(), title: 'Answered', tag: BuiltInTag.answered),
-          KanbanColumn(id: col(), title: 'Decided', tag: BuiltInTag.decided),
+          for (final s in ProjectSchema.builtInTypes[ProjectSchema.question]!.statuses)
+            KanbanColumn(id: col(), title: s.name, field: 'status', value: s.value),
         ],
       ),
       KanbanTemplate.empty => Kanban(columns: [KanbanColumn(id: col(), title: 'To sort')]),
@@ -1492,8 +2581,11 @@ class Project {
 
   /// Puts [artifactId] in [column] (id or title; the first column when
   /// null) at [index] (the end when null), moving it if it is already on
-  /// the board. Into a tied column, it gains that column's tag (and the
-  /// scope's tag) and loses the tags of the board's other tied columns.
+  /// the board. Into a column tied to a tag, it gains that tag (and the
+  /// scope's) and loses the tags of the board's other tag columns; into one
+  /// tied to a status, type or field, it takes that value (a status by one
+  /// of its type's transitions; for a several-choices field, in place of
+  /// the other columns' values).
   Kanban placeOnKanban(
     String kanbanId,
     String artifactId, {
@@ -1514,9 +2606,9 @@ class Project {
         ? kanban.columns.first
         : kanban.column(column) ??
               (throw ProjectException('No column "$column" on this Kanban'));
-    if (target.tag case final tag?) {
+    if (target.isTied) {
       if (a.kind == ArtifactKind.folder) {
-        throw ProjectException('Folders can\'t go in a column tied to #$tag');
+        throw ProjectException('Folders can\'t go in a column tied to ${target.tie}');
       }
       if (kanban.scope.folder case final f?
           when !ancestors(a.id).any((x) => x.id == f)) {
@@ -1524,17 +2616,7 @@ class Project {
           '"${a.title}" is outside "${artifact(f)?.title ?? f}", the folder this Kanban shows',
         );
       }
-      final others = kanban.columnTags.toSet()..remove(tag);
-      final tags = [
-        for (final t in a.tags)
-          if (!others.contains(t)) t,
-        if (!a.hasTag(tag)) tag,
-        if (kanban.scope.tag case final s? when !a.hasTag(s)) s,
-      ];
-      if (tags.length != a.tags.length || !tags.every(a.tags.contains)) {
-        a.tags = tags;
-        _saveArtifact(a);
-      }
+      _takeTie(kanban, target, a);
     }
     final from = kanban.columnOf(artifactId);
     var at = index ?? target.cards.length;
@@ -1548,14 +2630,69 @@ class Project {
     return kanban;
   }
 
+  /// [a] takes the value [column] is tied to (see [placeOnKanban]).
+  void _takeTie(Kanban kanban, KanbanColumn column, Artifact a) {
+    final field = column.field!, value = column.value!;
+    if (carries(a, field, value) && field != 'tags') return;
+    switch (field) {
+      case 'tags':
+        final others = kanban.columnTags.toSet()..remove(value);
+        final tags = [
+          for (final t in a.tags)
+            if (!others.contains(t)) t,
+          if (!a.hasTag(value)) value,
+          if (kanban.scope.tag case final s? when !a.hasTag(s)) s,
+        ];
+        if (tags.length != a.tags.length || !tags.every(a.tags.contains)) {
+          a.tags = tags;
+          _saveArtifact(a);
+        }
+      case 'type':
+        setFields(a.id, type: value);
+      case 'status':
+        // A plain document on a board of one type becomes that type.
+        a.type == null && kanban.scope.type != null
+            ? setFields(a.id, type: kanban.scope.type, status: value)
+            : setStatus(a.id, value);
+      default:
+        final def = _schema.fields[field];
+        if (def?.kind == FieldKind.choices) {
+          final others = {
+            for (final c in kanban.columns)
+              if (c.field == field && c.value != value) c.value,
+          };
+          final now = [
+            for (final v in (a.fields[field] as List? ?? const [])) '$v',
+          ]..removeWhere(others.contains);
+          setFields(a.id, values: {field: [...now, value]});
+        } else {
+          setFields(a.id, values: {field: def?.kind == FieldKind.number ? num.tryParse(value) ?? value : value});
+        }
+    }
+  }
+
   /// Takes [artifactId] off the Kanban. A card in a tied column only leaves
-  /// by losing the board's column tags, so those are removed.
+  /// by losing the board's column values, so tags and field values are
+  /// removed; one in a column tied to a status or type can't leave this
+  /// way.
   Kanban removeFromKanban(String kanbanId, String artifactId) {
     final kanban = readKanban(kanbanId);
+    if (kanban.columns.firstWhere((c) => c.cards.contains(artifactId), orElse: () => KanbanColumn(id: '', title: ''))
+        case final c when c.field == 'status' || c.field == 'type') {
+      throw ProjectException('It shows here for its ${c.field}: change that to take it off');
+    }
     for (final c in kanban.columns) {
       c.cards.remove(artifactId);
     }
     final a = require(artifactId);
+    for (final c in kanban.columns.where((c) => c.isTied && c.field != 'tags')) {
+      final v = a.fields[c.field];
+      if (v is List && v.contains(c.value)) {
+        setFields(a.id, values: {c.field!: [...v]..remove(c.value)});
+      } else if (v != null && '$v' == c.value) {
+        setFields(a.id, values: {c.field!: null});
+      }
+    }
     final columnTags = kanban.columnTags.toSet();
     if (a.tags.any(columnTags.contains)) {
       a.tags = [
@@ -1570,7 +2707,8 @@ class Project {
 
   /// Replaces the column list. Existing columns are matched by id (or
   /// title). Nothing on the board disappears:
-  /// - tying a plain column to a tag tags its cards;
+  /// - tying a plain column to a tag tags its cards (to a status or field
+  ///   value, gives them that value);
   /// - untying a column keeps its current cards, by hand;
   /// - cards of a dropped plain column move to the first plain column left
   ///   (documents of a dropped tied column just keep their tag).
@@ -1578,17 +2716,17 @@ class Project {
     if (columns.isEmpty) {
       throw ProjectException('A Kanban needs at least one column');
     }
-    final tags = <String>{};
+    final ties = <String>{};
     for (final spec in columns) {
-      if (spec.tag case final t? when !tags.add(normalizeTag(t))) {
-        throw ProjectException('Two columns can\'t both show #${normalizeTag(t)}');
+      if (_tie(spec.tag) case (final f, final v) when !ties.add('$f:$v')) {
+        throw ProjectException('Two columns can\'t both show ${f == 'tags' ? '#$v' : '$f $v'}');
       }
     }
     final kanban = readKanban(kanbanId);
     final next = <KanbanColumn>[];
     final used = <KanbanColumn>{};
     for (final spec in columns) {
-      final tag = spec.tag == null || normalizeTag(spec.tag!).isEmpty ? null : normalizeTag(spec.tag!);
+      final tie = _tie(spec.tag);
       final existing =
           (spec.id == null ? null : kanban.column(spec.id!)) ??
           kanban.column(spec.title);
@@ -1596,23 +2734,24 @@ class Project {
         existing.title = spec.title.trim().isEmpty
             ? existing.title
             : spec.title.trim();
-        if (tag != null && !existing.isTied) {
+        if (tie != null && !existing.isTied) {
+          final tied = KanbanColumn(id: '', title: '', field: tie.$1, value: tie.$2);
           for (final id in existing.cards) {
             final a = artifact(id);
-            if (a != null && a.kind != ArtifactKind.folder && !a.hasTag(tag)) {
-              a.tags = [...a.tags, tag];
-              _saveArtifact(a);
-            }
+            if (a != null && a.kind != ArtifactKind.folder) _takeTie(kanban, tied, a);
           }
         }
-        existing.tag = tag;
+        existing
+          ..field = tie?.$1
+          ..value = tie?.$2;
         next.add(existing);
       } else {
         next.add(
           KanbanColumn(
             id: 'c${newId(5)}',
             title: spec.title.trim().isEmpty ? 'Untitled' : spec.title.trim(),
-            tag: tag,
+            field: tie?.$1,
+            value: tie?.$2,
           ),
         );
       }
@@ -1631,14 +2770,34 @@ class Project {
   }
 
   /// Sets what the Kanban's tied columns draw from: documents inside
-  /// [folder] (a folder id) and/or tagged [tag]. Null means no limit.
-  Kanban setKanbanScope(String kanbanId, {String? folder, String? tag}) {
+  /// [folder] (a folder id), tagged [tag], of [type]. Null means no limit.
+  Kanban setKanbanScope(String kanbanId, {String? folder, String? tag, String? type}) {
     _requireFolder(folder);
+    if (type != null && _schema.type(type) == null) throw ProjectException('There is no type "$type"');
     final kanban = readKanban(kanbanId);
     final t = tag == null ? null : normalizeTag(tag);
-    kanban.scope = KanbanScope(folder: folder, tag: t == null || t.isEmpty ? null : t);
+    kanban.scope = KanbanScope(folder: folder, tag: t == null || t.isEmpty ? null : t, type: type);
     writeKanban(kanbanId, kanban);
     return readKanban(kanbanId);
+  }
+
+  /// A column tie as written in a [KanbanColumnSpec]: `status:open`,
+  /// `type:idea` or `<field>:<value>` for those, anything else a tag.
+  (String, String)? _tie(String? spec) {
+    if (spec == null || spec.trim().isEmpty) return null;
+    final i = spec.indexOf(':');
+    if (i > 0) {
+      final field = spec.substring(0, i).trim(), value = spec.substring(i + 1).trim();
+      if (field == 'status' || field == 'type' || _schema.fields.containsKey(field)) {
+        if (value.isEmpty) throw ProjectException('"$spec" needs a value after the colon');
+        if (_schema.fields[field] case final f? when !f.isChoice && f.kind != FieldKind.checkbox) {
+          throw ProjectException('Columns can only show a choice field: ${f.name} is ${f.kind.name}');
+        }
+        return (field, value);
+      }
+    }
+    final tag = normalizeTag(spec);
+    return tag.isEmpty ? null : ('tags', tag);
   }
 
   // ------------------------------------------------------------- internals

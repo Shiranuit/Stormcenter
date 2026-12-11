@@ -1,0 +1,384 @@
+import 'model.dart';
+
+/// What a document is (its type), where it stands (its status) and what
+/// else is known about it (its fields): the project's schema, kept in
+/// `fields.json`. Built-in types and the fields it defines merge with the
+/// defaults here, the file winning.
+
+/// The kinds of value a field holds.
+enum FieldKind {
+  /// Free text, one line.
+  text,
+  number,
+
+  /// A day, `YYYY-MM-DD`.
+  date,
+
+  /// One of the field's options.
+  choice,
+
+  /// Several of the field's options.
+  choices,
+  checkbox,
+
+  /// The id of another artifact.
+  link;
+
+  static FieldKind? parse(Object? v) => FieldKind.values.where((k) => k.name == v).firstOrNull;
+}
+
+/// A value a choice field, or a status, can take.
+class FieldOption {
+  const FieldOption(this.value, {this.label, this.color, this.description, this.icon, this.strike = false});
+
+  final String value;
+  final String? label;
+
+  /// `#rrggbb`.
+  final String? color;
+  final String? description;
+
+  /// An icon name the app knows (see the app's `iconNamed`).
+  final String? icon;
+
+  /// The title is struck through (a dropped idea).
+  final bool strike;
+
+  String get name => label ?? _humanize(value);
+
+  factory FieldOption.fromJson(Object? json) {
+    if (json is String) return FieldOption(json);
+    final m = (json as Map).cast<String, Object?>();
+    return FieldOption(
+      '${m['value']}',
+      label: m['label'] as String?,
+      color: m['color'] as String?,
+      description: m['description'] as String?,
+      icon: m['icon'] as String?,
+      strike: m['strike'] == true,
+    );
+  }
+
+  Map<String, Object?> toJson() => {
+    'value': value,
+    'label': ?label,
+    'color': ?color,
+    'description': ?description,
+    'icon': ?icon,
+    if (strike) 'strike': true,
+  };
+}
+
+/// A move from one status to another, with the name the app gives it.
+class Transition {
+  const Transition({this.from = const [], required this.to, required this.label, this.requires});
+
+  /// The statuses it leaves; empty: any other.
+  final List<String> from;
+  final String to;
+  final String label;
+
+  /// A condition checked before moving: `answer` (the document has an
+  /// `## Answer` section, or something answers it).
+  final String? requires;
+
+  bool leaves(String? status) => status != to && (from.isEmpty || from.contains(status));
+
+  factory Transition.fromJson(Map<String, Object?> m) => Transition(
+    from: [for (final f in (m['from'] is List ? m['from'] as List : [?m['from']])) '$f'],
+    to: '${m['to']}',
+    label: m['label'] as String? ?? 'Move to ${m['to']}',
+    requires: m['requires'] as String?,
+  );
+
+  Map<String, Object?> toJson() => {
+    if (from.isNotEmpty) 'from': from,
+    'to': to,
+    'label': label,
+    'requires': ?requires,
+  };
+}
+
+/// A field documents can carry.
+class FieldDef {
+  const FieldDef({
+    required this.key,
+    required this.kind,
+    this.label,
+    this.description,
+    this.options = const [],
+    this.open = false,
+    this.types = const [],
+    this.onCards = false,
+  });
+
+  /// Its name in the frontmatter, lowercase with hyphens.
+  final String key;
+  final FieldKind kind;
+  final String? label;
+  final String? description;
+
+  /// Choice fields: the values allowed.
+  final List<FieldOption> options;
+
+  /// Choice fields: values outside [options] are accepted too.
+  final bool open;
+
+  /// The document types it applies to; empty: all.
+  final List<String> types;
+
+  /// Shown on whiteboard and Kanban cards.
+  final bool onCards;
+
+  String get name => label ?? _humanize(key);
+  bool get isChoice => kind == FieldKind.choice || kind == FieldKind.choices;
+  FieldOption? option(String value) => options.where((o) => o.value == value).firstOrNull;
+  bool appliesTo(String? type) => types.isEmpty || types.contains(type);
+
+  factory FieldDef.fromJson(String key, Map<String, Object?> m) => FieldDef(
+    key: key,
+    kind: FieldKind.parse(m['type']) ?? FieldKind.text,
+    label: m['label'] as String?,
+    description: m['description'] as String?,
+    options: [for (final o in (m['options'] as List? ?? const [])) FieldOption.fromJson(o)],
+    open: m['open'] == true,
+    types: [for (final t in (m['types'] as List? ?? const [])) '$t'],
+    onCards: m['onCards'] == true,
+  );
+
+  Map<String, Object?> toJson() => {
+    'type': kind.name,
+    'label': ?label,
+    'description': ?description,
+    if (options.isNotEmpty) 'options': [for (final o in options) o.toJson()],
+    if (open) 'open': true,
+    if (types.isNotEmpty) 'types': types,
+    if (onCards) 'onCards': true,
+  };
+}
+
+/// A type of document: its statuses, how they change, and what it is for.
+class TypeDef {
+  const TypeDef({
+    required this.key,
+    this.label,
+    this.description,
+    this.icon,
+    this.color,
+    this.statuses = const [],
+    this.initial,
+    this.transitions,
+  });
+
+  final String key;
+  final String? label;
+  final String? description;
+  final String? icon;
+  final String? color;
+
+  /// Where a document of this type can stand; empty: it has no status.
+  final List<FieldOption> statuses;
+
+  /// The status a new document of this type starts in; by default the
+  /// first.
+  final String? initial;
+
+  /// The moves allowed between [statuses]; null: any.
+  final List<Transition>? transitions;
+
+  String get name => label ?? _humanize(key);
+  String? get start => initial ?? statuses.firstOrNull?.value;
+  FieldOption? status(String? value) => statuses.where((s) => s.value == value).firstOrNull;
+
+  /// The moves open from [status], in order.
+  List<Transition> movesFrom(String? status) => transitions == null
+      ? [
+          for (final s in statuses)
+            if (s.value != status) Transition(to: s.value, label: 'Mark as ${s.name.toLowerCase()}'),
+        ]
+      : [
+          for (final t in transitions!)
+            if (t.leaves(status)) t,
+        ];
+
+  factory TypeDef.fromJson(String key, Map<String, Object?> m) => TypeDef(
+    key: key,
+    label: m['label'] as String?,
+    description: m['description'] as String?,
+    icon: m['icon'] as String?,
+    color: m['color'] as String?,
+    statuses: [for (final o in (m['statuses'] as List? ?? const [])) FieldOption.fromJson(o)],
+    initial: m['initial'] as String?,
+    transitions: m['transitions'] is List
+        ? [for (final t in m['transitions'] as List) Transition.fromJson((t as Map).cast())]
+        : null,
+  );
+
+  Map<String, Object?> toJson() => {
+    'label': ?label,
+    'description': ?description,
+    'icon': ?icon,
+    'color': ?color,
+    if (statuses.isNotEmpty) 'statuses': [for (final s in statuses) s.toJson()],
+    'initial': ?initial,
+    if (transitions != null) 'transitions': [for (final t in transitions!) t.toJson()],
+  };
+}
+
+class ProjectSchema {
+  const ProjectSchema({this.types = const {}, this.fields = const {}});
+
+  final Map<String, TypeDef> types;
+  final Map<String, FieldDef> fields;
+
+  /// Keys a field can't take: they are the frontmatter's own.
+  static const reserved = {'id', 'title', 'kind', 'parent', 'order', 'tags', 'file', 'created', 'updated', 'type', 'status', 'fields'};
+
+  TypeDef? type(String? key) => key == null ? null : types[key];
+
+  /// The fields a document of [type] can carry, in definition order.
+  List<FieldDef> fieldsFor(String? type) => [
+    for (final f in fields.values)
+      if (f.appliesTo(type)) f,
+  ];
+
+  /// The schema as read from `fields.json` (null: no file), over the
+  /// built-in types: a type the file defines replaces the built-in one.
+  factory ProjectSchema.fromJson(Map<String, Object?>? json) {
+    final types = {...builtInTypes};
+    final fields = <String, FieldDef>{};
+    if (json != null) {
+      for (final e in ((json['types'] as Map?) ?? const {}).entries) {
+        types['${e.key}'] = TypeDef.fromJson('${e.key}', (e.value as Map).cast());
+      }
+      for (final e in ((json['fields'] as Map?) ?? const {}).entries) {
+        fields['${e.key}'] = FieldDef.fromJson('${e.key}', (e.value as Map).cast());
+      }
+    }
+    return ProjectSchema(types: types, fields: fields);
+  }
+
+  /// What `fields.json` holds: the fields, and the types that differ from
+  /// the built-in ones.
+  Map<String, Object?> toJson() => {
+    'version': 1,
+    'types': {
+      for (final t in types.values)
+        if (builtInTypes[t.key] == null || !_same(builtInTypes[t.key]!.toJson(), t.toJson())) t.key: t.toJson(),
+    },
+    'fields': {for (final f in fields.values) f.key: f.toJson()},
+  };
+
+  /// Why [value] can't go in field [key] of a document of [type], or null
+  /// if it can. [exists] tells whether an artifact id is known.
+  String? check(String key, Object? value, String? type, {bool Function(String id)? exists}) {
+    final f = fields[key];
+    if (f == null) return 'There is no field "$key". Fields: ${fields.keys.join(', ')}';
+    if (!f.appliesTo(type)) return '"${f.name}" is for ${f.types.join(', ')} documents, not ${type ?? 'untyped ones'}';
+    if (value == null) return null;
+    String? choice(Object? v) =>
+        v is String && (f.open || f.option(v) != null)
+            ? null
+            : '"$v" is not one of ${f.name}: ${f.options.map((o) => o.value).join(', ')}';
+    return switch (f.kind) {
+      FieldKind.text => value is String ? null : '${f.name} takes text',
+      FieldKind.number => value is num ? null : '${f.name} takes a number',
+      FieldKind.date =>
+        value is String && RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(value) && DateTime.tryParse(value) != null
+            ? null
+            : '${f.name} takes a date like 2026-12-31',
+      FieldKind.checkbox => value is bool ? null : '${f.name} takes true or false',
+      FieldKind.choice => choice(value),
+      FieldKind.choices =>
+        value is List ? value.map(choice).nonNulls.firstOrNull : '${f.name} takes a list of options',
+      FieldKind.link =>
+        value is String && (exists?.call(value) ?? true) ? null : '${f.name} takes the id of an existing artifact',
+    };
+  }
+
+  // ------------------------------------------------------------ built in
+
+  static const question = 'question';
+  static const idea = 'idea';
+
+  /// The built-in types and statuses (see [builtInTypes]).
+  static const open = 'open';
+  static const leaning = 'leaning';
+  static const answered = 'answered';
+  static const proposal = 'proposal';
+  static const favoured = 'favoured';
+  static const decided = 'decided';
+  static const parked = 'parked';
+  static const dropped = 'dropped';
+
+  static const builtInTypes = {
+    question: TypeDef(
+      key: question,
+      description: 'Something to find out. Its document says what is asked and why, and holds the answer once found.',
+      icon: 'question',
+      color: '#d08700',
+      statuses: [
+        FieldOption(open, color: '#d08700', icon: 'question', description: 'Not answered yet.'),
+        FieldOption(
+          leaning,
+          color: '#8e6ac8',
+          icon: 'leaning',
+          description: 'A tentative answer exists (under ## Leaning); the question stays open.',
+        ),
+        FieldOption(
+          answered,
+          color: '#3a9ad9',
+          icon: 'answered',
+          description: 'The document holds the answer (under ## Answer).',
+        ),
+      ],
+      transitions: [
+        Transition(from: [open], to: leaning, label: 'Lean towards an answer'),
+        Transition(from: [leaning], to: open, label: 'Drop the leaning'),
+        Transition(from: [open, leaning], to: answered, label: 'Mark answered', requires: 'answer'),
+        Transition(from: [answered], to: open, label: 'Reopen'),
+      ],
+    ),
+    idea: TypeDef(
+      key: idea,
+      description: 'A proposal: something the design could include.',
+      icon: 'idea',
+      statuses: [
+        FieldOption(proposal, color: '#8d7b6b', icon: 'idea', description: 'Proposed; nothing chosen yet.'),
+        FieldOption(favoured, color: '#8e6ac8', icon: 'leaning', description: 'Preferred so far, not decided.'),
+        FieldOption(decided, color: '#2e9a5c', icon: 'decided', description: 'Settled by the user. It changes only by deciding again.'),
+        FieldOption(parked, color: '#6b7fa8', icon: 'parked', description: 'Set aside for later: neither pursued nor rejected.'),
+        FieldOption(
+          dropped,
+          color: '#c0504d',
+          icon: 'dropped',
+          strike: true,
+          description: 'Considered and rejected; kept so that it is not proposed again.',
+        ),
+      ],
+    ),
+  };
+}
+
+String _humanize(String key) {
+  final words = key.replaceAll(RegExp(r'[-_]+'), ' ').trim();
+  return words.isEmpty ? key : '${words[0].toUpperCase()}${words.substring(1)}';
+}
+
+bool _same(Object? a, Object? b) {
+  if (a is Map && b is Map) {
+    return a.length == b.length && a.keys.every((k) => b.containsKey(k) && _same(a[k], b[k]));
+  }
+  if (a is List && b is List) {
+    return a.length == b.length && [for (var i = 0; i < a.length; i++) _same(a[i], b[i])].every((x) => x);
+  }
+  return a == b;
+}
+
+extension ArtifactTyping on Artifact {
+  bool isA(String t) => type == t;
+  bool get isQuestion => type == ProjectSchema.question;
+
+  /// An open question, leaning or not.
+  bool get isOpenQuestion => isQuestion && (status == ProjectSchema.open || status == ProjectSchema.leaning);
+}

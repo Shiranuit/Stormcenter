@@ -18,7 +18,10 @@ import 'document_body.dart';
 import 'questions.dart';
 
 class DocumentView extends StatefulWidget {
-  const DocumentView({super.key});
+  const DocumentView({super.key, this.artifactId});
+
+  /// The artifact to show; by default the one open in the workspace.
+  final String? artifactId;
 
   @override
   State<DocumentView> createState() => _DocumentViewState();
@@ -60,7 +63,7 @@ class _DocumentViewState extends State<DocumentView> {
   @override
   Widget build(BuildContext context) {
     final ws = WorkspaceScope.of(context);
-    final a = ws.current;
+    final a = widget.artifactId == null ? ws.current : ws.project.artifact(widget.artifactId!);
     if (a == null) return const _NothingOpen();
     if (_sourceFor != null && _sourceFor != a.id) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _closeSource(save: true));
@@ -156,7 +159,7 @@ class _DocumentViewState extends State<DocumentView> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           header,
-          if (isQuestion(a)) QuestionBar(question: a),
+          if (a.isQuestion) QuestionBar(question: a),
           QuestionsAbout(artifact: a),
           ?preview,
         ],
@@ -338,15 +341,12 @@ class _HeaderState extends State<_Header> {
             maxLines: null,
             onSubmitted: (_) => _titleFocus.unfocus(),
             textInputAction: TextInputAction.done,
-            style: titleStyleFor(
-              a,
+            style: titleStyleFor(context, a,
               Theme.of(context).textTheme.headlineSmall?.copyWith(
                 fontWeight: FontWeight.w700,
                 letterSpacing: -0.4,
                 height: 1.25,
-              ),
-              scheme,
-            ),
+              )),
             decoration: const InputDecoration(
               border: InputBorder.none,
               contentPadding: EdgeInsets.symmetric(vertical: 6),
@@ -358,6 +358,7 @@ class _HeaderState extends State<_Header> {
             runSpacing: 6,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
+              if (!a.isQuestion) StatusButton(artifact: a),
               for (final tag in a.tags)
                 Tooltip(
                   message: 'Show everything tagged #$tag',
@@ -379,14 +380,14 @@ class _HeaderState extends State<_Header> {
               ),
               if (a.kind == ArtifactKind.folder) NewInsideButton(parent: a),
               _HeaderButton(
-                icon: builtInTagIcon(BuiltInTag.question)!,
+                icon: questionIcon,
                 label: 'Ask',
                 tooltip: a.kind == ArtifactKind.folder
                     ? 'New question in this folder'
                     : 'New question about this, linked to it',
                 onPressed: () => createFlow(
                   context,
-                  idea: BuiltInTag.question,
+                  idea: ProjectSchema.question,
                   parent: defaultPlace(ws.project, a),
                   about: a.kind == ArtifactKind.folder ? null : a.id,
                 ),
@@ -522,7 +523,7 @@ class _FolderContents extends StatelessWidget {
                     padding: const EdgeInsets.all(12),
                     child: Row(
                       children: [
-                        artifactIcon(c, scheme, size: 20),
+                        artifactIcon(context, c, size: 20),
                         const SizedBox(width: 10),
                         Expanded(
                           child: Column(
@@ -532,7 +533,7 @@ class _FolderContents extends StatelessWidget {
                                 c.title,
                                 maxLines: 2,
                                 overflow: TextOverflow.ellipsis,
-                                style: titleStyleFor(c, const TextStyle(fontWeight: FontWeight.w500), scheme),
+                                style: titleStyleFor(context, c, const TextStyle(fontWeight: FontWeight.w500)),
                               ),
                               Text(
                                 _describe(ws.project, c),
@@ -554,8 +555,8 @@ class _FolderContents extends StatelessWidget {
 
   static String _describe(Project project, Artifact a) {
     final n = project.children(a.id).length;
-    final state = stateTag(a);
-    final what = state == null ? kindLabel(a.kind) : '${kindLabel(a.kind)} · #$state';
+    final state = project.schema.type(a.type)?.status(a.status)?.name;
+    final what = state == null ? kindLabel(a.kind) : '${kindLabel(a.kind)} · $state';
     return n == 0 ? what : '$what · $n inside';
   }
 }
@@ -576,6 +577,141 @@ class _NothingOpen extends StatelessWidget {
           Text('Pick something in the tree, or press Ctrl+K to search.', style: muted),
         ],
       ),
+    );
+  }
+}
+
+/// Shows artifact [id] in a window over the current page (a whiteboard,
+/// usually), so it can be read and edited without leaving it. Clicking
+/// outside or Esc closes it; following a link inside opens that page and
+/// closes the window.
+Future<void> showArtifactWindow(BuildContext context, String id) {
+  final ws = WorkspaceScope.read(context);
+  return showDialog<void>(
+    context: context,
+    barrierColor: Colors.black.withValues(alpha: 0.35),
+    builder: (_) => WorkspaceScope(workspace: ws, child: _ArtifactWindow(id: id)),
+  );
+}
+
+/// A document over the page. Links followed inside it open in it, with a
+/// way back; it can fill the window, or become the page.
+class _ArtifactWindow extends StatefulWidget {
+  const _ArtifactWindow({required this.id});
+  final String id;
+
+  @override
+  State<_ArtifactWindow> createState() => _ArtifactWindowState();
+}
+
+class _ArtifactWindowState extends State<_ArtifactWindow> {
+  late final Workspace _ws = WorkspaceScope.read(context);
+  late final String? _page = _ws.current?.id;
+  bool Function(String id)? _previous;
+  final _trail = <String>[];
+  bool _full = false;
+
+  String get _shown => _trail.last;
+
+  @override
+  void initState() {
+    super.initState();
+    _trail.add(widget.id);
+    _previous = _ws.openInWindow;
+    _ws.openInWindow = (id) {
+      if (_ws.project.artifact(id)?.kind != ArtifactKind.document) return false;
+      if (id != _shown) setState(() => _trail.add(id));
+      return true;
+    };
+  }
+
+  @override
+  void dispose() {
+    _ws.openInWindow = _previous;
+    super.dispose();
+  }
+
+  void _back() {
+    if (_trail.length > 1) setState(_trail.removeLast);
+  }
+
+  void _close() {
+    if (mounted && Navigator.of(context).canPop()) Navigator.of(context).pop();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final size = MediaQuery.sizeOf(context);
+    return ListenableBuilder(
+      listenable: _ws,
+      builder: (context, _) {
+        _trail.removeWhere((id) => _ws.project.artifact(id) == null);
+        // Opening something else as the page means the window has done its job.
+        if (_ws.current?.id != _page || _trail.isEmpty) {
+          WidgetsBinding.instance.addPostFrameCallback((_) => _close());
+          return const SizedBox.shrink();
+        }
+        final previous = _trail.length > 1 ? _ws.project.artifact(_trail[_trail.length - 2]) : null;
+        return CallbackShortcuts(
+          bindings: {
+            const SingleActivator(LogicalKeyboardKey.arrowLeft, alt: true): _back,
+          },
+          child: Dialog(
+            insetPadding: _full ? const EdgeInsets.all(8) : const EdgeInsets.all(24),
+            clipBehavior: Clip.antiAlias,
+            child: SizedBox(
+              width: _full ? size.width : (size.width * 0.8).clamp(480, 1000),
+              height: _full ? size.height : size.height * 0.86,
+              child: Stack(
+                children: [
+                  Positioned.fill(
+                    child: Padding(
+                      padding: const EdgeInsets.only(top: 12),
+                      child: DocumentView(key: ValueKey(_shown), artifactId: _shown),
+                    ),
+                  ),
+                  if (previous != null)
+                    Positioned(
+                      left: 8,
+                      top: 8,
+                      child: TextButton.icon(
+                        icon: const Icon(Icons.arrow_back_rounded, size: 18),
+                        label: ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 220),
+                          child: Text(previous.title, overflow: TextOverflow.ellipsis),
+                        ),
+                        onPressed: _back,
+                      ),
+                    ),
+                  Positioned(
+                    right: 8,
+                    top: 8,
+                    child: Row(
+                      children: [
+                        IconButton(
+                          tooltip: _full ? 'Smaller window' : 'Fill the window',
+                          icon: Icon(_full ? Icons.close_fullscreen_rounded : Icons.fullscreen_rounded, size: 20),
+                          onPressed: () => setState(() => _full = !_full),
+                        ),
+                        IconButton(
+                          tooltip: 'Open as the page',
+                          icon: const Icon(Icons.open_in_new_rounded, size: 18),
+                          onPressed: () => _ws.open(_shown, page: true),
+                        ),
+                        IconButton(
+                          tooltip: 'Close (Esc)',
+                          icon: const Icon(Icons.close_rounded, size: 20),
+                          onPressed: _close,
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
     );
   }
 }
