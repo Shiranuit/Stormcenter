@@ -10,6 +10,7 @@ import 'package:yaml/yaml.dart';
 import 'board.dart';
 import 'card_size.dart';
 import 'schema.dart';
+import 'template.dart';
 import 'frontmatter.dart';
 import 'ids.dart';
 import 'journal.dart';
@@ -44,8 +45,20 @@ class ChangeSet {
   /// Whether the types and fields ([Project.fieldsFile]) changed.
   bool schema = false;
 
+  /// Whether a template ([Project.templatesDir]) changed.
+  bool templates = false;
+
   bool get isEmpty =>
-      artifacts.isEmpty && relations.isEmpty && threads.isEmpty && !tags && !schema;
+      artifacts.isEmpty && relations.isEmpty && threads.isEmpty && !tags && !schema && !templates;
+}
+
+/// A search as typed (see [Project.parseQuery]): the words to find, and
+/// filters as `(key, value)`: `tags`, `type`, `status` or a field's key.
+class SearchQuery {
+  const SearchQuery(this.words, {this.kind, this.filters = const []});
+  final String words;
+  final ArtifactKind? kind;
+  final List<(String, String)> filters;
 }
 
 class SearchHit {
@@ -139,7 +152,7 @@ class Project {
   /// Contents of the small data files (items, relations, comments,
   /// boards, tag colours), to diff against later with [recordSince].
   Map<String, Uint8List> snapshot() => {
-    for (final folder in ['items', 'relations', 'comments', 'boards'])
+    for (final folder in ['items', 'relations', 'comments', 'boards', templatesDir])
       if (Directory(p.join(root, folder)).existsSync())
         for (final f in Directory(
           p.join(root, folder),
@@ -256,7 +269,8 @@ class Project {
       ..relations.addAll(_relations.refresh(problems))
       ..threads.addAll(_threads.refresh(problems))
       ..tags = _refreshTags()
-      ..schema = _refreshSchema();
+      ..schema = _refreshSchema()
+      ..templates = _refreshTemplates();
   }
 
   // ---------------------------------------------------------------- schema
@@ -337,6 +351,156 @@ class Project {
   void removeField(String key) =>
       _saveSchema(ProjectSchema(types: _schema.types, fields: {..._schema.fields}..remove(key)));
 
+  // ------------------------------------------------------------- templates
+
+  /// Templates for new documents, one `<key>.md` each (see [DocTemplate]).
+  static const templatesDir = 'templates';
+
+  Map<String, DocTemplate> _templates = {};
+  String _templatesStamp = '';
+
+  /// The templates, by name.
+  List<DocTemplate> get templates => _templates.values.toList()..sort((a, b) => a.title.compareTo(b.title));
+
+  DocTemplate? template(String key) => _templates[key];
+
+  DocTemplate requireTemplate(String key) =>
+      _templates[key] ??
+      (throw ProjectException(
+        'No template "$key"${_templates.isEmpty ? '' : '. Templates: ${_templates.keys.join(', ')}'}',
+      ));
+
+  /// The template new documents of [type] get when none is named.
+  DocTemplate? defaultTemplate(String? type) =>
+      type == null ? null : _templates.values.where((t) => t.isDefault && t.type == type).firstOrNull;
+
+  bool _refreshTemplates() {
+    final dir = Directory(p.join(root, templatesDir));
+    final files = dir.existsSync()
+        ? (dir.listSync().whereType<File>().where((f) => f.path.endsWith('.md') && !p.basename(f.path).contains('.tmp-')).toList()
+            ..sort((a, b) => a.path.compareTo(b.path)))
+        : <File>[];
+    final stamp = [for (final f in files) '${p.basename(f.path)}@${f.lastModifiedSync().microsecondsSinceEpoch}'].join('|');
+    if (stamp == _templatesStamp) return false;
+    _templatesStamp = stamp;
+    final next = <String, DocTemplate>{};
+    for (final f in files) {
+      final key = p.basenameWithoutExtension(f.path);
+      try {
+        next[key] = DocTemplate.parse(key, f.readAsStringSync());
+      } on Exception catch (e) {
+        problems.add(Problem(f.path, 'Unreadable template: $e'));
+      }
+    }
+    _templates = next;
+    return true;
+  }
+
+  String _templatePath(String key) => p.join(root, templatesDir, '$key.md');
+
+  void _writeTemplate(DocTemplate t) {
+    Directory(p.join(root, templatesDir)).createSync(recursive: true);
+    _journalled(_templatePath(t.key), t.serialize());
+    _templates[t.key] = t;
+    _templatesStamp = '';
+  }
+
+  /// Adds or replaces template [t], checked against the schema. Made the
+  /// default for its type, it takes over from the previous default.
+  DocTemplate defineTemplate(DocTemplate t) {
+    if (!_key.hasMatch(t.key)) throw ProjectException('"${t.key}" can\'t name a template: use lowercase words joined by -');
+    final def = _schema.type(t.type);
+    if (t.type != null && def == null) throw ProjectException('There is no type "${t.type}". Types: ${_schema.types.keys.join(', ')}');
+    if (t.status != null && def?.status(t.status) == null) {
+      throw ProjectException(def == null ? 'A status needs a type' : '${def.name} has no status "${t.status}"');
+    }
+    if (t.isDefault && t.type == null) throw ProjectException('Only a template with a type can be its type\'s default');
+    for (final e in t.fields.entries) {
+      if (_schema.check(e.key, e.value, t.type, exists: (x) => artifact(x) != null) case final why?) {
+        throw ProjectException(why);
+      }
+    }
+    final clean = DocTemplate(
+      key: t.key,
+      name: t.name?.trim().isEmpty ?? true ? null : t.name!.trim(),
+      description: t.description?.trim().isEmpty ?? true ? null : t.description!.trim(),
+      type: t.type,
+      status: t.status,
+      tags: [
+        for (final tag in t.tags.map(normalizeTag).toSet())
+          if (tag.isNotEmpty) tag,
+      ],
+      fields: {
+        for (final e in t.fields.entries)
+          if (e.value != null) e.key: e.value,
+      },
+      body: t.body.isEmpty || t.body.endsWith('\n') ? t.body : '${t.body}\n',
+      isDefault: t.isDefault,
+    );
+    if (clean.isDefault) {
+      for (final other in _templates.values.where((o) => o.key != t.key && o.isDefault && o.type == t.type).toList()) {
+        _writeTemplate(other.copyWith(isDefault: false));
+      }
+    }
+    _writeTemplate(clean);
+    return clean;
+  }
+
+  void removeTemplate(String key) {
+    requireTemplate(key);
+    final path = _templatePath(key);
+    _journal.remember(path);
+    File(path).deleteSync();
+    _templates.remove(key);
+    _templatesStamp = '';
+  }
+
+  /// Brings document [id] in line with template [key]: the template's
+  /// type when it has none, its tags, the field values it leaves unset,
+  /// and the template's sections it lacks, appended with the template's
+  /// text under them. Returns what was added, as words; nothing added
+  /// leaves it untouched.
+  ({Artifact artifact, List<String> added}) applyTemplate(String id, String key) {
+    final a = require(id);
+    final t = requireTemplate(key);
+    if (a.kind != ArtifactKind.document) throw ProjectException('Templates are for documents');
+    if (t.type != null && a.type != null && a.type != t.type) {
+      throw ProjectException('"${a.title}" is a ${a.type}; ${t.title} is a template for ${t.type}');
+    }
+    final type = a.type ?? t.type;
+    final values = {
+      for (final e in t.fields.entries)
+        if (!a.fields.containsKey(e.key)) e.key: e.value,
+    };
+    // Everything is checked before anything is written.
+    for (final e in values.entries) {
+      if (_schema.check(e.key, e.value, type, exists: (x) => artifact(x) != null) case final why?) {
+        throw ProjectException(why);
+      }
+    }
+    final tags = [for (final tag in t.tags) if (!a.tags.contains(tag)) tag];
+    final have = {for (final s in templateSections(a.body)) s.heading.toLowerCase()};
+    final missing = [for (final s in templateSections(t.body)) if (!have.contains(s.heading.toLowerCase())) s];
+    final added = [
+      if (a.type == null && t.type != null) 'type ${t.type}',
+      for (final tag in tags) '#$tag',
+      for (final k in values.keys) 'field ${_schema.fields[k]?.name ?? k}',
+      for (final s in missing) 'section "${s.heading}"',
+    ];
+    if (added.isEmpty) return (artifact: a, added: const []);
+    if (a.type == null && t.type != null) setFields(id, type: t.type, status: t.status);
+    if (values.isNotEmpty) setFields(id, values: values);
+    if (tags.isNotEmpty || missing.isNotEmpty) {
+      final body = a.body.trimRight();
+      updateArtifact(
+        id,
+        tags: tags.isEmpty ? null : [...a.tags, ...tags],
+        body: missing.isEmpty ? null : '${[if (body.isNotEmpty) body, ...missing.map((s) => s.text)].join('\n\n')}\n',
+      );
+    }
+    return (artifact: require(id), added: added);
+  }
+
   /// Sets what [id] is ([type]), where it stands ([status]) and field
   /// [values] (null removes one), checking each against the schema:
   /// - a new type puts the document in [status], or its type's first;
@@ -399,10 +563,11 @@ class Project {
   /// Moves [id] to [status] (see [setFields]).
   Artifact setStatus(String id, String status) => setFields(id, status: status);
 
-  /// Whether [a] holds an answer: an `## Answer` section in its body, or a
-  /// document linked as answering it.
+  /// Whether [a] holds an answer: an `## Answer` section with text in its
+  /// body, or a document its answer shaped.
   bool hasAnswer(Artifact a) =>
-      RegExp(r'^## Answer\s*$', multiLine: true).hasMatch(a.body) || answersTo(a.id).isNotEmpty;
+      templateSections(a.body).any((s) => s.heading == 'Answer' && s.text.split('\n').skip(1).any((l) => l.trim().isNotEmpty)) ||
+      shapedBy(a.id).isNotEmpty;
 
   void _checkRequirement(Artifact a, String requirement, Transition move) {
     switch (requirement) {
@@ -410,7 +575,7 @@ class Project {
         if (!hasAnswer(a)) {
           throw ProjectException(
             '${move.label}: "${a.title}" has no answer yet. Write it under "## Answer" in the question, '
-            'or link what answers it.',
+            'or link what its answer shaped.',
           );
         }
       default:
@@ -587,6 +752,7 @@ class Project {
     'boards',
     'relations',
     'comments',
+    templatesDir,
   ];
 
   /// Fires (debounced) whenever something in the project folder changes.
@@ -766,11 +932,58 @@ class Project {
           .toList()
         ..sort((a, b) => a.created.compareTo(b.created));
 
+  /// Reads a search as typed: `kind:board`, `#combat` or `tag:combat`,
+  /// `type:idea`, `status:open` and a field's `key:value` filter (a value
+  /// with spaces goes in quotes: `milestone:"Vertical slice"`); every other
+  /// word is searched. Values are matched to the schema's spelling, so
+  /// `priority:p1` finds P1.
+  SearchQuery parseQuery(String text) {
+    final words = <String>[];
+    final filters = <(String, String)>[];
+    ArtifactKind? kind;
+    String canonical(String key, String value) {
+      final low = value.toLowerCase();
+      final known = switch (key) {
+        'tags' => artifacts.expand((a) => a.tags).toSet(),
+        'type' => _schema.types.keys,
+        'status' => _schema.types.values.expand((t) => t.statuses.map((s) => s.value)),
+        _ => _schema.fields[key]?.options.map((o) => o.value) ?? const <String>[],
+      };
+      return known.where((k) => k.toLowerCase() == low).firstOrNull ?? value;
+    }
+
+    for (final m in RegExp(r'([a-z][a-z0-9-]*):(?:"([^"]*)"|(\S+))|#(\S+)|(\S+)').allMatches(text)) {
+      if (m[4] != null) {
+        filters.add(('tags', canonical('tags', normalizeTag(m[4]!))));
+        continue;
+      }
+      if (m[5] != null) {
+        words.add(m[5]!);
+        continue;
+      }
+      final key = m[1]!, value = m[2] ?? m[3]!;
+      final asKind = key == 'kind' ? ArtifactKind.values.where((k) => k.name == value).firstOrNull : null;
+      if (asKind != null) {
+        kind = asKind;
+      } else if (key == 'tag') {
+        filters.add(('tags', canonical('tags', normalizeTag(value))));
+      } else if (key == 'type' || key == 'status' || _schema.fields.containsKey(key)) {
+        filters.add((key, canonical(key, value)));
+      } else {
+        words.add(m[0]!);
+      }
+    }
+    return SearchQuery(words.join(' '), kind: kind, filters: filters);
+  }
+
+  /// Artifacts matching every word of [query] (in the title, body or tags),
+  /// best first, and every filter: [kind], [tag] and [filters] (see
+  /// [SearchQuery]). With no words, everything matching the filters.
   List<SearchHit> search(
     String query, {
     ArtifactKind? kind,
     String? tag,
-    Map<String, String> where = const {},
+    Iterable<(String, String)> filters = const [],
     int limit = 20,
   }) {
     final terms = query
@@ -782,7 +995,7 @@ class Project {
     for (final a in artifacts) {
       if (kind != null && a.kind != kind) continue;
       if (tag != null && !a.tags.contains(tag)) continue;
-      if (!where.entries.every((e) => carries(a, e.key, e.value))) continue;
+      if (!filters.every((f) => carries(a, f.$1, f.$2))) continue;
       if (terms.isEmpty) {
         hits.add(SearchHit(a, 0, null, null));
         continue;
@@ -832,10 +1045,27 @@ class Project {
     Map<String, Object?> fields = const {},
     double? order,
     KanbanTemplate kanbanTemplate = KanbanTemplate.priority,
+    String? template,
   }) {
     _requireFolder(parent);
     if (kind.hasFilePayload) {
       throw ProjectException('Use importFile to create ${kind.name} artifacts');
+    }
+    // A template fills in what isn't given; a document of a type that has
+    // a default template gets it unless one is named.
+    final t = template != null
+        ? requireTemplate(template)
+        : (kind == ArtifactKind.document ? defaultTemplate(type) : null);
+    if (t != null) {
+      if (kind != ArtifactKind.document) throw ProjectException('Templates are for documents');
+      if (type != null && t.type != null && type != t.type) {
+        throw ProjectException('${t.title} is a template for ${t.type}, not $type');
+      }
+      status ??= t.status;
+      type ??= t.type;
+      tags = [...t.tags, ...?tags?.where((x) => !t.tags.contains(x))];
+      fields = {...t.fields, ...fields};
+      if (body.trim().isEmpty) body = t.body;
     }
     // What it is and where it stands, checked before anything is written.
     final def = _schema.type(type);
@@ -1254,8 +1484,9 @@ class Project {
   /// Relation type from a question to what it is about.
   static const questionsRelation = 'questions';
 
-  /// Relation type from an answer to the question it answers.
-  static const answersRelation = 'answers';
+  /// Relation type from an answered question to a document its answer
+  /// shaped: the decision it led to, or the idea it changed.
+  static const shapesRelation = 'shapes';
 
   /// Creates a question (type `question`, status `open`) titled [question], in [parent]
   /// (a folder, or the top level), linked `questions` to [about] when given.
@@ -1279,24 +1510,25 @@ class Project {
   }
 
   /// Moves question [questionId] to `answered`. [text] is written into it
-  /// under an `## Answer` heading; [by] is a document linked to it as its
-  /// answer. Without either, the question must already hold its answer.
-  Artifact answer(String questionId, {String? text, String? by}) {
+  /// under an `## Answer` heading; [shapes] is a document its answer shaped
+  /// (the decision it led to), linked question → document. Without either,
+  /// the question must already hold its answer.
+  Artifact answer(String questionId, {String? text, String? shapes}) {
     final q = require(questionId);
     if (!q.isQuestion) throw ProjectException('"${q.title}" is not a question');
-    if (by != null) {
-      require(by);
-      if (by == questionId) {
-        throw ProjectException('A question cannot answer itself');
+    if (shapes != null) {
+      require(shapes);
+      if (shapes == questionId) {
+        throw ProjectException('A question cannot shape itself');
       }
       final already = relations.any(
         (r) =>
-            r.type == answersRelation &&
-            r.from.artifact == by &&
-            r.to.artifact == questionId,
+            r.type == shapesRelation &&
+            r.from.artifact == questionId &&
+            r.to.artifact == shapes,
       );
       if (!already) {
-        link(Endpoint(by), Endpoint(questionId), type: answersRelation);
+        link(Endpoint(questionId), Endpoint(shapes), type: shapesRelation);
       }
     }
     final answer = text?.trim() ?? '';
@@ -1320,8 +1552,10 @@ class Project {
     }
   }
 
-  /// The answered questions on [board] that a card on it answers, each
-  /// with the node of the first such card.
+  /// The answered questions on [board] that shaped a decided document with
+  /// a card on it, each with the node of the first such card. A decision
+  /// holds the design an answer led to, so its card can stand for the
+  /// question; an idea the answer only refined can't.
   Map<BoardNode, BoardNode> _answeredOn(Board board) {
     final nodeOf = <String, BoardNode>{
       for (final n in board.nodes.reversed)
@@ -1330,7 +1564,7 @@ class Project {
     return {
       for (final n in board.nodes)
         if (artifact(n.artifact ?? '') case final a? when a.isQuestion && a.status == ProjectSchema.answered)
-          n: ?answersTo(n.artifact!).map((a) => nodeOf[a.id]).nonNulls.firstOrNull,
+          n: ?shapedBy(n.artifact!).where((a) => a.status == ProjectSchema.decided).map((a) => nodeOf[a.id]).nonNulls.firstOrNull,
     };
   }
 
@@ -1341,10 +1575,10 @@ class Project {
   }
 
   /// Sets whether board [boardId] shows answered questions as cards. Folded,
-  /// an answered question whose answer has a card on the board leaves it
-  /// (the answer's card stands for it), now and whenever one is answered.
-  /// Unfolded, each answered question that something on the board answers
-  /// comes back under that card, in its frame, and the frame (or the board)
+  /// an answered question that shaped a decided document with a card on the
+  /// board leaves it (that card stands for it), now and whenever one is
+  /// answered. Unfolded, each answered question that shaped a decision on
+  /// the board comes back under that card, in its frame, and the frame (or the board)
   /// is arranged by connections. Returns how many cards left or came back.
   int foldAnswered(String boardId, bool fold) {
     final board = readBoard(boardId);
@@ -1355,10 +1589,11 @@ class Project {
 
     final shown = {for (final n in board.nodes) ?n.artifact};
     final byFrame = <String?, List<String>>{};
-    for (final answering in board.nodes.where((n) => n.artifact != null).toList()) {
+    final decisions = board.nodes.where((n) => artifact(n.artifact ?? '')?.status == ProjectSchema.decided).toList();
+    for (final answering in decisions) {
       for (final r in relations) {
-        if (r.type != answersRelation || r.from.artifact != answering.artifact) continue;
-        final q = artifact(r.to.artifact);
+        if (r.type != shapesRelation || r.to.artifact != answering.artifact) continue;
+        final q = artifact(r.from.artifact);
         if (q == null || !q.isQuestion || q.status != ProjectSchema.answered || !shown.add(q.id)) continue;
         final (w, h) = estimateCardSize(q);
         final placed = placeOnBoard(boardId, [
@@ -1377,22 +1612,30 @@ class Project {
         (byFrame[frame] ??= []).add(placed.id);
       }
     }
-    drawRelations(boardId, types: {answersRelation});
+    drawRelations(boardId, types: {shapesRelation});
     for (final frame in byFrame.keys) {
       arrangeByLinks(boardId, frameId: frame);
     }
     return byFrame.values.fold(0, (n, ids) => n + ids.length);
   }
 
-  /// Opens answered question [questionId] again. Its answers stay linked.
+  /// Opens answered question [questionId] again. What it shaped stays linked.
   Artifact reopen(String questionId) => setStatus(questionId, ProjectSchema.open);
 
   /// Questions (open or answered) linked as being about [id], newest first.
   List<Artifact> questionsAbout(String id) => _linkedFrom(id, questionsRelation, (a) => a.isQuestion);
 
-  /// Documents linked as answering [questionId], oldest first.
-  List<Artifact> answersTo(String questionId) =>
-      _linkedFrom(questionId, answersRelation, (_) => true).reversed.toList();
+  /// Documents the answer of question [questionId] shaped, oldest first.
+  List<Artifact> shapedBy(String questionId) => [
+    for (final r in relations)
+      if (r.type == shapesRelation && r.from.artifact == questionId) ?artifact(r.to.artifact),
+  ];
+
+  /// Questions whose answer shaped document [id].
+  List<Artifact> shapersOf(String id) => [
+    for (final r in relations)
+      if (r.type == shapesRelation && r.to.artifact == id) ?artifact(r.from.artifact),
+  ];
 
   /// What question [questionId] is about, with the block when it has one.
   List<Endpoint> aboutOf(String questionId) => [
@@ -1696,7 +1939,7 @@ class Project {
       for (final r in relations) r.type,
       ...['related', 'expands', 'depends-on', 'contradicts', 'alternative-to', 'example-of'],
       questionsRelation,
-      answersRelation,
+      shapesRelation,
     };
     var tied = 0, added = 0;
     for (final r in relations) {

@@ -236,14 +236,16 @@ class BoardCanvasState extends State<BoardCanvas> {
   Color? _frameTint(Board board, BoardNode f) {
     if (namedColor(f.color) case final c?) return c;
     final counts = <String, int>{};
+    final colors = <String, Color>{};
     for (final n in board.inside(f)) {
       final a = _ws.project.artifact(n.artifact ?? '');
-      final topic = a?.tags.firstOrNull;
-      if (topic != null) counts.update(topic, (c) => c + 1, ifAbsent: () => 1);
+      if ((a == null ? null : topicOf(_ws.project, a)) case (final key, final color)) {
+        colors[key] = color;
+        counts.update(key, (c) => c + 1, ifAbsent: () => 1);
+      }
     }
     if (counts.isEmpty) return null;
-    final top = counts.entries.reduce((a, b) => b.value > a.value ? b : a).key;
-    return tagColor(_ws.project, top);
+    return colors[counts.entries.reduce((a, b) => b.value > a.value ? b : a).key];
   }
 
   /// [nodes] with what the frames among them hold.
@@ -994,7 +996,7 @@ class BoardCanvasState extends State<BoardCanvas> {
           if (_board?.foldAnswered ?? false)
             item('unfold', Icons.unfold_more_rounded, 'Show answered questions as cards')
           else
-            item('fold', Icons.unfold_less_rounded, 'Fold answered questions into their answers'),
+            item('fold', Icons.unfold_less_rounded, 'Fold answered questions into their decisions'),
           if (_board?.nodes.any((n) => n.type == BoardNodeType.shape && (n.shape ?? 'rect') == 'rect') ?? false)
             item('allToFrames', Icons.crop_free_rounded, 'Turn every rectangle into a frame'),
         ],
@@ -1050,7 +1052,7 @@ class BoardCanvasState extends State<BoardCanvas> {
             SnackBar(
               content: Text(
                 fold
-                    ? 'Answered questions now fold into the card that answers them${n == 0 ? '' : ' ($n left the board)'}. They stay in the project.'
+                    ? 'Answered questions now fold into the decision they shaped${n == 0 ? '' : ' ($n left the board)'}. They stay in the project.'
                     : 'Answered questions show as cards${n == 0 ? '' : ' ($n came back)'}.',
               ),
             ),

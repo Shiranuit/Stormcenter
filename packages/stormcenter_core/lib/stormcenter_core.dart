@@ -12,3 +12,4 @@ export 'src/markdown.dart';
 export 'src/model.dart';
 export 'src/project.dart';
 export 'src/schema.dart';
+export 'src/template.dart';

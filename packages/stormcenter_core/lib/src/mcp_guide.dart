@@ -6,6 +6,7 @@ const guideTopics = <String, String>{
   'brainstorming': _brainstorming,
   'model': _model,
   'fields': _fields,
+  'templates': _templates,
   'tags': _tags,
   'links': _links,
   'questions': _questions,
@@ -21,6 +22,7 @@ Stormcenter guide. Call guide with one of these topics (or "all"):
 - brainstorming: how to brainstorm well here. Read it before adding ideas.
 - model: folders, documents, media, what goes where.
 - fields: document types, their statuses and transitions, and the project's fields.
+- templates: the skeletons new documents start from, and bringing old ones in line.
 - tags: free labels, colours, descriptions.
 - links: inline links, embeds, block anchors, typed relations and what each type means.
 - questions: asking, answering, parking and deciding. The answer lives in the question's own document.
@@ -53,6 +55,8 @@ A good Stormcenter project is one you can think with: distinct ideas, each in it
   3. How it works or plays: a concrete example or scenario, with numbers when they matter.
   4. Consequences and costs: what it changes elsewhere, what it makes harder.
   5. Open points: each becomes a question with ask_question, not a bullet left in the text.
+- Where it came from (the sources, who decided it) goes in closing lines at the end, never in the first sentence: cards show the first lines.
+- When the project has a template for the type (list_templates), the document follows it: create_artifact applies the type's default, and apply_template brings an older one in line.
 - Put it in the folder of its topic. If the user's document already holds the idea in a section, promote that section rather than copying it.
 
 ## 4. Connect everything
@@ -62,7 +66,8 @@ A good Stormcenter project is one you can think with: distinct ideas, each in it
 
 ## 5. Converge through a question
 - A choice between alternatives is a question: ask it ("Which parry model fits the stamina economy?") about the source idea, and put the comparison in its details: what each alternative is best at, what it costs, what it depends on, linking each one. The comparison then lives in one place, not inside one of the rivals.
-- The choice is recorded by answering that question and setting the chosen idea's status to decided and the others' to dropped (or parked), with set_fields.
+- The choice is recorded by answering that question, with shapes linking the chosen idea, and setting that idea's status to decided and the others' to dropped (or parked), with set_fields. The decided idea ends with a "Shaped by:" line linking the question.
+- When the decision would only repeat the answer, no decision document is written: the answered question is the record.
 
 ## 6. Make it visible
 - Lay the result out on the topic's whiteboard (see guide whiteboards): the source in the middle or on the left, alternatives side by side, questions next to what they are about, connectors for the relations.
@@ -75,7 +80,7 @@ Five structures, one job each:
 | Structure | Job | Answers |
 |---|---|---|
 | Folders | Storage only | Where is this file? |
-| Links and relations | Meaning | What is this about, what depends on or answers what? |
+| Links and relations | Meaning | What is this about, what depends on what, which answer shaped what? |
 | Tags | Cross-cutting categories, coloured | What kind of thing is this? |
 | Whiteboards | Thinking spatially | How do these ideas fit together? |
 | Kanbans | Order | What comes first? |
@@ -110,7 +115,7 @@ Every document can say what it is (its type), where it stands (its status) and a
   - question: open, leaning (a tentative answer, written under ## Leaning; still open), answered (the answer is written under ## Answer). Made by ask_question; answered by answer_question.
   - idea: proposal, favoured (preferred so far), decided (settled by the user), parked (deferred on purpose), dropped (rejected, kept as history; its title is struck through, and a line in it says why).
 - A document without a type is a plain note. Give ideas the type idea; a document that only lists candidates or holds source material suits a type the project defines for it.
-- A status changes only by its type's transitions: set_fields with status. The reply lists the moves open next. A question can't become answered before its answer is written (or a linked document answers it).
+- A status changes only by its type's transitions: set_fields with status. The reply lists the moves open next. A question can't become answered before its answer is written (or it is linked to what it shaped).
 - define_type adds a type (lore-page, catalogue, source...) with its own statuses and transitions, or changes a built-in one for this project. Keep statuses few, each with a description saying when it applies.
 
 ## Fields
@@ -119,6 +124,17 @@ Every document can say what it is (its type), where it stands (its status) and a
 - Set values with set_fields (fields: {"priority": "P1"}; null removes one), or when creating a document (create_artifact fields).
 - Fields are for what the project sorts, groups or filters by: priority, milestone, owner, area. Kanban columns can be tied to a choice field's values, and search filters by them (priority:P1).
 - Don't define a field for something one document needs: that belongs in its text.''';
+
+const _templates = '''
+# Templates
+
+A template is the skeleton of a kind of document: its type and starting status, its tags and field values, and its body, usually the ## sections every such document should have. Documents of one kind that share sections are easy to read, compare and keep complete.
+
+- list_templates shows them with their sections; read_template one in full.
+- create_artifact with template starts a document from it: everything not given comes from the template (a body given replaces the template's). A type's default template applies when no template is named, ask_question included.
+- define_template adds or replaces one. Its body holds the ## sections, each with a line saying what goes there, which the writer replaces. Keep a template to the sections every document of its kind needs: a section that is often left empty doesn't belong in it.
+- apply_template brings an existing document in line: type if it has none, tags, unset fields, and the missing sections appended at the end, each with the template's line under it. It never changes or removes what the document has, so moving existing text into the new sections is a separate edit (edit_body).
+- When a template changes, documents made from it don't: apply_template brings them in line.''';
 
 const _links = '''
 # Links, anchors and relations
@@ -144,7 +160,7 @@ Three kinds of connection, each for its own purpose.
   - A example-of B: A is a concrete instance of the general idea B.
   - A highlights B: A draws attention to something in B (often a block).
   - A questions B: A is a question about B. Created by ask_question; do not create it by hand.
-  - A answers B: A is a document that answers question B. Created by answer_question with answered_by.
+  - A shapes B: the answer of question A shaped document B (the decision it led to, or the idea it changed). Created by answer_question with shapes.
   - A related B: a connection with no more precise meaning. Use it last.
 - Add a note when the reason for the relation is not obvious.''';
 
@@ -164,9 +180,9 @@ Open points are first-class: never leave a question buried in prose or a "TODO" 
 ## Answering
 - The answer belongs in the question's own document, below its details. The question document is the record of the discussion and its outcome; do not create a separate "answer" document.
 - answer_question with answer writes the answer into the question document (under ## Answer) and moves it to status answered. If you already wrote the answer into its body with edit_body, call answer_question without answer to mark it.
-- Only when a document that already exists answers the question, use answered_by: it links that document (answers) and marks the question answered.
+- When the answer leads to a decision, or changes an idea, that document holds the design and the question holds the answer that led there. answer_question with shapes links them (question shapes document). Several answers can shape one decision. When the decision would only repeat the answer, there is no decision document: the answered question is the record.
 - A tentative answer goes in the question's document under ## Leaning, and the question moves to status leaning (set_fields): it stays open, and lists show it apart from questions with no answer at all. A passing suggestion fits in a comment instead.
-- When an answer changes another document, that document is updated and linked to the question, so the reason for the change can be traced.
+- When an answer changes another document, that document is updated and linked from the question with shapes, so the reason for the change can be traced.
 - reopen_question puts an answered question back to open.
 - On a Kanban with status columns, moving a card follows the same transitions: a question can't move to Answered before its answer is written.
 
@@ -204,7 +220,7 @@ A whiteboard is for thinking spatially: how ideas fit together. It is a view: re
 - Read the board first (read_board) and work with its existing arrangement: place new cards near what they relate to, in free space, never on top of other nodes.
 - Leave about 40 to 60 units between cards. Group by theme into frames (frame_on_board), one per cluster.
 - arrange_on_board lays nodes out in an even grid; given a single frame, it lays out what the frame holds and fits the frame around it. tidy_board spreads apart whatever overlaps on the whole board (inside frames first, growing them). Use them instead of computing coordinates by hand. tidy_board keeps the layout: inside a frame, nodes stay in their columns; frames keep their rows.
-- fold_answered_questions lets a whiteboard leave answered questions out: the decision or idea that answers one stands for it on the board (and says so in an "Answers:" line), and the question stays in the project and the Questions Kanban. A board about the current state of a design reads better folded; one about how the choices were reached reads better with the questions shown.
+- fold_answered_questions lets a whiteboard leave answered questions out: the decided document it shaped stands for it on the board (and says so in a "Shaped by:" line); an answer that only refined an idea keeps its card, and the question stays in the project and the Questions Kanban. A board about the current state of a design reads better folded; one about how the choices were reached reads better with the questions shown.
 - arrange_by_connections lays a board (or one frame) out by its connectors: a question or note with a single link sits right below what it is about, connected cards end up side by side, frames with many links between them end up near each other, and connectors cross less. It reorders things, so it suits a board that grew messy; tidy_board keeps the layout as it is.
 - Put the source idea at the centre or on the left, the ideas that expand it around or to its right, rival alternatives side by side at the same height, and each question right next to the card it is about.
 - Without x/y, place_on_board lays the new nodes out in rows to the right of the existing content: fine for a quick drop, then frame and arrange them.

@@ -11,6 +11,7 @@ import '../../state/workspace.dart';
 import '../document/markdown_view.dart';
 import '../kanban/kanban_screen.dart';
 import '../media.dart';
+import '../fields.dart';
 import '../style.dart';
 import 'board_canvas.dart';
 import 'board_painters.dart';
@@ -41,7 +42,7 @@ double readableSize(double zoom) {
 /// colour of its first tag, else of its status, else none.
 Color? cardAccent(Project project, BoardNode node, Artifact a) {
   if (namedColor(node.color) case final c?) return c;
-  if (a.tags.firstOrNull case final topic?) return tagColor(project, topic);
+  if (topicOf(project, a) case (_, final c)) return c;
   return hexColor(statusOf(project.schema, a)?.color);
 }
 
@@ -407,6 +408,7 @@ class _ArtifactCard extends StatelessWidget {
     // ...but keeps a dozen characters a line, so words do not break.
     final titleSize = compact ? math.min(readable, (node.w - 40) / 6.6).clamp(22.0, 72.0) : 15.0;
     final titleLines = compact ? math.max(1, ((node.h - 24) / (titleSize * 1.25)).floor()) : 2;
+    final badges = cardFieldBadges(ws.project.schema, a);
     final header = Padding(
       padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
       child: Column(
@@ -461,7 +463,7 @@ class _ArtifactCard extends StatelessWidget {
                 ),
             ],
           ),
-          if ((a.tags.isNotEmpty || a.status != null) && !compact)
+          if (!compact && (a.tags.isNotEmpty || a.status != null || badges.isNotEmpty))
             Padding(
               padding: const EdgeInsets.only(top: 6, left: 24),
               child: Wrap(
@@ -471,6 +473,7 @@ class _ArtifactCard extends StatelessWidget {
                 children: [
                   if (statusOf(ws.project.schema, a) case final status?) StatusBadge(status: status),
                   for (final t in a.tags) TagChip(tag: t, color: tagColor(ws.project, t), dense: true),
+                  ...badges,
                 ],
               ),
             ),
@@ -590,7 +593,8 @@ class _ArtifactCard extends StatelessWidget {
     final doc = MarkdownDoc(a.body);
     final rows = <Widget>[];
     var shown = 0;
-    for (var i = 0; i < doc.blocks.length && shown < cardTextLimit; i++) {
+    for (final i in _cardOrder(a, doc)) {
+      if (shown >= cardTextLimit) break;
       final b = doc.blocks[i];
       final text = doc.blockText(b);
       shown += text.length;
@@ -641,6 +645,20 @@ class _ArtifactCard extends StatelessWidget {
       );
     }
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: rows);
+  }
+
+  /// The order a card shows [doc]'s blocks in, as indices into it. An
+  /// answered question shows its `## Answer` section first: on a board the
+  /// card stands for the answer, and the context comes after.
+  static List<int> _cardOrder(Artifact a, MarkdownDoc doc) {
+    final all = [for (var i = 0; i < doc.blocks.length; i++) i];
+    if (!a.isQuestion || a.status != ProjectSchema.answered) return all;
+    bool topHeading(int i) =>
+        doc.blocks[i].type == BlockType.heading && RegExp(r'^#{1,2} ').hasMatch(doc.blockText(doc.blocks[i]));
+    final start = all.where((i) => topHeading(i) && RegExp(r'^## Answer\s*$').hasMatch(doc.blockText(doc.blocks[i]).trim())).firstOrNull;
+    if (start == null) return all;
+    final end = all.where((i) => i > start && topHeading(i)).firstOrNull ?? all.length;
+    return [for (var i = start; i < end; i++) i, for (final i in all) if (i < start || i >= end) i];
   }
 
   /// First part of a body, with embeds shown as their titles.
