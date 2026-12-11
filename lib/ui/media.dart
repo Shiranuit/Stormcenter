@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:pdfrx/pdfrx.dart';
@@ -19,6 +20,73 @@ class PdfFullView extends StatelessWidget {
       ),
     ),
   );
+}
+
+/// [v] rounded up to a power of two (at least 1/64, at most 8): a scale
+/// that changes in steps, so that zooming re-decodes a picture only when
+/// it has doubled or halved on screen.
+double pixelStep(double v) =>
+    math.pow(2, (math.log(math.max(v, 1 / 64)) / math.ln2).ceil()).toDouble().clamp(1 / 64, 8);
+
+/// The picture in [file], decoded no bigger than it is shown: as many
+/// pixels across as its box takes on screen (the box's width, or for
+/// [BoxFit.cover] its longer side, times the device pixel ratio), rounded
+/// up to a power of two. A picture shown small (a card on a zoomed-out
+/// whiteboard, a Kanban card) does not hold its full size in memory. A
+/// whiteboard sets the pixel ratio of its cards to what one board unit
+/// takes on screen.
+class ScreenImage extends StatelessWidget {
+  const ScreenImage(
+    this.file, {
+    super.key,
+    this.fit = BoxFit.contain,
+    this.width,
+    this.height,
+    this.alignment = Alignment.center,
+  });
+  final File file;
+  final BoxFit fit;
+  final double? width;
+  final double? height;
+  final AlignmentGeometry alignment;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) {
+      final w = width != null && width!.isFinite ? width! : constraints.maxWidth;
+      final h = height != null && height!.isFinite ? height! : constraints.maxHeight;
+      var across = w.isFinite ? w : null;
+      if (fit == BoxFit.cover && h.isFinite) across = math.max(across ?? 0, h);
+      final ratio = MediaQuery.maybeDevicePixelRatioOf(context) ?? 1;
+      final pixels = across == null || across <= 0
+          ? null
+          : (pixelStep(across * ratio / 256) * 256).clamp(16, 8192).round();
+      return Image.file(
+        file,
+        fit: fit,
+        width: width,
+        height: height,
+        alignment: alignment,
+        cacheWidth: pixels,
+        // The picture already shown stays while a sharper one decodes.
+        gaplessPlayback: true,
+      );
+    },
+  );
+}
+
+/// [child] drawn as if each logical pixel took [pixels] device pixels:
+/// what a whiteboard card shows takes that many screen pixels per board
+/// unit, so pictures, PDF pages and nested boards in it are drawn as sharp
+/// as they are seen and no sharper.
+class AtPixelRatio extends StatelessWidget {
+  const AtPixelRatio({super.key, required this.pixels, required this.child});
+  final double pixels;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) =>
+      MediaQuery(data: MediaQuery.of(context).copyWith(devicePixelRatio: pixels), child: child);
 }
 
 /// First page of a PDF, for cards and embeds.

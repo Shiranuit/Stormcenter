@@ -11,6 +11,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../state/workspace.dart';
 import '../comments_panel.dart';
 import '../dialogs.dart';
+import '../media.dart' show pixelStep;
 import '../media_import.dart';
 import '../style.dart';
 import '../document/document_view.dart';
@@ -2952,6 +2953,7 @@ class BoardCanvasState extends State<BoardCanvas> {
       ancestors.length,
       n.type == BoardNodeType.frame || key0 == CardDetail.title ? readableSize(_zoom) : 0.0,
       n.type == BoardNodeType.frame ? _frameTint(_board!, n) : null,
+      _pixelsFor(n, ws),
     );
     final cached = _nodeViews[n.id];
     if (cached != null && cached.$1 == key) return cached.$2;
@@ -2978,6 +2980,7 @@ class BoardCanvasState extends State<BoardCanvas> {
             onExitNested: _exitNested,
             blockHandles: handles,
             onBlockPointerDown: () => _blockPress = true,
+            pixels: key.$15,
           ),
         ),
       ),
@@ -2987,6 +2990,24 @@ class BoardCanvasState extends State<BoardCanvas> {
   }
 
   final _nodeViews = <String, (Object, Widget)>{};
+
+  /// For a card showing a picture, a PDF page, a page (which may hold
+  /// pictures), a Kanban or a board: the screen pixels a board unit takes,
+  /// in steps (so the card is drawn again only when that doubles or
+  /// halves). 0 for the rest, which draw the same at any zoom.
+  double _pixelsFor(BoardNode n, Workspace ws) {
+    if (n.type != BoardNodeType.artifact) return 0;
+    final kind = ws.project.artifact(n.artifact ?? '')?.kind;
+    const sharp = {
+      ArtifactKind.image,
+      ArtifactKind.pdf,
+      ArtifactKind.document,
+      ArtifactKind.kanban,
+      ArtifactKind.board,
+    };
+    if (!sharp.contains(kind)) return 0;
+    return pixelStep((MediaQuery.maybeDevicePixelRatioOf(context) ?? 1) * _zoom);
+  }
 
   /// Whether node [n] shows drag handles on its blocks: a document card,
   /// selected on its own, on an interactive top-level board.
