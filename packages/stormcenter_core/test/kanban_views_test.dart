@@ -47,6 +47,22 @@ void main() {
     expect(found('created:>2000-01-01 title:delta'), ['Delta']);
   });
 
+  test('the search language takes OR, groups and excluded groups', () {
+    List<String> found(String q) => titles(project.find(project.parseQuery(q), limit: 0).hits.map((h) => h.artifact.id))..sort();
+    expect(found('build-state:planned OR #combat'), ['Alpha', 'Gamma'], reason: 'across properties');
+    expect(found('estimate:any build-state:building OR #combat'), ['Beta', 'Gamma'], reason: 'OR binds before the space');
+    expect(found('(type:question estimate:<3) OR (milestone:M2 #combat)'), ['Alpha', 'Gamma']);
+    expect(found('kind:document -(type:question OR milestone:any)'), ['Delta']);
+    expect(found('alpha OR beta OR "gam"'), ['Alpha', 'Beta', 'Gamma'], reason: 'words too');
+    expect(found('(alpha OR beta) estimate:>3'), ['Beta']);
+    expect(found('milestone:"M1" OR milestone:"M2"'), ['Beta', 'Gamma'], reason: 'quotes kept whole');
+    expect(found('(alpha OR beta) AND estimate:>3)'), ['Beta'], reason: 'AND as a space; a stray ) dropped');
+    expect(found('(alpha OR beta'), ['Alpha', 'Beta'], reason: 'an unclosed group closes at the end');
+    expect(found('estimate:>=2 OR'), ['Alpha', 'Beta', 'Gamma'], reason: 'a trailing OR is ignored');
+    expect(project.parseQuery('(#a OR #b) status:open').filtersOnly, isTrue);
+    expect(project.parseQuery('#a OR word').filtersOnly, isFalse);
+  });
+
   test('without views, a Kanban shows its columns', () {
     final v = project.resolveView(kanban.id);
     expect(v.view.group, isNull);

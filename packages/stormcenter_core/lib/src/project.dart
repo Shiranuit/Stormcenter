@@ -73,6 +73,8 @@ class SearchQuery {
     this.folder,
     this.missing = const [],
     this.tests = const [],
+    this.anyOf = const [],
+    this.noneOf = const [],
   });
 
   /// Words found anywhere: title, body or tags.
@@ -101,8 +103,36 @@ class SearchQuery {
   /// Tests beyond one value: any of several, a comparison, any value.
   final List<FieldTest> tests;
 
+  /// Alternatives (`a OR b`): of each list, at least one query must match.
+  final List<List<SearchQuery>> anyOf;
+
+  /// Groups that must not match (`-(a b)`).
+  final List<SearchQuery> noneOf;
+
   /// Nothing to match in the text: only filters.
-  bool get filtersOnly => words.trim().isEmpty && phrases.isEmpty && title.isEmpty;
+  bool get filtersOnly =>
+      words.trim().isEmpty &&
+      phrases.isEmpty &&
+      title.isEmpty &&
+      anyOf.every((g) => g.every((q) => q.filtersOnly));
+
+  /// This query with more conditions: [kind] and [folder] when given,
+  /// [filters] added; the rest kept.
+  SearchQuery refine({ArtifactKind? kind, Iterable<(String, String)> filters = const [], String? folder}) =>
+      SearchQuery(
+        words,
+        kind: kind ?? this.kind,
+        filters: [...this.filters, ...filters],
+        phrases: phrases,
+        title: title,
+        exclude: exclude,
+        excludeFilters: excludeFilters,
+        folder: folder ?? this.folder,
+        missing: missing,
+        tests: tests,
+        anyOf: anyOf,
+        noneOf: noneOf,
+      );
 }
 
 class SearchHit {
@@ -1034,7 +1064,119 @@ class Project {
   /// to exclude any of these (`-status:dropped`, `-draft`). Every other
   /// word is searched. Values are matched to the schema's spelling, so
   /// `priority:p1` finds P1.
+  ///
+  /// Terms side by side must all match. `OR` between two terms takes
+  /// either, and binds them before the spaces do: `status:open priority:P1
+  /// OR #urgent` is open, and P1 or urgent. Parentheses group terms:
+  /// `(type:idea #biomes) OR (type:question status:open)`; `-(...)`
+  /// excludes what the group matches.
   SearchQuery parseQuery(String text) {
+    // The text cut into terms, "(", "-(", ")" and "OR"; quotes kept whole.
+    final parts = <String>[];
+    var i = 0;
+    while (i < text.length) {
+      final c = text[i];
+      if (c.trim().isEmpty) {
+        i++;
+      } else if (c == '(' || c == ')') {
+        parts.add(c);
+        i++;
+      } else if (c == '-' && i + 1 < text.length && text[i + 1] == '(') {
+        parts.add('-(');
+        i += 2;
+      } else {
+        final start = i;
+        var quoted = false;
+        while (i < text.length && (quoted || (text[i].trim().isNotEmpty && text[i] != '(' && text[i] != ')'))) {
+          if (text[i] == '"') quoted = !quoted;
+          i++;
+        }
+        parts.add(text.substring(start, i));
+      }
+    }
+    // A ")" that closes nothing is dropped.
+    var depth = 0;
+    parts.removeWhere((p) {
+      if (p == '(' || p == '-(') depth++;
+      if (p != ')') return false;
+      if (depth == 0) return true;
+      depth--;
+      return false;
+    });
+    var at = 0;
+    String? peek() => at < parts.length ? parts[at] : null;
+    late SearchQuery Function() all;
+    // One term: a group, an excluded group, or a plain term (null when the
+    // text runs out or a group closes).
+    (SearchQuery?, String?, bool) term() {
+      final p = peek();
+      if (p == null || p == ')' || p == 'OR') return (null, null, false);
+      at++;
+      if (p == '(' || p == '-(') {
+        final q = all();
+        if (peek() == ')') at++;
+        return (q, null, p == '-(');
+      }
+      return (null, p, false);
+    }
+
+    // Terms side by side, each perhaps with alternatives (`a OR b`).
+    all = () {
+      final plain = <String>[];
+      final anyOf = <List<SearchQuery>>[];
+      final noneOf = <SearchQuery>[];
+      while (true) {
+        if (peek() == 'OR' || peek() == 'AND') {
+          at++; // A stray OR, or AND (the same as a space).
+          continue;
+        }
+        final (group, word, not) = term();
+        if (group == null && word == null) break;
+        if (peek() != 'OR') {
+          if (not) {
+            noneOf.add(group!);
+          } else if (group != null) {
+            anyOf.add([group]);
+          } else {
+            plain.add(word!);
+          }
+          continue;
+        }
+        SearchQuery one((SearchQuery?, String?, bool) t) => t.$3
+            ? SearchQuery('', noneOf: [t.$1!])
+            : t.$1 ?? _parseTerms(t.$2!);
+        final either = [one((group, word, not))];
+        while (peek() == 'OR') {
+          at++;
+          final next = term();
+          if (next.$1 == null && next.$2 == null) break;
+          either.add(one(next));
+        }
+        anyOf.add(either);
+      }
+      final q = _parseTerms(plain.join(' '));
+      return anyOf.isEmpty && noneOf.isEmpty
+          ? q
+          : SearchQuery(
+              q.words,
+              kind: q.kind,
+              filters: q.filters,
+              phrases: q.phrases,
+              title: q.title,
+              exclude: q.exclude,
+              excludeFilters: q.excludeFilters,
+              folder: q.folder,
+              missing: q.missing,
+              tests: q.tests,
+              anyOf: anyOf,
+              noneOf: noneOf,
+            );
+    };
+    return all();
+  }
+
+  /// Terms side by side (no OR, no groups): see [parseQuery].
+  SearchQuery _parseTerms(String text) {
     final words = <String>[];
     final phrases = <String>[];
     final title = <String>[];
@@ -1191,13 +1333,24 @@ class Project {
   /// in all (every one when [limit] is 0 or less). A folder
   /// [SearchQuery.folder] that doesn't exist matches nothing.
   ({List<SearchHit> hits, int total}) find(SearchQuery q, {int limit = 20, String sort = 'relevance'}) {
-    final terms = q.words.toLowerCase().split(RegExp(r'\s+')).where((t) => t.isNotEmpty).toList();
-    final wanted = [...terms, ...q.phrases, ...q.title];
-    String? within;
-    if (q.folder != null) {
-      within = resolveFolder(q.folder!)?.id;
-      if (within == null) return (hits: const [], total: 0);
+    List<String> termsOf(SearchQuery q) =>
+        q.words.toLowerCase().split(RegExp(r'\s+')).where((t) => t.isNotEmpty).toList();
+    // The words and phrases a match is scored on: those wanted anywhere
+    // in the query, alternatives too.
+    Iterable<String> wantedOf(SearchQuery q) sync* {
+      yield* termsOf(q);
+      yield* q.phrases;
+      yield* q.title;
+      for (final g in q.anyOf) {
+        for (final b in g) {
+          yield* wantedOf(b);
+        }
+      }
     }
+
+    final wanted = wantedOf(q).toSet().toList();
+    if (q.folder != null && resolveFolder(q.folder!) == null) return (hits: const [], total: 0);
+    final folders = <String, String?>{};
     bool empty(Artifact a, String key) {
       final v = switch (key) {
         'type' => a.type,
@@ -1216,23 +1369,38 @@ class Project {
       caseSensitive: false,
     ).firstMatch(q.words.trim());
     final idHit = byId == null ? null : artifact(byId[1]!.toLowerCase());
-    final hits = <SearchHit>[];
-    for (final a in artifacts) {
-      if (q.kind != null && a.kind != q.kind) continue;
-      if (!q.filters.every((f) => carries(a, f.$1, f.$2))) continue;
-      if (q.excludeFilters.any((f) => carries(a, f.$1, f.$2))) continue;
-      if (!q.missing.every((k) => empty(a, k))) continue;
-      if (!q.tests.every((t) => passes(a, t))) continue;
-      if (within != null && !ancestors(a.id).any((x) => x.id == within)) continue;
-      if (a == idHit) {
-        hits.add(SearchHit(a, 1 << 30, null, byId![2]));
-        continue;
+    // Whether [a] matches [q]; [words] false: its filters only.
+    bool matches(Artifact a, SearchQuery q, {bool words = true}) {
+      if (q.kind != null && a.kind != q.kind) return false;
+      if (!q.filters.every((f) => carries(a, f.$1, f.$2))) return false;
+      if (q.excludeFilters.any((f) => carries(a, f.$1, f.$2))) return false;
+      if (!q.missing.every((k) => empty(a, k))) return false;
+      if (!q.tests.every((t) => passes(a, t))) return false;
+      if (q.folder case final f?) {
+        final within = folders.putIfAbsent(f, () => resolveFolder(f)?.id);
+        if (within == null || !ancestors(a.id).any((x) => x.id == within)) return false;
       }
+      if (!q.anyOf.every((g) => g.any((b) => matches(a, b)))) return false;
+      if (q.noneOf.any((b) => matches(a, b))) return false;
+      if (!words) return true;
       final title = a.title.toLowerCase();
       final body = a.body.toLowerCase();
       bool anywhere(String t) => title.contains(t) || body.contains(t) || a.tags.contains(t);
-      if (!terms.every(anywhere) || !q.phrases.every(anywhere) || !q.title.every(title.contains)) continue;
-      if (q.exclude.any(anywhere)) continue;
+      return termsOf(q).every(anywhere) &&
+          q.phrases.every(anywhere) &&
+          q.title.every(title.contains) &&
+          !q.exclude.any(anywhere);
+    }
+
+    final hits = <SearchHit>[];
+    for (final a in artifacts) {
+      if (a == idHit && matches(a, q, words: false)) {
+        hits.add(SearchHit(a, 1 << 30, null, byId![2]));
+        continue;
+      }
+      if (!matches(a, q)) continue;
+      final title = a.title.toLowerCase();
+      final body = a.body.toLowerCase();
       if (wanted.isEmpty) {
         hits.add(SearchHit(a, 0, null, null));
         continue;
