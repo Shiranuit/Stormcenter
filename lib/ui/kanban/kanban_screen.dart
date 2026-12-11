@@ -1,11 +1,15 @@
+import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:stormcenter_core/stormcenter_core.dart';
 import 'package:flutter/rendering.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:path/path.dart' as p;
 
 import '../../state/workspace.dart';
+import '../board/board_screen.dart';
 import '../dialogs.dart';
+import '../media.dart';
 import '../fields.dart';
 import '../document/document_view.dart';
 import '../document/markdown_view.dart';
@@ -725,6 +729,32 @@ class _Card extends StatelessWidget {
     }
   }
 
+  /// What a card that isn't a page shows under its title: its picture, its
+  /// first frame or page, or a whiteboard or Kanban drawn small. A card
+  /// drawn inside a preview shows no whiteboard or Kanban of its own, so
+  /// previews never nest without end.
+  Widget? _preview(BuildContext context, Workspace ws) {
+    final file = artifact.file == null ? null : p.join(ws.project.root, artifact.file!);
+    final exists = file != null && File(file).existsSync();
+    final Widget? view = switch (artifact.kind) {
+      ArtifactKind.image when exists => Image.file(File(file), fit: BoxFit.cover, width: double.infinity, height: 140),
+      ArtifactKind.pdf when exists => SizedBox(height: 160, child: PdfThumbnail(path: file)),
+      ArtifactKind.video when exists => SizedBox(height: 150, child: MediaPlayer(path: file, audioOnly: false, controls: false)),
+      ArtifactKind.audio when exists => MediaPlayer(path: file, audioOnly: true),
+      ArtifactKind.board when interactive => BoardPreview(artifact: artifact, ancestors: {kanbanId}, height: 170),
+      ArtifactKind.kanban when interactive && artifact.id != kanbanId => SizedBox(
+        height: 170,
+        child: KanbanPreview(kanbanId: artifact.id, maxCards: 3),
+      ),
+      _ => null,
+    };
+    if (view == null) return null;
+    return Padding(
+      padding: const EdgeInsets.only(top: 7),
+      child: ClipRRect(borderRadius: BorderRadius.circular(5), child: view),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final ws = WorkspaceScope.read(context);
@@ -764,6 +794,7 @@ class _Card extends StatelessWidget {
                   ),
                 ],
               ),
+              ?_preview(context, ws),
               if (snippet != null)
                 Padding(
                   padding: const EdgeInsets.only(top: 4),

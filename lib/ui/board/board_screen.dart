@@ -209,13 +209,14 @@ class _Sep extends StatelessWidget {
 
 /// Read-only preview of a board, fitted to its content (used in embeds).
 class BoardPreview extends StatelessWidget {
-  const BoardPreview({super.key, required this.artifact, required this.ancestors});
+  const BoardPreview({super.key, required this.artifact, required this.ancestors, this.height = 360});
   final Artifact artifact;
   final Set<String> ancestors;
+  final double height;
 
   @override
   Widget build(BuildContext context) => SizedBox(
-    height: 360,
+    height: height,
     child: ClipRRect(
       borderRadius: BorderRadius.circular(6),
       child: ColoredBox(
