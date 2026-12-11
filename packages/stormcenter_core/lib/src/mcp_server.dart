@@ -213,8 +213,13 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
             '`title:word` in the title only, `kind:board`, `tag:x` or `#x`, '
             '`type:question`, `status:open`, a field (`priority:P1`), '
             '`key:none` for a field (or type, status, tag) left empty, '
+            '`key:any` for any value, `key:a,b` for any of several, '
+            '`key:>3` or `created:>=2026-06-01` to compare, '
             '`in:<folder id or title>` for what a folder holds at any depth, '
-            'and a leading - to exclude (`-status:dropped`, `-draft`). With '
+            'and a leading - to exclude (`-status:dropped`, `-draft`). '
+            '`OR` takes either of the terms beside it (`status:open OR '
+            '#urgent`), parentheses group terms (`(type:idea #biomes) OR '
+            '(type:question status:open)`), `-(...)` excludes a group. With '
             'only filters, lists everything they match. sort: relevance '
             '(default), updated, created or title. The reply says how many '
             'match in all. For exact lines with line numbers, use grep.',
@@ -1701,21 +1706,14 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
       throw ProjectException('sort is relevance, updated, created or title, not "$sort"');
     }
     final found = project.find(
-      SearchQuery(
-        q.words,
-        kind: _optKind(args) ?? q.kind,
+      q.refine(
+        kind: _optKind(args),
         filters: [
-          ...q.filters,
           if (_optString(args, 'tag') case final t?) ('tags', Project.normalizeTag(t)),
           if (_optString(args, 'type') case final t?) ('type', t),
           if (_optString(args, 'status') case final st?) ('status', st),
         ],
-        phrases: q.phrases,
-        title: q.title,
-        exclude: q.exclude,
-        excludeFilters: q.excludeFilters,
         folder: folder,
-        missing: q.missing,
       ),
       limit: _optInt(args, 'limit') ?? 20,
       sort: sort,

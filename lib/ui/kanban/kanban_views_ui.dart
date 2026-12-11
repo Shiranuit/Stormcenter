@@ -484,7 +484,9 @@ class _FilterBarState extends State<_FilterBar> {
       onPressed: () => setState(() => _asText = !_asText),
       icon: Icon(_asText ? Icons.filter_list_rounded : Icons.code_rounded),
     );
-    if (_asText) {
+    // OR and groups don't read as a row of conditions: shown as text.
+    final grouped = RegExp(r'(^|\s)OR(\s|$)|[()]').hasMatch(widget.view.filter.replaceAll(RegExp(r'"[^"]*"'), ''));
+    if (_asText || grouped) {
       return Row(
         mainAxisSize: MainAxisSize.min,
         children: [
