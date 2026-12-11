@@ -119,10 +119,14 @@ class ArtifactSearch extends StatefulWidget {
     this.hint = 'Search titles, text or an id; filter with #tag, status:open, priority:P1…',
     this.maxHeight = 420,
     this.initialQuery = '',
+    this.only,
   });
 
   final void Function(SearchHit hit) onPick;
   final Set<String> exclude;
+
+  /// When given, only these artifacts are found (the cards of a board).
+  final Set<String>? only;
   final String hint;
   final double maxHeight;
   final String initialQuery;
@@ -149,7 +153,10 @@ class _ArtifactSearchState extends State<ArtifactSearch> {
     // the latest changed first.
     final q = project.parseQuery(_query.text);
     final hits = project.find(q, limit: 200, sort: q.filtersOnly ? 'updated' : 'relevance').hits;
-    return hits.where((h) => !widget.exclude.contains(h.artifact.id)).take(40).toList();
+    return hits
+        .where((h) => !widget.exclude.contains(h.artifact.id) && (widget.only?.contains(h.artifact.id) ?? true))
+        .take(40)
+        .toList();
   }
 
   @override
@@ -272,6 +279,36 @@ class _ArtifactSearchState extends State<ArtifactSearch> {
       ],
     );
   }
+}
+
+/// Finds a card on a board: a search over [cards] (artifact ids) only,
+/// the latest changed first until something is typed. [onPick] gets the
+/// artifact picked.
+Future<void> showCardSearch(BuildContext context, {required Set<String> cards, required void Function(String id) onPick}) {
+  final ws = WorkspaceScope.read(context);
+  return showDialog<void>(
+    context: context,
+    builder: (dialogContext) => WorkspaceScope(
+      workspace: ws,
+      child: Dialog(
+        alignment: const Alignment(0, -0.6),
+        child: SizedBox(
+          width: 620,
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: ArtifactSearch(
+              only: cards,
+              hint: 'Find a card on this board: title, text or id',
+              onPick: (hit) {
+                Navigator.pop(dialogContext);
+                onPick(hit.artifact.id);
+              },
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
 }
 
 /// The search palette (Ctrl+K). [query] prefills it, e.g. `#combat`.

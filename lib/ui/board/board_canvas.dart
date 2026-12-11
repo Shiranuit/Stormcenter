@@ -628,6 +628,47 @@ class BoardCanvasState extends State<BoardCanvas> {
     return true;
   }
 
+  /// Selects the card of artifact [id] (or the node of that id) and centres
+  /// the view on it, close enough to read it. False when it isn't here.
+  bool revealCard(String id) {
+    final board = _board;
+    if (board == null) return false;
+    final n = board.node(id) ?? board.nodes.where((n) => n.artifact == id).firstOrNull;
+    if (n == null) return false;
+    setState(() {
+      _selectedEdge = null;
+      _selected
+        ..clear()
+        ..add(n.id);
+      if (_zoom < 0.5) _zoom = 0.75;
+      _pan = Offset(_size.width / 2, _size.height / 2) - _worldRect(n).center * _zoom;
+    });
+    _viewChanged();
+    return true;
+  }
+
+  /// Ctrl+F: a search over the cards on this board; the one picked is
+  /// selected and shown.
+  Future<void> findCard() async {
+    final board = _board;
+    if (board == null) return;
+    final cards = {for (final n in board.nodes) ?n.artifact};
+    await showCardSearch(context, cards: cards, onPick: revealCard);
+    if (mounted) _focus.requestFocus();
+  }
+
+  int? _handledFocus;
+
+  /// A request to show a card here (Workspace.showOnBoard), once.
+  void _handleFocus(Workspace ws) {
+    final focus = ws.focus;
+    if (widget.depth != 0 || focus == null || focus.artifact != widget.boardId || focus.serial == _handledFocus) return;
+    _handledFocus = focus.serial;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && !revealCard(focus.anchor)) showToast(context, 'It is not on this board.');
+    });
+  }
+
   /// Fits the view to world rectangle [r].
   void showRect(Rect r) {
     if (_size.isEmpty) return;
@@ -2681,6 +2722,10 @@ class BoardCanvasState extends State<BoardCanvas> {
       }
       return KeyEventResult.handled;
     }
+    if (key == LogicalKeyboardKey.keyF && HardwareKeyboard.instance.isControlPressed && widget.depth == 0) {
+      findCard();
+      return KeyEventResult.handled;
+    }
     if (key == LogicalKeyboardKey.keyF &&
         !HardwareKeyboard.instance.isControlPressed &&
         followLink(back: HardwareKeyboard.instance.isShiftPressed)) {
@@ -2730,6 +2775,7 @@ class BoardCanvasState extends State<BoardCanvas> {
       builder: (context, constraints) {
         _size = constraints.biggest;
         _initView(ws);
+        _handleFocus(ws);
         final visible = (Offset.zero & _size).inflate(200);
         _computeTiles(board);
         final groupBox = _groupBox();
