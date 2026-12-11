@@ -1,0 +1,51 @@
+# The project tree
+
+Folders are storage by topic, and nothing else. Meaning lives in relations, state in statuses, order on Kanbans. A good tree lets the user guess where something is filed from its topic alone.
+
+## Example: a game world brainstorm
+
+```
+World brainstorm/                         root: the scope of the project
+  Overview                                document, tag overview
+  Glossary                                document, tag overview
+  World map                               whiteboard: one frame per section
+  Roadmap                                 Kanban: Phase D | Phase E | ... (tied to the milestone field)
+  Priorities                              Kanban: Now | Next | Later
+  Questions                               Kanban: every question, by status (scope: type question)
+  Sources/                                material ideas come from (type source); kept off the boards
+    W: World structure
+    S: Living systems
+  World shape and regions/
+    World shape and regions: tracker      Kanban scoped to this folder
+    Regions of 4 to 16 km2                idea, decided
+    Danger grows with distance from the start village
+    How is danger laid out on the map?    question, answered
+  Story and magic/
+    Story and magic: tracker
+    Corruption: how it spreads            whiteboard: a diagram, nested on the World map
+    Corruption: an arrival-time field     idea, decided
+    Sanctity: a field computed from its sources
+    Which model drives the long story?    question, leaning
+  Cultures/
+    Cultures: tracker
+    Human cultures/                       a subfolder, because Cultures holds more than 25 documents
+    Non-human societies/
+```
+
+## Rules
+
+- **Sections are folders one level under the root**, named with a topic noun: "Story and magic", "Biomes and landforms". Write in each folder's body what belongs in it (`update_artifact` with body), since that text helps decide where new documents go.
+- **Use a subfolder only when a section passes about 25 documents** and splits cleanly in two or three ("Human cultures", "Non-human societies"). Keep the tree three levels deep at most. A deep tree hides things; search and boards find them better.
+- **These are never folder names:** a status ("Done", "Decided", "Ideas", "To sort"), a priority, a person, a date, or "Misc". Each of those is a status, a field, a tag or a Kanban column.
+- **Questions live beside what they are about.** `ask_question` with `about` files them there, so there is no "Questions" folder. The Questions Kanban gathers them all.
+- **Boards and Kanbans live in the folder of their scope:** the map and the project Kanbans at the root, a section tracker and its topic boards in the section.
+- **Sources go in a "Sources" folder** with their own type: viewpoint reports, research, transcripts, notes the user pasted. Documents cite them in a closing "Sources:" line and link them; sources stay off the boards.
+- **The Overview is the front door.** It says what the project is and how it was made, explains the types, statuses and fields in a line each, lists the facts the user has fixed, and links the map, the Kanbans and the Glossary. Update it when the structure changes.
+
+## Reorganising an existing project
+
+1. Read the tree and count documents per folder.
+2. Propose the moves in one list ("Move X, Y, Z from Misc to Cultures"; "Split Cultures into ..."), and wait for the user's yes.
+3. Move with `move_artifact`: relations, comments and board placements follow the document.
+4. When a document mixes several ideas, `promote` each section into its own document instead of copying text. It leaves an embed behind, and comments on the moved blocks follow.
+5. Update the Overview, the section trackers' scope and the map's frames to match.

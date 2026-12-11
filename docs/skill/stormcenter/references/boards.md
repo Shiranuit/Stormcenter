@@ -1,0 +1,73 @@
+# Whiteboards
+
+Whiteboards follow thinking, not folders. A project has **one map**, and **topic boards** only where a topic needs room of its own. Read `guide whiteboards` for the tool details.
+
+## Which boards to have
+
+| Board | Holds | When |
+|---|---|---|
+| The map (root folder) | Every section as a frame, subframes by subtopic, the Start here frame | Always, exactly one |
+| A topic board (section folder) | One topic in depth: a diagram, a comparison, a tree, a timeline, a map of a place | When a subframe passes about 15 cards, or the topic needs a drawing or a layout of its own |
+
+A whiteboard per section would only repeat the folders, and relations between sections would vanish from sight. Each topic board sits as a nested card in its subframe on the map. Use `update_board_nodes` with `show: [x, y, w, h]` to frame its most telling part. The map then keeps the topic's core cards (decided ideas, open questions), and the topic board holds the detail. A card can be on both.
+
+## The map
+
+```
++- Start here -------------------+   +- World shape and regions ---------------------------+
+| Overview         Glossary      |   | +- Regions and scale ----+ +- Danger -------------+ |
+| [Roadmap Kanban]               |   | | Regions of 4-16 km2    | | Danger grows with... | |
+| Build plan                     |   | | How large is a region?  | | How is danger laid..?| |
++--------------------------------+   | +------------------------+ +----------------------+ |
+                                     | [World shape: tracker]                              |
+                                     +-----------------------------------------------------+
++- Story and magic --------------------------------------------------------------+
+| +- Magic: corruption and sanctity -+ +- The long story --------------------------+ |
+| | Magic properties in order        | | The long story   Generated     No fixed    | |
+| | Corruption    Sanctity           | | Which model...?  warlords      ending      | |
+| +----------------------------------+ | Does an age end...?            Seals...    | |
+| +- The World Tree -+ +- Creatures and myth -+                                    | |
+| | The World Tree   | | Trolls and sunlight  | [Corruption: how it spreads] (board) | |
+| | ...can be destroyed| Nurseries           | [Story and magic: tracker] (Kanban)  | |
++--------------------------------------------------------------------------------+
+```
+
+- **Start here:** the Overview, the Glossary, the Roadmap Kanban, and the project's main plan. Put it top left.
+- **One frame per section**, titled like its folder. Lay out sections that relate most next to each other.
+- **Subframes by subtopic,** three to six per section, each named for what its cards share: "Magic: corruption and sanctity", "The long story". Don't make subframes by status ("Decided", "Open"): the badges and the tracker already show status.
+- **Inside a subframe:** the source or decided core first, the ideas that expand it beside it, rivals side by side, and each question right below the card it is about.
+- **The section's tracker and its topic boards** go as cards in the section frame.
+- **Size.** Keep a subframe to about 15 cards and a section to about 40. Past that, move the detail to a topic board.
+
+## Building or reorganising a section frame
+
+This was tested on a real map: it splits a crowded section frame into subframes.
+
+1. Run `read_board` and `view_board` around the section frame. Group its cards by subtopic using their relations (`list_relations`): what expands or depends on what. Move strays out (a card from another section, an overview document) with `update_board_nodes` and `frame`.
+2. For each subtopic, run `frame_on_board` with its cards and a title. The new frame nests inside the section frame by itself.
+3. Inside each subframe, run `arrange_by_connections` with `frame`: questions go under their document and linked cards side by side. For a hierarchy, use `arrange_as_tree` from its root instead.
+4. Run `arrange_on_board` with just the section frame and `columns: 2` (or 3). That lays out its subframes in a grid, and the frame fits around them.
+5. Run `tidy_board` to settle the other sections. It can shift whole frames to make room, so look at `view_board` around the whole map afterwards.
+6. For a new section, place its cards with `place_on_board` and `frame` set to the section frame, then continue from step 2.
+
+## Topic boards
+
+Make one in the section folder (`create_artifact` with kind `board`), then put it on the map as a card in its subframe. Common layouts:
+
+- **Comparison**, for a big question:
+  ```
+           [Question?]
+   [Option A]  [Option B]  [Option C]      side by side, same height
+   [needs X]   [costs Y]   [example Z]     what each depends on or implies
+  ```
+  Link the options `alternative-to` each other, and the question's details compare them.
+- **Tree**, for an idea and what expands it, a hierarchy or a tech tree. Connect parents to children (relations, or `line: true` for a drawing), then `arrange_as_tree` from the root. Use `direction: down` for an org-chart look and `right` for a mind map.
+- **Diagram**, for a process, a loop or a decision: see diagrams.md. Put the cards the diagram is about in a frame beside it.
+- **Timeline:** frames left to right, one per era, phase or season, with cards inside in order.
+- **Map of a place:** a picture (an imported map or sketch) with cards and stickies placed on it, grouped with it.
+
+## Checks after every layout change
+
+- Run `view_board`. Look for cards over cards, cards straddling a frame edge, connectors crossing a whole frame, cut-off text, and frames joined by accident.
+- Run `read_board` and check each frame's members. A node moved into a frame's area joins it.
+- Fold answered questions (`fold_answered_questions`) on boards about the current design. Keep them shown on boards about how decisions were reached.

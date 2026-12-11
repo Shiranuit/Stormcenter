@@ -1,0 +1,69 @@
+# Planning: milestones, priorities, trackers
+
+Tracking works best in **tied columns**: a column shows every document carrying a value and fills itself. Answering a question or deciding an idea moves its card, so nobody updates the boards by hand. Read `guide planning` and `guide kanbans` for the tool details.
+
+## Setting up (once, after the user agrees)
+
+1. **Milestones.** Look for an existing field first: a phase, a release or a build-plan step (`list_fields`) is the milestone field, so don't add a second. Otherwise ask the user for the milestones and run:
+   ```
+   define_field key: milestone, kind: choice, on_cards: true, types: [idea, question]
+     options: [{value: m1-prototype, description: "Walk the world, one biome"}, {value: m2-slice, description: ...}]
+   ```
+2. **Priority:**
+   ```
+   define_field key: priority, kind: choice, on_cards: true, types: [idea, question]
+     options: [{value: now, description: "Being worked on, or blocking"}, {value: next, ...}, {value: later, ...}]
+   ```
+3. **Tasks** only if the project needs work items that are neither ideas nor questions ("Draw the region map"): `define_type` task, with statuses todo, doing, done and dropped.
+4. **A tracker per section**, in the section folder:
+   ```
+   create_artifact kind: kanban, title: "Story and magic: tracker", parent: <section>, template: empty
+   set_kanban_scope kanban: <id>, folder: <section>
+   set_kanban_columns kanban: <id>, columns:
+     ["Open questions #status:open", "Leaning #status:leaning", "Proposals #status:proposal",
+      "Favoured #status:favoured", "Decided #status:decided"]
+   ```
+   With tasks, add `"To do #status:todo", "Doing #status:doing", "Done #status:done"`.
+5. **Project Kanbans** at the root, each scoped to the root folder:
+   - Roadmap: `["Phase D #phase:D", "Phase E #phase:E", ...]`, one column per milestone value.
+   - Priorities: `["Now #priority:now", "Next #priority:next", "Later #priority:later"]`.
+   - Questions: scope type question, columns by status. Many projects have it already.
+6. **On the map:** each tracker goes as a card in its section's frame, and the Roadmap goes in the Start here frame. The user can open them in place.
+
+## What a section tracker shows
+
+```
+# Story and magic: tracker
+## Open questions (tied to status:open)
+  - Does an age end with a timeskip (cycle of ages)?        priority now
+## Leaning
+  - Which model drives the long story?
+## Proposals
+  - Nurseries: where creature lines are born                priority now
+  - The World Tree
+## Favoured
+  - Generated warlords                                       priority next, phase G
+## Decided
+  - Corruption: an arrival-time field                        phase G
+```
+
+Read it left to right: what is undecided, what is leaning, what is settled. Within a column, the order is the priority: use `place_on_kanban` with `position: 0` for the most pressing.
+
+## Priorities in practice
+
+- Give **now** to three to five items per section at most: what blocks other work, or what the user is about to discuss. Everything else is next or later.
+- A blocking question is `now` and sits first in its column.
+- Give a milestone only when the work is truly planned for it. Leave everything else without one; the Roadmap then shows what each milestone really holds.
+
+## A review, when the user asks where things stand
+
+1. `read_kanban` on Priorities: what is in Now, and what has finished (answered or decided) and can leave it?
+2. For each section tracker: open questions without a priority, proposals waiting for a comparison question, and favoured ideas ready for the user's decision.
+3. `read_kanban` on the Roadmap: what does the next milestone still hold that is open?
+4. Report, as `[[id|Title]]` links:
+   - what moved
+   - what is in Now
+   - the three to five questions the user should answer next
+   - any milestone at risk
+
+   Change priorities only after the user agrees.
