@@ -262,6 +262,27 @@ A Kanban is an artifact with `kind: kanban`. It is for prioritising: columns lef
 - Deleting an artifact removes its cards. Dropping a column moves its cards to the first remaining column.
 - New boards start with Now / Next / Later.
 
+### Kanban views
+
+A Kanban can have **views**, shown as tabs: ways of looking at its cards. A Kanban without views shows its columns as they are. `views` in the payload (format version 3):
+
+```json
+{ "id": "v1", "name": "Build", "layout": "board", "source": "scope",
+  "filter": "build-state:planned,building -status:dropped",
+  "group": "build-state", "subgroup": "milestone",
+  "sort": [{"key": "priority"}, {"key": "updated", "descending": true}],
+  "properties": ["status", "estimate"], "hidden": ["done"], "hideEmpty": true,
+  "order": {"building": ["k3m9x2ab"]} }
+```
+
+- **layout:** `board` (columns; a sub-group makes swimlanes), `table` (a row per document, a column per property) or `list` (compact rows under group headings).
+- **source:** `board`, the Kanban's cards (its plain columns and what its tied columns pull in), or `scope`, every document in its scope (folder, tag, type; the whole project without one), on the Kanban or not.
+- **filter:** the search syntax (`Project.parseQuery`), which also takes `key:a,b` (any of), `key:>3`, `due:<2027-01-01`, `created:>=2026-06-01` (compare; numbers as numbers, a day against a timestamp's day) and `key:any` (any value; `-key:none` too).
+- **group:** null for the Kanban's own columns (with source `scope`, a last group "Not on this Kanban"), else `status`, `type`, `tags`, `folder` or a field: a group per value, in the schema's order (a status's or a choice's options, types), tags and folders by name, others sorted; then "No …" (shown only when it holds cards). A multi-valued property (tags, a multi-choice field) puts a card in each of its values' groups. **subgroup** cuts every group the same way, into lanes.
+- **sort:** keys in turn (options in their order, numbers as numbers, missing values last); none for the hand-made order: the columns' own, or `order` by group value.
+- Moving a card in a view (`moveInView`) gives it the value of the group and lane it lands in, as a tied column does: a status by its type's transitions, a type, a tag in place of the one it left, a folder, a field's value; "No …" takes it off. Grouped by columns, it moves between columns.
+- Adding the first view to a Kanban keeps its columns as a view before it (`saveKanbanView`).
+
 ## Agent integration
 
 ### MCP server (`stormcenter_mcp --project <dir>`)

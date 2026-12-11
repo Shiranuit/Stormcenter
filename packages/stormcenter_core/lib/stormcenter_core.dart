@@ -10,6 +10,8 @@ export 'src/frontmatter.dart'
 export 'src/ids.dart' show newId, slugify;
 export 'src/importer.dart';
 export 'src/kanban.dart';
+export 'src/kanban_view.dart';
+export 'src/kanban_views.dart';
 export 'src/markdown.dart';
 export 'src/mermaid.dart';
 export 'src/model.dart';

@@ -1,3 +1,5 @@
+import 'kanban_view.dart';
+
 /// A column of a Kanban board.
 ///
 /// A **plain** column lists its cards by hand. A **tied** column shows every
@@ -104,14 +106,25 @@ enum KanbanTemplate {
 /// cards, each card a reference to an artifact. An artifact appears at
 /// most once per Kanban.
 class Kanban {
-  Kanban({List<KanbanColumn>? columns, this.scope = const KanbanScope()})
-    : columns = columns ?? [];
+  Kanban({List<KanbanColumn>? columns, this.scope = const KanbanScope(), List<KanbanView>? views})
+    : columns = columns ?? [],
+      views = views ?? [];
 
-  static const formatVersion = 2;
+  static const formatVersion = 3;
   static const defaultColumns = ['Now', 'Next', 'Later'];
 
   final List<KanbanColumn> columns;
   KanbanScope scope;
+
+  /// Ways of looking at the cards, as tabs; none means one, the columns as
+  /// they are.
+  final List<KanbanView> views;
+
+  KanbanView? view(String idOrName) {
+    final lower = idOrName.trim().toLowerCase();
+    return views.where((v) => v.id == idOrName).firstOrNull ??
+        views.where((v) => v.name.toLowerCase() == lower).firstOrNull;
+  }
 
   KanbanColumn? column(String idOrTitle) {
     for (final c in columns) {
@@ -141,11 +154,15 @@ class Kanban {
       for (final c in (json['columns'] as List? ?? const []))
         KanbanColumn.fromJson((c as Map).cast()),
     ],
+    views: [
+      for (final v in (json['views'] as List? ?? const [])) KanbanView.fromJson((v as Map).cast()),
+    ],
   );
 
   Map<String, Object?> toJson() => {
     'version': formatVersion,
     if (!scope.isEmpty) 'scope': scope.toJson(),
     'columns': [for (final c in columns) c.toJson()],
+    if (views.isNotEmpty) 'views': [for (final v in views) v.toJson()],
   };
 }
