@@ -1040,6 +1040,21 @@ Text about beacons.
     expect(q.filters, [('tags', 'lore'), ('status', 'open'), ('tags', 'x')]);
   });
 
+  test('search finds a document by its id, as a link, or a block of it', () {
+    final a = project.createArtifact(title: 'Pricing', body: 'Plans.\n');
+    project.createArtifact(title: 'Other', body: 'Mentions ${a.id} in passing.\n');
+    for (final text in [a.id, '[${a.id}]', '[[${a.id}|Pricing]]', a.id.toUpperCase()]) {
+      expect(project.find(project.parseQuery(text)).hits.first.artifact.id, a.id, reason: text);
+    }
+    final block = project.find(project.parseQuery('${a.id}#b3k9')).hits.first;
+    expect((block.artifact.id, block.anchor), (a.id, 'b3k9'));
+    expect(
+      project.find(project.parseQuery('${a.id} type:idea')).hits.map((h) => h.artifact.id),
+      isNot(contains(a.id)),
+      reason: 'filters still apply',
+    );
+  });
+
   test('search by title, phrase, folder, missing value and exclusion, sorted', () {
     project.defineField(
       const FieldDef(key: 'priority', kind: FieldKind.choice, options: [FieldOption('now'), FieldOption('later')]),
