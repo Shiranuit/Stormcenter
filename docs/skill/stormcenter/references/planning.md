@@ -17,12 +17,12 @@ Tracking works best in **tied columns**: a column shows every document carrying 
 3. **Tasks** only if the project needs work items that are neither ideas nor questions ("Draw the region map"): `define_type` task, with statuses todo, doing, done and dropped.
 4. **A tracker per section**, in the section folder:
    ```
-   create_artifact kind: kanban, title: "Story and magic: tracker", parent: <section>, template: empty
-   set_kanban_scope kanban: <id>, folder: <section>
-   set_kanban_columns kanban: <id>, columns:
-     ["Open questions #status:open", "Leaning #status:leaning", "Proposals #status:proposal",
-      "Favoured #status:favoured", "Decided #status:decided"]
+   create_artifact kind: kanban, title: "Story and magic: tracker", parent: <section>, template: empty,
+     scope: {folder: <section>},
+     columns: ["Open questions #status:open", "Leaning #status:leaning", "Proposals #status:proposal",
+               "Favoured #status:favoured", "Decided #status:decided"]
    ```
+   The same columns serve every section: only the title, parent and scope change.
    With tasks, add `"To do #status:todo", "Doing #status:doing", "Done #status:done"`.
 5. **Project Kanbans** at the root, each scoped to the root folder:
    - Roadmap: `["Phase D #phase:D", "Phase E #phase:E", ...]`, one column per milestone value.

@@ -1139,6 +1139,66 @@ Text about beacons.
     expect(found['no type'], isNull);
   });
 
+  test('find_problems names untyped documents where most are typed, and dead cards', () {
+    for (final t in ['A', 'B', 'C']) {
+      project.createArtifact(title: t, body: 'x\n', type: 'idea');
+    }
+    final plain = project.createArtifact(title: 'Plain', body: 'x\n');
+    final gone = project.createArtifact(title: 'Gone', body: 'x\n', type: 'idea');
+    final board = project.createArtifact(title: 'Board', kind: ArtifactKind.board);
+    project.placeOnBoard(board.id, [
+      BoardNode(id: '', type: BoardNodeType.artifact, artifact: gone.id, x: 0, y: 0, w: 200, h: 100),
+    ]);
+    // Taken off disk behind the project's back, as a sync might.
+    File(project.pathOf(gone.id)!).deleteSync();
+    project.refresh();
+    final found = project.findProblems();
+    expect([for (final f in found['no type']!) f.artifact.id], [plain.id]);
+    expect([for (final f in found['missing card']!) f.artifact.id], [board.id]);
+  });
+
+  test('tag_artifacts can put tags first, moving them there', () {
+    final a = project.createArtifact(title: 'A', tags: ['story', 'magic']);
+    expect(project.tagArtifacts([a.id], add: ['magic'], first: true), 1);
+    expect(project.require(a.id).tags, ['magic', 'story']);
+    expect(project.tagArtifacts([a.id], add: ['seal'], first: true), 1);
+    expect(project.require(a.id).tags, ['seal', 'magic', 'story']);
+    expect(project.tagArtifacts([a.id], add: ['seal'], first: true), 0, reason: 'already first');
+    expect(project.tagArtifacts([a.id], add: ['late']), 1);
+    expect(project.require(a.id).tags.last, 'late');
+  });
+
+  test('nodes placed without a position sit side by side by their widths', () {
+    final board = project.createArtifact(title: 'Board', kind: ArtifactKind.board);
+    final placed = project.placeOnBoard(board.id, [
+      for (var i = 0; i < 3; i++)
+        BoardNode(id: '', type: BoardNodeType.sticky, x: double.nan, y: double.nan, w: 800, h: 100),
+    ]);
+    expect([for (final n in placed) n.x], [0, 840, 1680]);
+  });
+
+  test('tidying leaves a staggered layout that does not overlap as it is', () {
+    final board = project.createArtifact(title: 'Board', kind: ArtifactKind.board);
+    final placed = project.placeOnBoard(board.id, [
+      for (var i = 0; i < 5; i++)
+        BoardNode(id: '', type: BoardNodeType.shape, shape: 'rect', x: i * 120.0, y: i * 140.0, w: 300, h: 100),
+    ]);
+    project.frameNodes(board.id, [for (final n in placed) n.id], title: 'Diagram');
+    expect(project.tidyBoard(board.id), 0);
+  });
+
+  test('arranging in the given order ignores where the nodes stand', () {
+    final board = project.createArtifact(title: 'Board', kind: ArtifactKind.board);
+    final placed = project.placeOnBoard(board.id, [
+      for (var i = 0; i < 3; i++) BoardNode(id: '', type: BoardNodeType.sticky, x: i * 200.0, y: 0, w: 100, h: 100),
+    ]);
+    final ids = [for (final n in placed.reversed) n.id];
+    project.arrangeNodes(board.id, ids, columns: 3, keepOrder: true);
+    final b = project.readBoard(board.id);
+    final xs = [for (final id in ids) b.node(id)!.x];
+    expect(xs, orderedEquals([...xs]..sort()));
+  });
+
   test('importFile copies media into files/', () {
     final png = File(p.join(dir.path, 'pic.png'))
       ..writeAsBytesSync([137, 80, 78, 71]);
@@ -1818,6 +1878,23 @@ Intro to places.
           n.id,
       ];
       edge = project.connectOnBoard(board.id, ids[0], ids[1], relationType: 'expands').id;
+    });
+
+    test('unlinking a relation takes away the connectors that drew it', () {
+      final r = project.readBoard(board.id).edges.where((x) => x.id == edge).firstOrNull!.relation!;
+      project.unlink(r);
+      expect(project.readBoard(board.id).edges.where((x) => x.id == edge).firstOrNull, isNull);
+      expect(project.findProblems()['stale connector'], isNull);
+    });
+
+    test('a relation turned round turns its connectors too', () {
+      final r = project.readBoard(board.id).edges.where((x) => x.id == edge).firstOrNull!.relation!;
+      final before = project.relation(r)!;
+      final (from, to) = (before.from.artifact, before.to.artifact);
+      project.updateRelation(r, reverse: true);
+      expect((project.relation(r)!.from.artifact, project.relation(r)!.to.artifact), (to, from));
+      final e = project.readBoard(board.id).edges.where((x) => x.id == edge).firstOrNull!;
+      expect((e.from, e.to), (ids[1], ids[0]));
     });
 
     test('a drawn line joins nodes or free points, and means nothing', () {

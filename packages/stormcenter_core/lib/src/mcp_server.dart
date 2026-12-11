@@ -264,8 +264,9 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
             'A checkup of the whole project: broken links (a [[link]] or embed '
             'to a missing artifact or anchor), documents alone (no relation, '
             'no link either way), questions about nothing, artifacts sharing a '
-            'title, and empty documents. (Untyped documents are plain notes: '
-            'search type:none kind:document lists them.)',
+            'title, empty documents, documents without a type where most have '
+            'one, and on whiteboards connectors whose relation is gone and '
+            'cards whose artifact is gone.',
         inputSchema: Schema.object(
           properties: {'limit': Schema.int(description: 'Findings shown per kind; default 30.')},
         ),
@@ -344,6 +345,13 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
                   'priority (Now/Next/Later, default), questions '
                   '(Open/Leaning/Answered: the questions in this folder by '
                   'status) or empty.',
+            ),
+            'columns': Schema.list(
+              items: Schema.string(),
+              description: 'A Kanban: its columns, as set_kanban_columns takes them ("Open #status:open").',
+            ),
+            'scope': Schema.object(
+              description: 'A Kanban: its scope, as set_kanban_scope takes it: {"folder": id, "tag": x, "type": x}.',
             ),
           },
           required: ['title'],
@@ -771,14 +779,19 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
     (
       Tool(
         name: 'update_relation',
-        description: 'Changes the type or note of an existing relation.',
+        description:
+            'Changes the type or note of existing relations, or turns them '
+            'round (reverse: from becomes to; connectors drawing them turn '
+            'too). relations changes many alike, e.g. every relation '
+            'list_relations found of a retired type.',
         inputSchema: Schema.object(
           properties: {
             'relation': Schema.string(),
+            'relations': Schema.list(items: Schema.string(), description: 'Several relation ids, changed alike.'),
             'type': Schema.string(),
             'note': Schema.string(description: 'Empty to remove the note.'),
+            'reverse': Schema.bool(),
           },
-          required: ['relation'],
         ),
       ),
       _updateRelation,
@@ -786,10 +799,12 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
     (
       Tool(
         name: 'list_relations',
-        description: 'Relations and backlinks of an artifact.',
+        description:
+            'Relations and backlinks of an artifact; with type, only its '
+            'relations of that type. type without id lists every relation of '
+            'that type in the project (to find stray or retired types).',
         inputSchema: Schema.object(
-          properties: {'id': Schema.string()},
-          required: ['id'],
+          properties: {'id': Schema.string(), 'type': Schema.string()},
         ),
         annotations: ToolAnnotations(readOnlyHint: true),
       ),
@@ -847,7 +862,10 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
           properties: {
             'id': Schema.string(description: 'The question.'),
             'answer': Schema.string(description: 'Markdown, added under "## Answer".'),
-            'shapes': Schema.string(description: 'Id of a document the answer shaped.'),
+            'shapes': Schema.combined(
+              anyOf: [Schema.string(), Schema.list(items: Schema.string())],
+              description: 'Id of a document the answer shaped, or a list of them.',
+            ),
           },
           required: ['id'],
         ),
@@ -926,12 +944,15 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
         name: 'tag_artifacts',
         description:
             'Adds tags to and/or removes tags from many artifacts in one call. '
-            'Other tags are kept.',
+            'Other tags are kept. first: true puts the added tags first (a '
+            'card takes the colour of its first tag), moving them there if '
+            'they are already present.',
         inputSchema: Schema.object(
           properties: {
             'ids': Schema.list(items: Schema.string()),
             'add': Schema.list(items: Schema.string()),
             'remove': Schema.list(items: Schema.string()),
+            'first': Schema.bool(),
           },
           required: ['ids'],
         ),
@@ -1086,9 +1107,17 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
     (
       Tool(
         name: 'read_board',
-        description: 'Nodes and connectors of a whiteboard, with positions.',
+        description:
+            'Nodes and connectors of a whiteboard, with positions, frame '
+            'members and groups. frames_only lists only the frames (the '
+            'outline of a big board); frame lists only what one frame holds, '
+            'at any depth, with the connectors touching it.',
         inputSchema: Schema.object(
-          properties: {'id': Schema.string()},
+          properties: {
+            'id': Schema.string(),
+            'frames_only': Schema.bool(),
+            'frame': Schema.string(description: 'A frame id.'),
+          },
           required: ['id'],
         ),
         annotations: ToolAnnotations(readOnlyHint: true),
@@ -1249,6 +1278,10 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
             'nodes': Schema.list(items: Schema.string(), description: 'Node ids.'),
             'columns': Schema.int(description: 'Default: about as wide as tall.'),
             'gap': Schema.num(description: 'Space between nodes; default 40.'),
+            'order': Schema.string(
+              description: 'position (default: reading order of where they stand) or given (the order of nodes, '
+                  'or of the members of the frame).',
+            ),
           },
           required: ['board', 'nodes'],
         ),
@@ -1369,19 +1402,22 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
                   'w': Schema.num(),
                   'h': Schema.num(),
                   'text': Schema.string(),
-                  'color': Schema.string(description: 'Fill; "none" draws a shape as an outline only; null: the usual.'),
-                  'stroke': Schema.string(description: "A shape's outline or a text's colour; null: the usual."),
-                  'fontSize': Schema.num(description: 'Size of the words, in board units; null: the usual.'),
-                  'strokeWidth': Schema.num(description: "A shape's outline thickness; null: the usual."),
-                  'dash': Schema.string(description: "A shape's outline: solid, dashed or dotted; null: solid."),
+                  'color': _orNull(Schema.string(), 'Fill; "none" draws a shape as an outline only; null: the usual.'),
+                  'stroke': _orNull(Schema.string(), "A shape's outline or a text's colour; null: the usual."),
+                  'fontSize': _orNull(Schema.num(), 'Size of the words, in board units; null: the usual.'),
+                  'strokeWidth': _orNull(Schema.num(), "A shape's outline thickness; null: the usual."),
+                  'dash': _orNull(Schema.string(), "A shape's outline: solid, dashed or dotted; null: solid."),
                   'shape': Schema.string(description: 'rect, ellipse or polygon (triangle and diamond are polygons of 3 and 4 sides).'),
                   'sides': Schema.int(description: "A polygon's sides, 3 to 12; the usual: 6."),
-                  'frame': Schema.string(description: 'Frame to put the node in; null takes it out of its frame.'),
-                  'group': Schema.string(description: 'Group to put the node in (any id); null takes it out of its group.'),
+                  'frame': _orNull(Schema.string(), 'Frame to put the node in; null takes it out of its frame.'),
+                  'group': _orNull(
+                    Schema.string(),
+                    'Group to put the node in (any id); null takes it out of its group.',
+                  ),
                   'fit': Schema.bool(description: 'Size a document card to its text.'),
-                  'show': Schema.list(
-                    items: Schema.num(),
-                    description: 'A nested board card: the region [x, y, w, h] of its board it shows; null: all of it.',
+                  'show': _orNull(
+                    Schema.list(items: Schema.num()),
+                    'A nested board card: the region [x, y, w, h] of its board it shows; null: all of it.',
                   ),
                   'to_frame': Schema.bool(description: 'Turn this rectangle into a frame.'),
                 },
@@ -1459,7 +1495,7 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
                   'to': Schema.string(),
                   'from_at': Schema.list(items: Schema.num()),
                   'to_at': Schema.list(items: Schema.num()),
-                  'group': Schema.string(description: 'Group to put the line in; null takes it out.'),
+                  'group': _orNull(Schema.string(), 'Group to put the line in; null takes it out.'),
                   'relation_type': Schema.string(
                     description: 'Make a drawn line between two cards a relation of this type.',
                   ),
@@ -1485,8 +1521,10 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
             'ids, and a grid labelled in board units. Of the part around '
             'nodes (around; a frame brings what it holds), of a region (x, y, '
             'w, h in board units), else of the whole board. It is drawn apart '
-            'from the app: what the user sees is not moved. Zoom in on a part '
-            'to read its cards.',
+            'from the app: what the user sees is not moved. Its text has one '
+            'size whatever the scale, so on a large board long text is cut '
+            '(ending in "...") where the app would show it whole: zoom in on '
+            'a part (around, or a region) to read its cards and check shapes.',
         inputSchema: Schema.object(
           properties: {
             'board': Schema.string(),
@@ -1656,6 +1694,10 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
     return _text(b.toString());
   }
 
+  /// [schema], or null to clear the value.
+  static Schema _orNull(Schema schema, String description) =>
+      Schema.combined(anyOf: [schema, Schema.nil()], description: description);
+
   static String _clipLine(String s) => s.length > 300 ? '${s.substring(0, 300)}…' : s;
 
   CallToolResult _findProblems(Map<String, Object?> args) {
@@ -1800,6 +1842,20 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
     final after = _optString(args, 'after');
     if (after != null) {
       a = project.moveArtifact(a.id, parent: parent, after: after);
+    }
+    if (kanban && (args['columns'] != null || args['scope'] != null)) {
+      final scope = _optMap(args, 'scope');
+      if (scope.isNotEmpty) {
+        project.setKanbanScope(
+          a.id,
+          folder: scope['folder'] as String?,
+          tag: scope['tag'] as String?,
+          type: scope['type'] as String?,
+        );
+      }
+      final columns = _optStrings(args, 'columns');
+      if (columns != null) _setKanbanColumns({'kanban': a.id, 'columns': columns});
+      return _text('Created ${_line(a)}\n${_kanbanText(a.id, project.readKanban(a.id))}');
     }
     return _text('Created ${_line(a)}');
   }
@@ -2145,17 +2201,38 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
   }
 
   CallToolResult _updateRelation(Map<String, Object?> args) {
-    final r = project.updateRelation(
-      _string(args, 'relation'),
-      type: _optString(args, 'type'),
-      note: args['note'] as String?,
-    );
-    return _text('Relation is now ${_relationLine(r, null)}');
+    final ids = [?_optString(args, 'relation'), ...?_optStrings(args, 'relations')];
+    if (ids.isEmpty) throw _ArgumentError('Give relation or relations');
+    final lines = [
+      for (final id in ids)
+        _relationLine(
+          project.updateRelation(
+            id,
+            type: _optString(args, 'type'),
+            note: args['note'] as String?,
+            reverse: args['reverse'] == true,
+          ),
+          null,
+        ),
+    ];
+    return _text(lines.length == 1 ? 'Relation is now ${lines.single}' : 'Relations now:\n${lines.join('\n')}');
   }
 
   CallToolResult _listRelations(Map<String, Object?> args) {
-    final id = _string(args, 'id');
+    final id = _optString(args, 'id');
+    final type = _optString(args, 'type');
+    if (id == null) {
+      // Project-wide: every relation of a type.
+      if (type == null) throw ProjectException('Give id (one artifact) or type (every relation of that type)');
+      final all = [for (final r in project.relations) if (r.type == type) r];
+      if (all.isEmpty) return _text('No relations of type "$type".');
+      return _text([for (final r in all) _relationLine(r, null)].join('\n'));
+    }
     project.require(id);
+    if (type != null) {
+      final all = [for (final r in project.relationsOf(id)) if (r.type == type) r];
+      return _text(all.isEmpty ? 'No "$type" relations.' : [for (final r in all) _relationLine(r, id)].join('\n'));
+    }
     return _text(_relationsBlock(id).ifEmpty('No relations or backlinks.'));
   }
 
@@ -2217,12 +2294,21 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
   }
 
   CallToolResult _answer(Map<String, Object?> args) {
+    final shapes = switch (args['shapes']) {
+      final String one => [one],
+      final List many => many.whereType<String>().toList(),
+      _ => const <String>[],
+    };
     final q = project.answer(
       _string(args, 'id'),
       text: _optString(args, 'answer'),
-      shapes: _optString(args, 'shapes'),
+      shapes: shapes.firstOrNull,
     );
-    return _text('Answered ${_line(q)}');
+    // The first is linked by answer; the others the same way.
+    for (final other in shapes.skip(1)) {
+      project.link(Endpoint(q.id), Endpoint(other), type: Project.shapesRelation);
+    }
+    return _text('Answered ${_line(q)}${shapes.length > 1 ? ' (shapes ${shapes.join(', ')})' : ''}');
   }
 
   CallToolResult _reopen(Map<String, Object?> args) =>
@@ -2337,7 +2423,16 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
       column: _optString(args, 'column'),
       index: _optInt(args, 'position'),
     );
-    return _text(_kanbanText(id, k));
+    // Only the column it went to: read_kanban shows the rest.
+    final artifact = _string(args, 'artifact');
+    final column = k.columns.where((c) => c.cards.contains(artifact)).firstOrNull;
+    if (column == null) return _text('Placed; read_kanban shows where.');
+    final at = column.cards.indexOf(artifact);
+    return _text(
+      'In "${column.title}" at position $at of ${column.cards.length}: '
+      '${[for (final c in column.cards.take(8)) project.artifact(c)?.title ?? c].join(' | ')}'
+      '${column.cards.length > 8 ? ' | ...' : ''}',
+    );
   }
 
   CallToolResult _removeFromKanban(Map<String, Object?> args) {
@@ -2375,7 +2470,25 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
     final board = project.readBoard(id);
     final b = StringBuffer('# ${project.require(id).title} [$id]\n');
     if (board.nodes.isEmpty) b.writeln('(empty board)');
+    // Only the frames, or only what one frame holds (at any depth).
+    final framesOnly = args['frames_only'] == true;
+    final within = _optString(args, 'frame');
+    Set<String>? inside;
+    if (within != null) {
+      final f = board.node(within);
+      if (f == null || f.type != BoardNodeType.frame) throw ProjectException('No frame "$within" on this board');
+      inside = {f.id};
+      void take(BoardNode frame) {
+        for (final m in frame.members ?? const <String>[]) {
+          if (board.node(m) case final n? when inside!.add(m) && n.type == BoardNodeType.frame) take(n);
+        }
+      }
+
+      take(f);
+    }
     for (final n in board.nodes) {
+      if (framesOnly && n.type != BoardNodeType.frame) continue;
+      if (inside != null && !inside.contains(n.id)) continue;
       final where =
           '@(${n.x.round()}, ${n.y.round()}) ${n.w.round()}x${n.h.round()}';
       final what = switch (n.type) {
@@ -2387,7 +2500,8 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
         }(),
         BoardNodeType.shape =>
           '${n.shape == 'polygon' ? 'polygon (${n.sides} sides)' : n.shape ?? 'rect'}${n.dash == null || n.dash == 'solid' ? '' : ', ${n.dash}'} "${n.text ?? ''}"',
-        BoardNodeType.frame => '"${n.text ?? ''}" holding ${(n.members ?? const []).join(', ')}',
+        BoardNodeType.frame =>
+          '"${n.text ?? ''}" ${(n.members ?? const []).isEmpty ? '(empty)' : 'holding ${n.members!.join(', ')}'}',
         _ => '"${n.text ?? ''}"',
       };
       final pins = project
@@ -2413,6 +2527,8 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
       b.writeln('\nConnectors${board.edgeStyle == BoardEdge.curved ? '' : ' (${board.edgeStyle} unless said)'}:');
     }
     for (final e in board.edges) {
+      if (framesOnly) break;
+      if (inside != null && !inside.contains(e.from) && !inside.contains(e.to)) continue;
       b.writeln(
         '- ${e.id}: ${e.isLine ? 'line ' : ''}${_end(e.from, e.fromAt)} -> ${_end(e.to, e.toAt)}'
         '${e.label == null ? '' : ' "${e.label}"'}'
@@ -2481,17 +2597,42 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
         }(),
     ];
     final board = _string(args, 'board');
+    // A node going into a frame starts on it, not in the row of loose ones.
+    final existing = project.readBoard(board);
+    for (var i = 0; i < nodes.length; i++) {
+      final s = specs[i].cast<String, Object?>();
+      final f = existing.node(s['frame'] as String? ?? '');
+      if (f != null && (s['x'] == null || s['y'] == null)) {
+        nodes[i]
+          ..x = f.x + Board.framePadding
+          ..y = f.y + Board.frameTitleBand + Board.framePadding;
+      }
+    }
     final placed = project.placeOnBoard(board, nodes);
-    // Nodes given a frame go in it: under what it holds unless placed.
+    // Nodes given a frame go in it: those placed where they were put, the
+    // others together under what it holds.
+    final below = <String, List<String>>{};
     for (var i = 0; i < placed.length; i++) {
       final s = specs[i].cast<String, Object?>();
       final frame = s['frame'] as String?;
       if (frame == null || frame.isEmpty) continue;
-      project.addToFrame(board, frame, [placed[i].id], below: s['x'] == null || s['y'] == null);
+      if (s['x'] == null || s['y'] == null) {
+        (below[frame] ??= []).add(placed[i].id);
+      } else {
+        project.addToFrame(board, frame, [placed[i].id]);
+      }
     }
-    return _text(
-      'Placed: ${placed.map((n) => '${n.id} @(${n.x.round()}, ${n.y.round()}) ${n.w.round()}x${n.h.round()}').join(', ')}',
-    );
+    for (final MapEntry(key: frame, value: ids) in below.entries) {
+      project.addToFrame(board, frame, ids, below: true, rowWidth: existing.node(frame)?.w);
+    }
+    // Where they ended up, frames having moved them.
+    final after = project.readBoard(board);
+    String where(BoardNode n) {
+      final f = after.frameOf(n.id);
+      return '${n.id} @(${n.x.round()}, ${n.y.round()}) ${n.w.round()}x${n.h.round()}${f == null ? '' : ' in ${f.id}'}';
+    }
+
+    return _text('Placed: ${[for (final p in placed) ?after.node(p.id)].map(where).join(', ')}');
   }
 
   CallToolResult _connect(Map<String, Object?> args) {
@@ -2560,6 +2701,7 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
       ids,
       columns: (args['columns'] as num?)?.toInt(),
       gap: (args['gap'] as num?)?.toDouble() ?? 40,
+      keepOrder: _optString(args, 'order') == 'given',
     );
     return _text('Arranged ${ids.length} node(s). read_board shows where they are now.');
   }
@@ -2612,6 +2754,7 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
       ids,
       add: _optStrings(args, 'add') ?? const [],
       remove: _optStrings(args, 'remove') ?? const [],
+      first: args['first'] == true,
     );
     return _text('Changed the tags of $n of ${ids.length} artifact(s).');
   }
@@ -2626,7 +2769,20 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
       for (final n in (args['nodes'] as List? ?? const []).cast<Map>())
         n.cast<String, Object?>(),
     ];
+    final prior = project.readBoard(board);
+    final before = {for (final n in prior.nodes) n.id: prior.frameOf(n.id)?.id};
     project.updateBoardNodes(board, nodes);
+    // Moves can carry nodes into or out of frames: say so.
+    final after = project.readBoard(board);
+    final changes = <String>[
+      for (final MapEntry(key: id, value: was) in before.entries)
+        if (after.node(id) != null && after.frameOf(id)?.id != was)
+          after.frameOf(id) == null
+              ? '$id left frame $was'
+              : '$id is now in frame ${after.frameOf(id)!.id} "${after.frameOf(id)!.text ?? ''}"'
+                    '${was == null ? '' : ' (was in $was)'}',
+    ];
+    final moved = changes.isEmpty ? '' : '\n${changes.join('\n')}';
     final framed = [
       for (final n in nodes)
         if (n['to_frame'] == true) n['id'] as String,
@@ -2635,10 +2791,10 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
       final frames = project.shapesToFrames(board, framed);
       return _text(
         'Updated ${nodes.length} node(s); now frames: '
-        '${frames.map((f) => '${f.id} "${f.text ?? ''}"').join(', ')}.',
+        '${frames.map((f) => '${f.id} "${f.text ?? ''}"').join(', ')}.$moved',
       );
     }
-    return _text('Updated ${nodes.length} node(s).');
+    return _text('Updated ${nodes.length} node(s).$moved');
   }
 
   CallToolResult _copyOnBoard(Map<String, Object?> args) {
