@@ -1157,6 +1157,32 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
     ),
     (
       Tool(
+        name: 'arrange_as_tree',
+        description:
+            'Lays out what connectors (relations or drawn lines) join to a '
+            'root node as a tree: each level a column to the right of the '
+            'root (direction down: a row below it), each parent centred on '
+            'its children, siblings in the order they stood. The root stays '
+            'where it is. For an idea and the ideas that expand it, a mind '
+            'map, a hierarchy, a tech or skill tree. Only nodes lists take '
+            'part when given; otherwise what shares the frame of the root '
+            '(or, for a loose root, the loose nodes). Frames fit afterwards; '
+            'tidy_board settles what the tree now overlaps.',
+        inputSchema: Schema.object(
+          properties: {
+            'board': Schema.string(),
+            'root': Schema.string(description: 'Node id of the root.'),
+            'nodes': Schema.list(items: Schema.string(), description: 'Node ids that may take part.'),
+            'direction': Schema.string(description: 'right (default) or down.'),
+            'gap': Schema.num(description: 'Space between siblings; default 40, twice that between levels.'),
+          },
+          required: ['board', 'root'],
+        ),
+      ),
+      _arrangeTree,
+    ),
+    (
+      Tool(
         name: 'tidy_board',
         description:
             'Spreads apart whatever overlaps on a whiteboard, moving as little '
@@ -2257,6 +2283,26 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
       gap: (args['gap'] as num?)?.toDouble() ?? 40,
     );
     return _text('Arranged ${ids.length} node(s). read_board shows where they are now.');
+  }
+
+  CallToolResult _arrangeTree(Map<String, Object?> args) {
+    final direction = _optString(args, 'direction') ?? 'right';
+    if (direction != 'right' && direction != 'down') {
+      throw ProjectException('direction is right or down, not "$direction"');
+    }
+    final laid = project.arrangeTree(
+      _string(args, 'board'),
+      _string(args, 'root'),
+      ids: _optStrings(args, 'nodes'),
+      down: direction == 'down',
+      gap: (args['gap'] as num?)?.toDouble() ?? 40,
+    );
+    return _text(
+      laid.length == 1
+          ? 'Nothing is connected to ${laid.single.id} there: no tree to lay out.'
+          : 'Laid out ${laid.length} node(s) as a tree from ${laid.first.id}. '
+                'view_board shows it; tidy_board settles any overlap with the rest.',
+    );
   }
 
   CallToolResult _tidy(Map<String, Object?> args) {
