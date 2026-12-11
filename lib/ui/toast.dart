@@ -72,7 +72,8 @@ class _ToastHost extends StatelessWidget {
     listenable: stack,
     builder: (context, _) => Positioned(
       right: 16,
-      bottom: 16,
+      // Above the whiteboard's zoom panel, which sits in that corner.
+      bottom: 64,
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.end,

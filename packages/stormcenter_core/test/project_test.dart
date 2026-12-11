@@ -1698,6 +1698,33 @@ Intro to places.
       expect(curved, contains((400.0, 300.0)), reason: 'through its bend');
     });
 
+    test('routes stop at the outline of a shape, not the box around it', () {
+      const box = (left: 0.0, top: 0.0, right: 200.0, bottom: 100.0);
+      // Towards a corner of the box: the ellipse and the diamond are well inside it.
+      const corner = (400.0, 300.0);
+      final (ex, ey) = clipToOutline(box, corner, 'ellipse');
+      expect(((ex - 100) / 100) * ((ex - 100) / 100) + ((ey - 50) / 50) * ((ey - 50) / 50), closeTo(1, 1e-9));
+      final (dx, dy) = clipToOutline(box, corner, 'diamond');
+      expect((dx - 100).abs() / 100 + (dy - 50).abs() / 50, closeTo(1, 1e-9));
+      expect(clipToOutline(box, corner, 'rect'), clipToBox(box, corner));
+      // A triangle's apex is the top middle; straight up meets it there.
+      expect(clipToOutline(box, (100.0, -300.0), 'triangle'), (100.0, 0.0));
+      // Straight down meets its base.
+      expect(clipToOutline(box, (100.0, 400.0), 'triangle'), (100.0, 100.0));
+      // Sideways at mid-height, a side halfway between apex and base corner.
+      final (tx, ty) = clipToOutline(box, (900.0, 50.0), 'triangle');
+      expect((tx, ty), (150.0, 50.0));
+      // A point inside the outline is its own end.
+      expect(clipToOutline(box, (110.0, 55.0), 'ellipse'), (110.0, 55.0));
+      // Routes use them, at both ends.
+      const far = (left: 600.0, top: 400.0, right: 800.0, bottom: 500.0);
+      final route = connectorRoute(box, far, fromShape: 'ellipse', toShape: 'diamond');
+      final (sx, sy) = route.first;
+      final (fx, fy) = route.last;
+      expect(((sx - 100) / 100) * ((sx - 100) / 100) + ((sy - 50) / 50) * ((sy - 50) / 50), closeTo(1, 1e-9));
+      expect((fx - 700).abs() / 100 + (fy - 450).abs() / 50, closeTo(1, 1e-9));
+    });
+
     test('a card can be fitted to its text', () {
       project.updateBoardNodes(board.id, [
         {'id': ids[0], 'fit': true},

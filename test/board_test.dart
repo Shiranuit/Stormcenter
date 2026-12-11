@@ -85,6 +85,70 @@ void main() {
     expect(saved().node(sticky.id)!.text, 'Fire spreads');
   });
 
+  testWidgets('a shape tool draws the shape as big as the drag; a click draws none', (tester) async {
+    final origin = await pumpBoard(tester);
+    await tester.tap(find.byTooltip('Ellipse'));
+    await tester.pump();
+    await tester.tapAt(origin + const Offset(300, 500));
+    await tester.pumpAndSettle();
+    expect(saved().nodes.where((n) => n.type == BoardNodeType.shape), isEmpty, reason: 'a click draws nothing');
+
+    final gesture = await tester.startGesture(origin + const Offset(300, 500));
+    await gesture.moveBy(const Offset(40, 20));
+    await tester.pump();
+    await gesture.moveTo(origin + const Offset(520, 620));
+    await tester.pump();
+    await gesture.up();
+    await tester.pumpAndSettle();
+    final shape = saved().nodes.singleWhere((n) => n.type == BoardNodeType.shape);
+    expect((shape.shape, shape.x, shape.y, shape.w, shape.h), ('ellipse', 300.0, 500.0, 220.0, 120.0));
+  });
+
+  testWidgets('a selected card resizes from any corner, the opposite one staying', (tester) async {
+    final origin = await pumpBoard(tester);
+    final alpha = saved().nodes.firstWhere((n) => n.artifact == a.id);
+    await tester.tapAt(origin + const Offset(200, 160));
+    await tester.pumpAndSettle();
+    // Alpha is 100,100 240×160: drag its top-left corner up and left.
+    final gesture = await tester.startGesture(origin + const Offset(100, 100));
+    await gesture.moveBy(const Offset(-10, -10));
+    await tester.pump();
+    await gesture.moveTo(origin + const Offset(60, 40));
+    await tester.pump();
+    await gesture.up();
+    await tester.pumpAndSettle();
+    final n = saved().node(alpha.id)!;
+    expect((n.x, n.y, n.w, n.h), (60.0, 40.0, 280.0, 220.0));
+    expect(ws.undoLabel, 'Resize');
+  });
+
+  testWidgets('a text box ends where its words do', (tester) async {
+    final origin = await pumpBoard(tester);
+    await tester.tap(find.byTooltip('Text'));
+    await tester.pump();
+    await tester.tapAt(origin + const Offset(300, 500));
+    await tester.pumpAndSettle();
+    final text = saved().nodes.singleWhere((n) => n.type == BoardNodeType.text);
+    await tester.enterText(find.byType(TextField).last, 'One line');
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pumpAndSettle();
+    final one = saved().node(text.id)!.h;
+    expect(one, inInclusiveRange(24, 32), reason: 'one 18px line');
+
+    await tester.tapAt(origin + Offset(310, saved().node(text.id)!.y + 10));
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.tapAt(origin + Offset(310, saved().node(text.id)!.y + 10));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).last, 'Three\nlines\nnow');
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pumpAndSettle();
+    expect(saved().node(text.id)!.h, greaterThan(one * 2.5));
+  });
+
   testWidgets('dragging a node moves it', (tester) async {
     final origin = await pumpBoard(tester);
     await tester.dragFrom(origin + const Offset(200, 150), const Offset(60, 40));
