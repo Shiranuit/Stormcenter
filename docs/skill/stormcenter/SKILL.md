@@ -63,7 +63,7 @@ When a project differs from this shape, propose the change, say what moves, and 
 - **Tags are themes, fields are values.** A priority, milestone or area is a field, never a tag.
 - **Folders are topics.** Never use folders for status ("Done", "To sort"), and avoid "Misc". Status lives in statuses, and order lives on Kanbans.
 - **Keep "now" short.** Give "now" to three to five items per section, and clear it when they are done.
-- **Edit in place:** use `edit_body` with exact passages, or with line ranges from `read_artifact` `line_numbers` (pass `if_updated`). Use `outline` and `section` for long documents. Rewrite a whole body (`update_artifact`) only for a new document, because it drops anchors.
+- **Edit in place:** use `edit_body` with exact passages, or with line ranges from `read_artifact` `line_numbers` (pass `if_updated`). Use `outline` and `section` for long documents, and `grep` with `context` to find a passage. Rewrite a whole body (`update_artifact`) only for a new document. An edit that would drop an anchor something links to is refused: keep the ` ^name` at the end of the block, and use `drop_anchors` only when the link should break.
 - **Use batches:** `link` with `links`, `set_fields` with `ids`, `read_artifact` with `ids`, `tag_artifacts` with `ids`, `update_relation` with `relations`, `answer_question` with a list of `shapes`.
 - **Lay out with the tools, not coordinates:** `frame` plus `arrange_on_board`, `arrange_as_tree` and `tidy_board`. Look at `view_board` after every layout change.
 - **Quality over volume.** A few sharp, linked ideas and well-asked questions beat a page of generic ones.

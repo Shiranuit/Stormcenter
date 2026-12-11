@@ -62,13 +62,14 @@ Use `([...])` for a start or event (an oval), `[...]` for a step, `{...}` for a 
 Pictures make a board readable at a glance:
 - mood and reference pictures beside the biome, culture or place they set
 - sketches, maps and screenshots beside the mechanic they show
-- a chart rendered to PNG from data (a curve, a distribution) beside the balancing question it informs
+- a chart from data (a curve, a distribution) beside the balancing question it informs
+- an SVG drawing for what shapes and arrows can't show well: a map sketch, a curve, a cross-section of the depth stack
 
 To add one:
-1. Run `import_file` with a local file (png, jpg, gif, webp or bmp). SVG is stored but not drawn by the app yet, so render diagrams and charts to PNG.
+1. Run `import_file` with a local file (png, jpg, gif, webp, bmp or svg), or with `svg` and the SVG source text to make a drawing directly. An SVG is sharp at any size. Give it a `viewBox`, and keep its text short and large enough to read on a card.
 2. Run `update_artifact` and write in its body what it shows and why it is there. That text is how it is found and reasoned about.
 3. Place it in the frame of what it illustrates, sized to its proportions (`w`, `h`), with a short text caption in the same group.
-4. Look before describing: `read_artifact` returns the picture, and `view_board` draws the pictures on the board.
+4. Look before describing: `read_artifact` returns the picture (an SVG as its source), and `view_board` draws the pictures on the board (an SVG only as a labelled card: the app draws it, the snapshot can't).
 
 ## Check
 

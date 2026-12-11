@@ -276,7 +276,12 @@ BoardSnapshot renderBoardSnapshot(
           y = canvas.paragraph(_ascii(about), x1 + 9, y, w - 14, y2 - 4, _rgb('#8A8275'));
         }
         if (a != null && a.kind == ArtifactKind.image && y + 12 <= y2 - 3) {
-          _drawPicture(canvas.image, project, a, x1 + 1, y + 2, x2 - 1, y2 - 1);
+          if (!_drawPicture(canvas.image, project, a, x1 + 1, y + 2, x2 - 1, y2 - 1) &&
+              p.extension(a.file ?? '').toLowerCase() == '.svg') {
+            // Drawn in the app, but not here: say so rather than show a blank.
+            canvas.paragraph('(SVG: drawn in the app, not here; read_artifact gives its source)', x1 + 9, y + 3,
+                w - 14, y2 - 4, _rgb('#8A8275'));
+          }
         }
         if (a != null && a.kind == ArtifactKind.document && scale >= 0.35 && y + 16 <= y2 - 4) {
           canvas.paragraph(_ascii(_plain(project, a.body)), x1 + 9, y + 3, w - 14, y2 - 4, _rgb('#55504A'));
@@ -473,18 +478,19 @@ class _Canvas {
 }
 
 /// Draws picture [a] over the box from ([x1], [y1]) to ([x2], [y2]),
-/// covering it as the app does; nothing when it can't be read.
-void _drawPicture(img.Image canvas, Project project, Artifact a, int x1, int y1, int x2, int y2) {
+/// covering it as the app does; nothing when it can't be read (an SVG,
+/// say). Says whether it drew.
+bool _drawPicture(img.Image canvas, Project project, Artifact a, int x1, int y1, int x2, int y2) {
   final w = x2 - x1, h = y2 - y1;
-  if (a.file == null || w < 4 || h < 4) return;
+  if (a.file == null || w < 4 || h < 4) return false;
   final img.Image? picture;
   try {
     final file = File(p.join(project.root, a.file!));
     picture = file.existsSync() ? img.decodeImage(file.readAsBytesSync()) : null;
   } on Object {
-    return;
+    return false;
   }
-  if (picture == null) return;
+  if (picture == null) return false;
   final cover = math.max(w / picture.width, h / picture.height);
   final scaled = img.copyResize(
     picture,
@@ -500,4 +506,5 @@ void _drawPicture(img.Image canvas, Project project, Artifact a, int x1, int y1,
     height: h,
   );
   img.compositeImage(canvas, cropped, dstX: x1, dstY: y1);
+  return true;
 }

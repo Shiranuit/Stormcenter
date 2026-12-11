@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:dart_mcp/server.dart';
 import 'package:path/path.dart' as p;
@@ -250,6 +251,7 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
             'folder': Schema.string(description: 'Folder id or title.'),
             'id': Schema.string(description: 'Only this artifact.'),
             'limit': Schema.int(description: 'Lines to show; default 100.'),
+            'context': Schema.int(description: 'Lines shown before and after each match (like grep -C); default 0.'),
           },
           required: ['pattern'],
         ),
@@ -285,7 +287,9 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
             'several at once. line_numbers numbers the lines (for edit_body '
             'start_line/end_line); offset and limit read a range of lines; '
             'section reads one heading section; outline lists the headings '
-            'with their line numbers instead of the body. expand_embeds '
+            'with their line numbers instead of the body. A body longer than '
+            '2000 lines comes in parts unless limit is given: the reply says '
+            'the offset that reads on. expand_embeds '
             'inlines embedded documents (reads a promoted or imported '
             'document in full).',
         inputSchema: Schema.object(
@@ -365,13 +369,15 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
         description:
             'Changes title, tags (the full new list), or replaces the whole '
             'body. For partial body changes use edit_body. For type, status '
-            'and fields use set_fields.',
+            'and fields use set_fields. A new body that loses a block anchor '
+            'a link, relation or comment uses is refused unless drop_anchors.',
         inputSchema: Schema.object(
           properties: {
             'id': Schema.string(),
             'title': Schema.string(),
             'tags': Schema.list(items: Schema.string()),
             'body': Schema.string(),
+            'drop_anchors': Schema.bool(),
             'url': Schema.string(description: "A web page's new address."),
           },
           required: ['id'],
@@ -577,7 +583,10 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
             'start_line and an empty new_text deletes; or append: true to '
             'add new_text at the end. if_updated (the updated stamp '
             'read_artifact gave) refuses the edit when the body changed since '
-            'it was read. The reply shows the edited lines, numbered.',
+            'it was read. An edit that would remove a block anchor (^name) '
+            'that a link, a relation or a comment uses is refused, naming '
+            'them, unless drop_anchors. The reply shows the edited lines, '
+            'numbered, with a line of context on each side.',
         inputSchema: Schema.object(
           properties: {
             'id': Schema.string(),
@@ -598,6 +607,9 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
             'end_line': Schema.int(),
             'append': Schema.bool(),
             'if_updated': Schema.string(),
+            'drop_anchors': Schema.bool(
+              description: 'Let the edit remove anchors that links, relations or comments use.',
+            ),
           },
           required: ['id'],
         ),
@@ -642,16 +654,19 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
         name: 'import_file',
         description:
             'Copies a local file (markdown, image, pdf, video, audio...) into '
-            'the project as a new artifact.',
+            'the project as a new artifact. Or, with svg instead of path, '
+            'makes an image from SVG source text: a drawing that is sharp at '
+            'any size, shown in the app on cards, in documents and as embeds '
+            '(read_artifact gives its source back).',
         inputSchema: Schema.object(
           properties: {
             'path': Schema.string(
               description: 'Absolute path on this machine.',
             ),
+            'svg': Schema.string(description: 'SVG source (<svg ...>...</svg>), instead of path.'),
             'parent': Schema.string(description: 'Folder id.'),
             'title': Schema.string(),
           },
-          required: ['path'],
         ),
       ),
       _import,
@@ -1679,17 +1694,32 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
       limit: _optInt(args, 'limit') ?? 100,
     );
     if (found.lines.isEmpty) return _text('No lines match.');
+    final context = (_optInt(args, 'context') ?? 0).clamp(0, 20);
     final b = StringBuffer();
     if (found.total > found.lines.length) {
       b.writeln('${found.lines.length} of ${found.total} lines (raise limit, or narrow with folder or id):');
     }
     String? current;
+    var shownTo = 0;
     for (final l in found.lines) {
       if (l.artifact.id != current) {
         current = l.artifact.id;
+        shownTo = 0;
         b.writeln('## ${l.artifact.title} [${l.artifact.id}]');
       }
-      b.writeln('${l.line}: ${_clipLine(l.text)}');
+      if (context == 0) {
+        b.writeln('${l.line}: ${_clipLine(l.text)}');
+        continue;
+      }
+      // Like grep -C: matches with ":", the lines around them with "-",
+      // and "--" between runs that don't touch.
+      final body = l.artifact.body.split('\n');
+      final from = math.max(math.max(1, l.line - context), shownTo + 1);
+      if (shownTo > 0 && from > shownTo + 1) b.writeln('--');
+      for (var i = from; i <= math.min(body.length, l.line + context); i++) {
+        b.writeln('$i${i == l.line ? ':' : '-'} ${_clipLine(body[i - 1])}');
+        shownTo = i;
+      }
     }
     return _text(b.toString());
   }
@@ -1750,6 +1780,14 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
         final mime = _imageMime(a.file!);
         if (!file.existsSync()) {
           b.writeln('(image file missing: ${a.file})');
+        } else if (p.extension(a.file!).toLowerCase() == '.svg') {
+          // A vector picture is text: its source says what it draws.
+          final source = file.readAsStringSync();
+          b
+            ..writeln('SVG source (${a.file}):')
+            ..writeln(
+              source.length > 200000 ? '${source.substring(0, 200000)}\n... (cut at 200000 characters)' : source,
+            );
         } else if (mime == null) {
           b.writeln('(image format not viewable: ${a.file})');
         } else if (file.lengthSync() > 5 * 1024 * 1024) {
@@ -1788,14 +1826,26 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
       if (section != null) {
         if (args['expand_embeds'] == true) throw ProjectException('section and expand_embeds go separately');
         final range = _sectionLines(a, section);
-        (from, to) = range;
+        (from, to) = (range.$1, range.$2);
+        if (range.$3.isNotEmpty) {
+          final others = range.$3.length == 1 ? 'the other starts at line' : 'the others start at lines';
+          b.writeln('(${range.$3.length + 1} sections are titled "$section": this one; $others '
+              '${range.$3.join(', ')}: read with offset)');
+        }
       }
       final offset = _optInt(args, 'offset'), limit = _optInt(args, 'limit');
       if (offset != null) from = offset.clamp(1, lines.length + 1);
-      if (limit != null) to = (from + limit - 1).clamp(0, to);
+      if (limit != null) {
+        to = (from + limit - 1).clamp(0, to);
+      } else if (to - from + 1 > _readCap) {
+        // Like a file read: a long body comes in parts.
+        to = from + _readCap - 1;
+      }
       final numbered = args['line_numbers'] == true;
-      if (numbered || section != null || offset != null || limit != null) {
-        b.writeln('(lines $from to $to of ${lines.length})');
+      final partial = from > 1 || to < lines.length;
+      if (numbered || section != null || offset != null || limit != null || partial) {
+        final more = to < lines.length && section == null ? '; offset ${to + 1} reads on' : '';
+        b.writeln('(lines $from to $to of ${lines.length}$more)');
       }
       for (var i = from; i <= to && i <= lines.length; i++) {
         b.writeln(numbered ? '$i\t${lines[i - 1]}' : lines[i - 1]);
@@ -1861,6 +1911,8 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
   }
 
   CallToolResult _update(Map<String, Object?> args) {
+    final body = _optString(args, 'body');
+    if (body != null && args['drop_anchors'] != true) project.checkAnchorsKept(_string(args, 'id'), body);
     final a = project.updateArtifact(
       _string(args, 'id'),
       title: _optString(args, 'title'),
@@ -2028,11 +2080,12 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
     final before = project.require(id).body;
     final newText = args['new_text'] as String? ?? '';
     final ifUpdated = _optString(args, 'if_updated');
+    final keep = args['drop_anchors'] != true;
     final Artifact a;
     if (args['start_line'] is num) {
       final start = (args['start_line'] as num).toInt();
       final end = args['end_line'] is num ? (args['end_line'] as num).toInt() : start;
-      a = project.replaceLines(id, start, end, newText, ifUpdated: ifUpdated);
+      a = project.replaceLines(id, start, end, newText, ifUpdated: ifUpdated, keepLinkedAnchors: keep);
     } else if (args['append'] == true) {
       if (ifUpdated != null) project.editBodyMany(id, const [], ifUpdated: ifUpdated);
       a = project.appendBody(id, newText);
@@ -2040,11 +2093,11 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
       a = project.editBodyMany(id, [
         for (final e in (args['edits'] as List).cast<Map>())
           (e['old_text'] as String? ?? '', e['new_text'] as String? ?? '', e['replace_all'] == true),
-      ], ifUpdated: ifUpdated);
+      ], ifUpdated: ifUpdated, keepLinkedAnchors: keep);
     } else {
       a = project.editBodyMany(id, [
         (_string(args, 'old_text'), newText, args['replace_all'] == true),
-      ], ifUpdated: ifUpdated);
+      ], ifUpdated: ifUpdated, keepLinkedAnchors: keep);
     }
     return _text('Edited ${_line(a)} (updated ${a.updated})\n${_changedLines(before, a.body)}');
   }
@@ -2098,6 +2151,21 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
   }
 
   CallToolResult _import(Map<String, Object?> args) {
+    final svg = _optString(args, 'svg');
+    if (svg != null) {
+      if (!svg.contains('<svg')) throw _ArgumentError('svg must be SVG source, with an <svg> element');
+      final title = _optString(args, 'title') ?? 'Drawing';
+      // Through a file of that name, so the import names it as usual.
+      final dir = Directory.systemTemp.createTempSync('stormcenter-svg');
+      try {
+        final name = title.replaceAll(RegExp(r'[^\w\- ]+'), '').trim();
+        final file = File(p.join(dir.path, '${name.isEmpty ? 'drawing' : name}.svg'))..writeAsStringSync(svg);
+        final a = project.importFile(file.path, parent: _optString(args, 'parent'), title: title);
+        return _text('Imported ${_line(a)}');
+      } finally {
+        dir.deleteSync(recursive: true);
+      }
+    }
     final a = project.importFile(
       _string(args, 'path'),
       parent: _optString(args, 'parent'),
@@ -2906,15 +2974,26 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
   /// The lines (1-based, inclusive) of the section headed [heading] in
   /// [a]: from its heading to the line before the next heading of the
   /// same or a higher level.
-  (int, int) _sectionLines(Artifact a, String heading) {
+  /// Most lines a read returns unless given a limit.
+  static const _readCap = 2000;
+
+  /// The lines (from 1) of the first section of [a] headed [heading], and
+  /// where the others with that heading start.
+  (int, int, List<int>) _sectionLines(Artifact a, String heading) {
     final lines = a.body.split('\n');
     final want = heading.trim().replaceFirst(RegExp(r'^#+\s*'), '').toLowerCase();
     int level(String l) => RegExp(r'^(#{1,6})\s').firstMatch(l)?[1]!.length ?? 0;
+    (int, int)? first;
+    final others = <int>[];
     for (var i = 0; i < lines.length; i++) {
       final n = level(lines[i]);
       if (n == 0) continue;
       final title = stripAnchor(lines[i]).replaceFirst(RegExp(r'^#+\s*'), '').trim().toLowerCase();
       if (title != want) continue;
+      if (first != null) {
+        others.add(i + 1);
+        continue;
+      }
       var end = lines.length;
       for (var j = i + 1; j < lines.length; j++) {
         final m = level(lines[j]);
@@ -2923,9 +3002,10 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
           break;
         }
       }
-      return (i + 1, end);
+      first = (i + 1, end);
     }
-    throw ProjectException('No heading "$heading" in "${a.title}" (outline: true lists them)');
+    if (first == null) throw ProjectException('No heading "$heading" in "${a.title}" (outline: true lists them)');
+    return (first.$1, first.$2, others);
   }
 
   String _header(Artifact a, {bool full = false}) {

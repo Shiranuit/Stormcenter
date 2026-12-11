@@ -324,7 +324,7 @@ A whiteboard draws as well as it arranges: processes, decision trees, maps of a 
 - A diagram worth reusing (a legend, a standard loop) is copied with copy_on_board.
 
 ## Pictures
-- Images are artifacts: import_file brings in a local picture (png, jpg, gif, webp, bmp), then update_artifact writes in its body what it shows, so it can be searched and reasoned about. read_artifact returns it as an image.
+- Images are artifacts: import_file brings in a local picture (png, jpg, gif, webp, bmp, svg), or makes an SVG drawing from its source (svg), then update_artifact writes in its body what it shows, so it can be searched and reasoned about. read_artifact returns it as an image, or an SVG as its source; view_board shows an SVG card as a label only, while the app draws it.
 - Place it on a board as a card (place_on_board with its id), sized to its proportions (w and h), with a text caption grouped with it, in the frame of what it illustrates: a mood picture beside the biome it sets, a sketch beside the mechanic, a reference beside the question it informs.
 - view_board shows pictures as they lie on the board.
 
