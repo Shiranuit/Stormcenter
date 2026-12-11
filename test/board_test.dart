@@ -321,6 +321,26 @@ void main() {
     expect(ws.undoLabel, 'Paste flowchart');
   });
 
+  testWidgets('a link pasted on a board is a web page beside it, shown as a card that opens it', (tester) async {
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.getData') return {'text': 'https://example.com/rules'};
+      return null;
+    });
+    addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null));
+    await pumpBoard(tester);
+    final canvas = tester.state<BoardCanvasState>(find.byType(BoardCanvas).first);
+    await tester.runAsync(() => canvas.paste(world: const Offset(900, 700)));
+    await tester.pumpAndSettle();
+
+    final page = project.artifacts.singleWhere((x) => x.kind == ArtifactKind.web);
+    expect((page.title, page.url, page.parent), ('example.com', 'https://example.com/rules', board.parent));
+    final card = saved().nodes.singleWhere((n) => n.artifact == page.id);
+    expect((card.x + card.w / 2, card.y + card.h / 2), (900.0, 700.0));
+    expect(ws.undoLabel, 'Add web page');
+    // No live browser under test: the card offers the browser.
+    expect(find.text('Open in browser'), findsOneWidget);
+  });
+
   testWidgets('a picture dropped on the board is a document in its folder, its card its shape', (tester) async {
     final folder = project.createArtifact(title: 'Shots', kind: ArtifactKind.folder);
     project.moveArtifact(board.id, parent: folder.id);

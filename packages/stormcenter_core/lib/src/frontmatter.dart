@@ -35,6 +35,7 @@ Artifact parseArtifact(String text) {
     status: _text(yaml['status']),
     fields: fields is Map ? {for (final e in fields.entries) '${e.key}': _plain(e.value)} : {},
     file: yaml['file']?.toString(),
+    url: _text(yaml['url']),
     created: yaml['created']?.toString() ?? '',
     updated: yaml['updated']?.toString() ?? '',
     body: text.substring(match.end),
@@ -64,6 +65,7 @@ String serializeArtifact(Artifact a) {
   if (a.status != null) b.writeln('status: ${jsonEncode(a.status)}');
   if (a.fields.isNotEmpty) b.writeln('fields: ${jsonEncode(a.fields)}');
   if (a.file != null) b.writeln('file: ${jsonEncode(a.file)}');
+  if (a.url != null) b.writeln('url: ${jsonEncode(a.url)}');
   b
     ..writeln('created: ${jsonEncode(a.created)}')
     ..writeln('updated: ${jsonEncode(a.updated)}')

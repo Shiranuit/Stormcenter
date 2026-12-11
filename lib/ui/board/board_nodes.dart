@@ -11,6 +11,7 @@ import '../../state/workspace.dart';
 import '../document/markdown_view.dart';
 import '../kanban/kanban_screen.dart';
 import '../media.dart';
+import '../web_page.dart';
 import '../fields.dart';
 import '../style.dart';
 import 'board_canvas.dart';
@@ -606,6 +607,9 @@ class _ArtifactCard extends StatelessWidget {
                   ],
                 ),
         );
+      case ArtifactKind.web when a.url != null:
+        // Shown, not used: double-click opens it to browse.
+        body = WebPageView(key: ValueKey('web-${node.id}'), url: a.url!, title: a.title, interactive: false);
       case ArtifactKind.pdf when a.file != null:
         body = PdfThumbnail(path: p.join(ws.project.root, a.file!));
       case ArtifactKind.video when a.file != null:

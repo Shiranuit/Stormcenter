@@ -8,6 +8,7 @@ list(APPEND FLUTTER_PLUGIN_LIST
   fvp
   pasteboard
   url_launcher_windows
+  webview_windows
 )
 
 list(APPEND FLUTTER_FFI_PLUGIN_LIST

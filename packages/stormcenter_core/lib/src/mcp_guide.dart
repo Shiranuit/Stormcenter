@@ -86,7 +86,7 @@ Five structures, one job each:
 | Kanbans | Order | What comes first? |
 
 - Every artifact has an id, a title, a kind, a folder (parent, null at the top level), tags and a markdown body. A document also has a type (idea, question, or one of the project's), a status from its type, and field values: see guide fields.
-- Kinds: folder, document (markdown), board (whiteboard), kanban, and media: image, pdf, video, audio, file. A media artifact's body is its description: write there what it shows, so it can be found and reasoned about. read_artifact returns images as images.
+- Kinds: folder, document (markdown), board (whiteboard), kanban, web (a web page: its url, shown live in the app on Windows; its body is notes), and media: image, pdf, video, audio, file. A media artifact's body is its description: write there what it shows, so it can be found and reasoned about. read_artifact returns images as images.
 - Only folders hold other items. A document never contains documents; related documents are linked. A document lives in exactly one folder but can sit on any number of whiteboards and Kanbans.
 - Folders are for storage by topic (Combat, World, Characters...). Do not use folders to express status or priority: that is what statuses, fields and Kanbans are for. A folder's body is an optional description of what belongs in it.
 - New things go in the folder of their topic. Something created from a whiteboard or a Kanban goes in that board's folder.

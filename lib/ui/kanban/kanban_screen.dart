@@ -741,6 +741,20 @@ class _Card extends StatelessWidget {
       ArtifactKind.pdf when exists => SizedBox(height: 160, child: PdfThumbnail(path: file)),
       ArtifactKind.video when exists => SizedBox(height: 150, child: MediaPlayer(path: file, audioOnly: false, controls: false)),
       ArtifactKind.audio when exists => MediaPlayer(path: file, audioOnly: true),
+      ArtifactKind.web when artifact.url != null => Row(
+        children: [
+          Icon(Icons.public_rounded, size: 14, color: Theme.of(context).colorScheme.primary),
+          const SizedBox(width: 5),
+          Expanded(
+            child: Text(
+              Uri.tryParse(artifact.url!)?.host ?? artifact.url!,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.onSurfaceVariant),
+            ),
+          ),
+        ],
+      ),
       ArtifactKind.board when interactive => BoardPreview(artifact: artifact, ancestors: {kanbanId}, height: 170),
       ArtifactKind.kanban when interactive && artifact.id != kanbanId => SizedBox(
         height: 170,

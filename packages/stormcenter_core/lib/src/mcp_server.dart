@@ -246,7 +246,10 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
       Tool(
         name: 'create_artifact',
         description:
-            'Creates a document, a folder, a whiteboard or a Kanban board. '
+            'Creates a document, a folder, a whiteboard, a Kanban board or a '
+            'web page (kind web with url: shown live in the app on Windows, '
+            'as a link card elsewhere; place it on boards and embed it like '
+            'any document). '
             'For an open question use ask_question instead. A document can '
             'get a type (its status starts at the type\'s first unless given) '
             'and field values (see list_fields), and start from a template '
@@ -259,8 +262,10 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
             'kind': Schema.string(
               description:
                   'document (default), folder (the only container), board '
-                  '(whiteboard) or kanban (prioritisation columns).',
+                  '(whiteboard), kanban (prioritisation columns) or web (a web '
+                  'page; needs url).',
             ),
+            'url': Schema.string(description: 'For kind web: the page address (http or https).'),
             'parent': Schema.string(
               description: 'Folder id; omit for top level.',
             ),
@@ -298,6 +303,7 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
             'title': Schema.string(),
             'tags': Schema.list(items: Schema.string()),
             'body': Schema.string(),
+            'url': Schema.string(description: "A web page's new address."),
           },
           required: ['id'],
         ),
@@ -1451,9 +1457,9 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
 
   CallToolResult _create(Map<String, Object?> args) {
     final kindName = _optString(args, 'kind') ?? 'document';
-    if (!const {'folder', 'document', 'board', 'kanban'}.contains(kindName)) {
+    if (!const {'folder', 'document', 'board', 'kanban', 'web'}.contains(kindName)) {
       throw _ArgumentError(
-        'kind must be folder, document, board or kanban (use import_file for media)',
+        'kind must be folder, document, board, kanban or web (use import_file for media)',
       );
     }
     final parent = _optString(args, 'parent');
@@ -1469,6 +1475,7 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
       type: _optString(args, 'type'),
       status: _optString(args, 'status'),
       fields: _optMap(args, 'fields'),
+      url: _optString(args, 'url'),
       kanbanTemplate: switch (kanban ? template : null) {
         null || 'priority' => KanbanTemplate.priority,
         'questions' => KanbanTemplate.questions,
@@ -1489,6 +1496,7 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
       title: _optString(args, 'title'),
       body: _optString(args, 'body'),
       tags: _optStrings(args, 'tags')?.map(Project.normalizeTag).toList(),
+      url: _optString(args, 'url'),
     );
     return _text('Updated ${_line(a)}');
   }
@@ -2251,6 +2259,7 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
   String _line(Artifact a) {
     final extra = [
       if (a.kind != ArtifactKind.document) a.kind.name,
+      ?a.url,
       if (a.type != null) a.status == null ? a.type! : '${a.type}: ${a.status}',
       if (a.tags.isNotEmpty) a.tags.map((t) => '#$t').join(' '),
       for (final e in a.fields.entries) '${e.key} ${e.value is List ? (e.value as List).join('+') : e.value}',

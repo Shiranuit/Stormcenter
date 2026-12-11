@@ -10,6 +10,7 @@ import '../board/board_screen.dart';
 import '../editor/markdown_editor.dart';
 import '../kanban/kanban_screen.dart';
 import '../media.dart';
+import '../web_page.dart';
 
 import '../../state/workspace.dart';
 import '../dialogs.dart';
@@ -129,6 +130,16 @@ class _DocumentViewState extends State<DocumentView> {
         children: [
           Padding(padding: const EdgeInsets.symmetric(horizontal: 16), child: header),
           Expanded(child: PdfFullView(key: ValueKey('pdf-${a.id}'), path: pdf.path)),
+        ],
+      );
+    }
+
+    if (a.kind == ArtifactKind.web) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(padding: const EdgeInsets.symmetric(horizontal: 16), child: header),
+          Expanded(child: WebBrowser(key: ValueKey('browser-${a.id}'), artifact: a)),
         ],
       );
     }
