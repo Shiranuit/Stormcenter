@@ -1157,6 +1157,23 @@ Text about beacons.
     expect([for (final f in found['missing card']!) f.artifact.id], [board.id]);
   });
 
+  test('edits say where a passage is, and keep the anchors others use', () {
+    final a = project.createArtifact(title: 'Doc', body: 'Same.\nKept line. ^kept\n\nSame.\n  spaced   words\n');
+    final b = project.createArtifact(title: 'Linker', body: 'See [[${a.id}#^kept|it]].\n');
+    Matcher says(String part) => throwsA(isA<ProjectException>().having((e) => e.message, 'message', contains(part)));
+    expect(() => project.editBody(a.id, 'Same.', 'X'), says('(lines 1, 4)'));
+    expect(() => project.editBody(a.id, 'spaced words', 'X'), says('line 5'));
+    expect(() => project.editBody(a.id, '2\tKept line.', 'X'), says('line numbers'));
+    expect(() => project.editBody(a.id, 'Same.\nKept', 'Same.\nKept'), says('nothing to change'));
+    // Linked from b: refused unless the anchor stays or is let go.
+    expect(() => project.replaceLines(a.id, 2, 2, 'New line.', keepLinkedAnchors: true), says('"Linker" [${b.id}]'));
+    project.replaceLines(a.id, 2, 2, 'New line. ^kept', keepLinkedAnchors: true);
+    expect(project.require(a.id).body, contains('New line. ^kept'));
+    expect(() => project.checkAnchorsKept(a.id, 'All new.'), says('^kept'));
+    project.replaceLines(a.id, 2, 2, 'Gone.');
+    expect(project.findProblems()['broken link'], hasLength(1));
+  });
+
   test('tag_artifacts can put tags first, moving them there', () {
     final a = project.createArtifact(title: 'A', tags: ['story', 'magic']);
     expect(project.tagArtifacts([a.id], add: ['magic'], first: true), 1);

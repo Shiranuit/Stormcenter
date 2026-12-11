@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:math' as math;
 
+import 'package:flutter_svg/flutter_svg.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 import 'package:pdfrx/pdfrx.dart';
@@ -75,7 +76,7 @@ double pixelStep(double v) =>
 /// up to a power of two. A picture shown small (a card on a zoomed-out
 /// whiteboard, a Kanban card) does not hold its full size in memory. A
 /// whiteboard sets the pixel ratio of its cards to what one board unit
-/// takes on screen.
+/// takes on screen. An SVG is drawn as vectors, sharp at any size.
 class ScreenImage extends StatelessWidget {
   const ScreenImage(
     this.file, {
@@ -92,7 +93,22 @@ class ScreenImage extends StatelessWidget {
   final AlignmentGeometry alignment;
 
   @override
-  Widget build(BuildContext context) => LayoutBuilder(
+  Widget build(BuildContext context) {
+    if (p.extension(file.path).toLowerCase() == '.svg') {
+      return SvgPicture.file(
+        file,
+        fit: fit,
+        width: width,
+        height: height,
+        alignment: alignment,
+        placeholderBuilder: (_) => const SizedBox.shrink(),
+        errorBuilder: (context, error, stack) => const Center(child: Icon(Icons.broken_image_outlined)),
+      );
+    }
+    return _raster();
+  }
+
+  Widget _raster() => LayoutBuilder(
     builder: (context, constraints) {
       final w = width != null && width!.isFinite ? width! : constraints.maxWidth;
       final h = height != null && height!.isFinite ? height! : constraints.maxHeight;

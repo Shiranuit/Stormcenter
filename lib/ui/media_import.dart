@@ -117,7 +117,7 @@ Future<List<IncomingMedia>> pickMedia() async {
     acceptedTypeGroups: const [
       XTypeGroup(
         label: 'Pictures and video',
-        extensions: ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'mp4', 'webm', 'mov', 'mkv', 'avi'],
+        extensions: ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'svg', 'mp4', 'webm', 'mov', 'mkv', 'avi'],
       ),
       XTypeGroup(label: 'Sound', extensions: ['mp3', 'wav', 'ogg', 'flac', 'm4a', 'opus']),
       XTypeGroup(label: 'PDF', extensions: ['pdf']),

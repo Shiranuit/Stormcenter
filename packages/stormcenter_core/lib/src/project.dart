@@ -1535,21 +1535,101 @@ class Project {
   /// every occurrence is replaced). All or nothing: when one fails,
   /// nothing changes. [ifUpdated], when given, must be the document's
   /// `updated` stamp, so a body changed since it was read is not edited.
-  Artifact editBodyMany(String id, List<(String, String, bool)> edits, {String? ifUpdated}) {
+  /// The line (from 1) holding offset [at] of [body].
+  static int _lineAt(String body, int at) => '\n'.allMatches(body.substring(0, at)).length + 1;
+
+  /// Why [old] may not have been found in [body], as the end of a message:
+  /// line numbers copied from a numbered read, or a line that differs only
+  /// in spacing or case.
+  static String _nearMiss(String body, String old) {
+    if (RegExp(r'^\d+\t', multiLine: true).hasMatch(old)) {
+      return '; its lines start with the line numbers of a numbered read: leave those out';
+    }
+    String squash(String s) => s.replaceAll(RegExp(r'\s+'), ' ').trim().toLowerCase();
+    final first = old.split('\n').map(squash).firstWhere((l) => l.isNotEmpty, orElse: () => '');
+    if (first.isEmpty) return '';
+    final lines = body.split('\n');
+    final near = [
+      for (var i = 0; i < lines.length; i++)
+        if (squash(lines[i]).contains(first)) i + 1,
+    ];
+    if (near.isEmpty) return '; grep a few of its words, or read with line numbers, to find the passage';
+    final n = near.first;
+    return '; its first line differs only in spacing, case or line breaks from line $n'
+        '${near.length > 1 ? ' (and ${near.length - 1} more)' : ''}: "${lines[n - 1].trim()}"';
+  }
+
+  /// What points at the anchors in [id]'s body, by anchor: documents that
+  /// link to one, relations that start or end at one, comment threads on one.
+  Map<String, List<String>> anchorUsers(String id) {
+    final out = <String, List<String>>{};
+    void use(String? anchor, String who) {
+      if (anchor != null) out.putIfAbsent(anchor, () => []).add(who);
+    }
+
+    for (final b in artifacts) {
+      for (final link in extractLinks(b.body)) {
+        if (link.target == id) use(link.anchor, '"${b.title}" [${b.id}] links to it');
+      }
+    }
+    for (final r in relations) {
+      if (r.from.artifact == id) use(r.from.anchor, 'relation ${r.type} {${r.id}} starts at it');
+      if (r.to.artifact == id) use(r.to.anchor, 'relation ${r.type} {${r.id}} ends at it');
+    }
+    for (final t in threadsFor(id)) {
+      use(t.anchor, 'comment thread ${t.id} is on it');
+    }
+    return out;
+  }
+
+  /// Refuses [body] as the new body of [id] when it loses an anchor that
+  /// something points at (see [anchorUsers]), naming what.
+  void checkAnchorsKept(String id, String body) {
+    final a = require(id);
+    Set<String> anchors(String text) {
+      final doc = MarkdownDoc(text);
+      return doc.anchorsIn(0, doc.lines.length).toSet();
+    }
+
+    final had = anchors(a.body), kept = anchors(body);
+    final lost = [
+      for (final MapEntry(key: anchor, value: who) in anchorUsers(id).entries)
+        if (had.contains(anchor) && !kept.contains(anchor)) '^$anchor (${who.join('; ')})',
+    ];
+    if (lost.isEmpty) return;
+    throw ProjectException(
+      'This edit would remove ${lost.length == 1 ? 'an anchor' : 'anchors'} in use: ${lost.join(', ')}. '
+      'Keep each at the end of its block\'s last line (" ^name"), or drop_anchors: true to let them go',
+    );
+  }
+
+  Artifact editBodyMany(
+    String id,
+    List<(String, String, bool)> edits, {
+    String? ifUpdated,
+    bool keepLinkedAnchors = false,
+  }) {
     final a = require(id);
     _checkStamp(a, ifUpdated);
     var body = a.body;
     for (final (i, (oldText, newText, all)) in edits.indexed) {
       final count = oldText.isEmpty ? 0 : oldText.allMatches(body).length;
       final which = edits.length > 1 ? 'Edit ${i + 1}: text' : 'Text';
-      if (count == 0) throw ProjectException('$which to replace not found in "${a.title}"');
+      if (oldText.isNotEmpty && oldText == newText) {
+        final which = edits.length > 1 ? 'Edit ${i + 1}: ' : '';
+        throw ProjectException('${which}old and new text are the same: nothing to change');
+      }
+      if (count == 0) throw ProjectException('$which to replace not found in "${a.title}"${_nearMiss(body, oldText)}');
       if (count > 1 && !all) {
+        final at = [for (final m in oldText.allMatches(body).take(10)) _lineAt(body, m.start)];
         throw ProjectException(
-          '$which to replace occurs $count times in "${a.title}"; include more context, or replace all',
+          '$which to replace occurs $count times in "${a.title}" (lines ${at.join(', ')}${count > 10 ? ', ...' : ''}); '
+          'include more context, replace by line numbers, or replace all',
         );
       }
       body = all ? body.replaceAll(oldText, newText) : body.replaceFirst(oldText, newText);
     }
+    if (keepLinkedAnchors) checkAnchorsKept(id, body);
     a.body = body;
     _saveArtifact(a);
     return a;
@@ -1559,7 +1639,14 @@ class Project {
   /// [id] with [text]; an [end] of `start - 1` inserts [text] before line
   /// [start] (one past the last line appends), and an empty [text] deletes
   /// the lines. [ifUpdated] as in [editBodyMany].
-  Artifact replaceLines(String id, int start, int end, String text, {String? ifUpdated}) {
+  Artifact replaceLines(
+    String id,
+    int start,
+    int end,
+    String text, {
+    String? ifUpdated,
+    bool keepLinkedAnchors = false,
+  }) {
     final a = require(id);
     _checkStamp(a, ifUpdated);
     final lines = a.body.isEmpty ? <String>[] : a.body.split('\n');
@@ -1569,6 +1656,7 @@ class Project {
       );
     }
     lines.replaceRange(start - 1, end, text.isEmpty && end >= start ? const [] : text.split('\n'));
+    if (keepLinkedAnchors) checkAnchorsKept(id, lines.join('\n'));
     a.body = lines.join('\n');
     _saveArtifact(a);
     return a;
