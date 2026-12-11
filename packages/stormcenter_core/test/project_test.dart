@@ -999,6 +999,21 @@ Text about beacons.
     expect(File(p.join(project.root, a.file!)).existsSync(), isTrue);
   });
 
+  test('importBytes stores a pasted picture as an image, and is undone', () {
+    final folder = project.createArtifact(title: 'Shots', kind: ArtifactKind.folder);
+    final a = project.transaction(
+      'Paste',
+      () => project.importBytes([137, 80, 78, 71], extension: 'png', title: 'Pasted image', parent: folder.id),
+    );
+    expect((a.kind, a.parent, a.title), (ArtifactKind.image, folder.id, 'Pasted image'));
+    final stored = File(p.join(project.root, a.file!));
+    expect(stored.readAsBytesSync(), [137, 80, 78, 71]);
+    expect(() => project.importBytes([1], extension: '.md', title: 'x'), throwsA(isA<ProjectException>()));
+    project.undo();
+    expect(project.artifact(a.id), isNull);
+    expect(stored.existsSync(), isFalse);
+  });
+
   test('importer makes a folder of documents per file and links favourites', () {
     final src = File(p.join(dir.path, '1-Test.md'))
       ..writeAsStringSync('''

@@ -1131,12 +1131,30 @@ class Project {
       );
       return createArtifact(title: name, parent: parent, body: body);
     }
+    return _storeMedia(kind, ext, name, parent, (dest) => source.copySync(dest));
+  }
+
+  /// Stores [bytes] (a pasted picture, say) as a new media artifact whose
+  /// kind follows [extension] (`.png`, `.jpg`, `.mp4`…), titled [title].
+  Artifact importBytes(List<int> bytes, {required String extension, required String title, String? parent}) {
+    _requireFolder(parent);
+    final ext = extension.startsWith('.') ? extension : '.$extension';
+    final kind = ArtifactKind.fromExtension(ext);
+    if (kind == ArtifactKind.document || kind == ArtifactKind.folder) {
+      throw ProjectException('Not a media file: $ext');
+    }
+    return _storeMedia(kind, ext, title.trim().isEmpty ? 'Untitled' : title.trim(), parent, (dest) {
+      File(dest).writeAsBytesSync(bytes, flush: true);
+    });
+  }
+
+  Artifact _storeMedia(ArtifactKind kind, String ext, String name, String? parent, void Function(String dest) write) {
     final now = nowIso();
     final id = _freshArtifactId();
     final file = 'files/$id${ext.toLowerCase()}';
     Directory(p.join(root, 'files')).createSync(recursive: true);
     _journal.remember(p.join(root, file));
-    source.copySync(p.join(root, file));
+    write(p.join(root, file));
     final a = Artifact(
       id: id,
       title: name,

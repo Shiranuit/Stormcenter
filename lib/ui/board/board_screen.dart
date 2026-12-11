@@ -88,6 +88,13 @@ class _BoardScreenState extends State<BoardScreen> {
                   onPressed: _addExisting,
                   icon: const Icon(Icons.library_add_outlined),
                 ),
+                IconButton(
+                  tooltip: 'Picture, video or file from your computer (or drop files here, or paste a screenshot)',
+                  iconSize: 19,
+                  visualDensity: VisualDensity.compact,
+                  onPressed: () => _c?.addMediaFromDisk(),
+                  icon: const Icon(Icons.add_photo_alternate_outlined),
+                ),
                 const _Sep(),
                 toolButton(BoardTool.frame, Icons.crop_free_rounded, 'Group: drag around cards to group them, or click for an empty group (Ctrl+G groups the selection)'),
                 toolButton(BoardTool.sticky, Icons.sticky_note_2_outlined, 'Sticky note'),

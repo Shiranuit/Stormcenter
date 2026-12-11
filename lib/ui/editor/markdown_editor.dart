@@ -31,6 +31,7 @@ class MarkdownEditor extends StatefulWidget {
     this.autofocus = false,
     this.hint,
     this.reservedKeys = const [],
+    this.onPaste,
   });
 
   final CodeLineEditingController controller;
@@ -45,6 +46,10 @@ class MarkdownEditor extends StatefulWidget {
   /// Keys the editor must leave to its ancestors (e.g. Ctrl+Enter to save,
   /// Esc to cancel), which it would otherwise handle itself.
   final List<SingleActivator> reservedKeys;
+
+  /// Runs on paste before the usual text paste, which happens only when it
+  /// returns false (it pasted something else itself, a picture say).
+  final Future<bool> Function()? onPaste;
 
   @override
   State<MarkdownEditor> createState() => _MarkdownEditorState();
@@ -104,6 +109,16 @@ class _MarkdownEditorState extends State<MarkdownEditor> {
       padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
       chunkAnalyzer: const NonCodeChunkAnalyzer(),
       shortcutsActivatorsBuilder: _ReservingShortcuts(widget.reservedKeys),
+      shortcutOverrideActions: widget.onPaste == null
+          ? null
+          : {
+              CodeShortcutPasteIntent: CallbackAction<CodeShortcutPasteIntent>(
+                onInvoke: (_) async {
+                  if (!await widget.onPaste!()) widget.controller.paste();
+                  return null;
+                },
+              ),
+            },
       style: CodeEditorStyle(
         fontSize: _fontSize,
         fontHeight: _lineHeight,

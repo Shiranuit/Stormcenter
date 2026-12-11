@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:desktop_drop/desktop_drop.dart';
 import 'package:stormcenter_core/stormcenter_core.dart';
 import 'package:flutter/rendering.dart' show SelectionStatus;
 import 'package:flutter/services.dart';
@@ -12,6 +13,7 @@ import '../board/board_screen.dart';
 import '../editor/markdown_editor.dart';
 import '../kanban/kanban_screen.dart';
 import '../media.dart';
+import '../media_import.dart';
 import '../../state/workspace.dart';
 import '../dialogs.dart';
 import '../style.dart';
@@ -312,6 +314,74 @@ class _DocumentBodyState extends State<DocumentBody> {
     return trimmed.isEmpty ? '' : '$trimmed\n';
   }
 
+  // ------------------------------------------------------------------ media
+
+  /// Every block's widget, by index, to find where a drop lands.
+  final _tileKeys = <GlobalKey>[];
+
+  /// Whether files are being dragged over the document from the desktop.
+  bool _filesOver = false;
+
+  /// The folder new media go in: this one's, or this folder itself.
+  String? get _mediaFolder => artifact.kind == ArtifactKind.folder ? artifact.id : artifact.parent;
+
+  /// Brings [items] into the project, next to this document, and embeds
+  /// them after block [afterIndex] (-1: at the top; past the end: at the
+  /// end): one undo step.
+  void _insertMedia(List<IncomingMedia> items, {required int afterIndex}) {
+    if (items.isEmpty || !mounted) return;
+    if (_edit != null) _commit();
+    final ws = WorkspaceScope.read(context);
+    ws.mutate(label: mediaLabel(items), (p) {
+      final embeds = [for (final m in items) _embed(m.importInto(p, parent: _mediaFolder))];
+      return p.updateArtifact(artifact.id, body: withBlocks(p.require(artifact.id).body, embeds, afterIndex: afterIndex));
+    });
+  }
+
+  /// Files dropped at [global]: embedded after the block they land on (or
+  /// above), else at the end.
+  void _dropFiles(List<String> paths, Offset global) {
+    var after = -1;
+    for (final (i, key) in _tileKeys.indexed) {
+      final box = key.currentContext?.findRenderObject() as RenderBox?;
+      if (box == null || !box.attached) continue;
+      if (box.localToGlobal(Offset.zero).dy <= global.dy) after = i;
+    }
+    if (after < 0 && _tileKeys.isNotEmpty) {
+      final first = _tileKeys.first.currentContext?.findRenderObject() as RenderBox?;
+      // Dropped below a document whose blocks are all out of view.
+      if (first == null) after = 1 << 30;
+    }
+    _insertMedia([for (final f in paths) IncomingMedia.file(f)], afterIndex: after);
+  }
+
+  /// A paste while a block is edited: a picture or copied files become
+  /// documents embedded at the cursor; false for anything else.
+  Future<bool> _pasteIntoEditor(_Edit edit) async {
+    if ((await Clipboard.getData(Clipboard.kTextPlain))?.text?.isNotEmpty ?? false) return false;
+    final items = await clipboardMedia();
+    if (items.isEmpty || !mounted) return false;
+    final ws = WorkspaceScope.read(context);
+    final added = ws.mutate(label: mediaLabel(items), (p) => [for (final m in items) m.importInto(p, parent: _mediaFolder)]);
+    if (added == null || !identical(_edit, edit)) return true;
+    final atLineStart = edit.controller.selection.extentOffset == 0;
+    edit.controller.replaceSelection('${atLineStart ? '' : '\n'}${added.map(_embed).join('\n')}\n');
+    return true;
+  }
+
+  /// A paste on the document (no block edited): a picture or copied files
+  /// are embedded at the end.
+  Future<void> _pasteOnDocument() async {
+    if (_edit != null) return;
+    final items = await clipboardMedia();
+    _insertMedia(items, afterIndex: 1 << 30);
+  }
+
+  String _embed(Artifact a) => embedLine(a.id, a.title);
+
+  /// Asks for files and embeds them after block [index].
+  Future<void> _pickMedia(int index) async => _insertMedia(await pickMedia(), afterIndex: index);
+
   // ---------------------------------------------------------------- actions
 
   Future<void> _blockAction(String action, MarkdownDoc doc, int index) async {
@@ -340,6 +410,8 @@ class _DocumentBodyState extends State<DocumentBody> {
         if (anchor != null) await _ask(anchor);
       case 'insert':
         _startInsert(index);
+      case 'media':
+        await _pickMedia(index);
       case 'delete':
         if (artifact.body != ws.project.artifact(artifact.id)?.body) return;
         final d = MarkdownDoc(artifact.body);
@@ -418,6 +490,10 @@ class _DocumentBodyState extends State<DocumentBody> {
       children.add(_editor(edit));
     }
     final keyed = <String>{};
+    while (_tileKeys.length < doc.blocks.length) {
+      _tileKeys.add(GlobalKey());
+    }
+    _tileKeys.length = doc.blocks.length;
     for (var i = 0; i < doc.blocks.length; i++) {
       final block = doc.blocks[i];
       // A duplicated anchor (pasted in Source) must not reuse a GlobalKey.
@@ -425,10 +501,12 @@ class _DocumentBodyState extends State<DocumentBody> {
           ? null
           : _blockKeys.putIfAbsent(block.anchor!, GlobalKey.new);
       if (edit != null && edit.blockIndex == i) {
-        children.add(_editor(edit));
+        children.add(KeyedSubtree(key: _tileKeys[i], child: _editor(edit)));
       } else {
         children.add(
-          _BlockTile(
+          KeyedSubtree(
+            key: _tileKeys[i],
+            child: _BlockTile(
             key: key,
             doc: doc,
             block: block,
@@ -443,6 +521,7 @@ class _DocumentBodyState extends State<DocumentBody> {
             onSelection: (selected) => _onBlockSelection(i, selected),
             onArmComment: () => _armedSelection = (i, _selectedText),
             onComment: _commentOnSelection,
+          ),
           ),
         );
       }
@@ -459,7 +538,24 @@ class _DocumentBodyState extends State<DocumentBody> {
       children.add(_AddBlockButton(onTap: () => _startInsert(doc.blocks.length - 1)));
     }
 
-    return Scrollbar(
+    // Files dropped from the desktop become documents embedded here.
+    final scheme = Theme.of(context).colorScheme;
+    return DropTarget(
+      // Not behind a window (another document open over this one).
+      enable: ModalRoute.isCurrentOf(context) ?? true,
+      onDragEntered: (_) => setState(() => _filesOver = true),
+      onDragExited: (_) => setState(() => _filesOver = false),
+      onDragDone: (d) {
+        setState(() => _filesOver = false);
+        _dropFiles([for (final f in d.files) f.path], d.globalPosition);
+      },
+      child: DecoratedBox(
+        position: DecorationPosition.foreground,
+        decoration: BoxDecoration(
+          border: _filesOver ? Border.all(color: scheme.primary, width: 2) : null,
+          color: _filesOver ? scheme.primary.withValues(alpha: 0.04) : null,
+        ),
+        child: Scrollbar(
       controller: _scroll,
       child: SingleChildScrollView(
         controller: _scroll,
@@ -471,6 +567,7 @@ class _DocumentBodyState extends State<DocumentBody> {
             child: CallbackShortcuts(
               bindings: {
                 const SingleActivator(LogicalKeyboardKey.keyM, control: true, alt: true): _commentOnSelection,
+                const SingleActivator(LogicalKeyboardKey.keyV, control: true): _pasteOnDocument,
               },
               child: SelectionArea(
                 onSelectionChanged: (content) => _selectedText = content?.plainText ?? '',
@@ -505,6 +602,8 @@ class _DocumentBodyState extends State<DocumentBody> {
           ),
         ),
       ),
+        ),
+      ),
     );
   }
 
@@ -531,6 +630,7 @@ class _DocumentBodyState extends State<DocumentBody> {
             SingleActivator(LogicalKeyboardKey.escape),
           ],
           hint: 'Markdown. Ctrl+Enter or click away to save, Esc to cancel.',
+          onPaste: () => _pasteIntoEditor(edit),
         ),
       ),
     );
@@ -538,6 +638,27 @@ class _DocumentBodyState extends State<DocumentBody> {
 }
 
 const _gutter = 28.0;
+
+/// [body] with [blocks] (one markdown block each) put in after block
+/// [afterIndex]: at the top when it is negative, at the end past the last.
+@visibleForTesting
+String withBlocks(String body, List<String> blocks, {required int afterIndex}) {
+  final doc = MarkdownDoc(body);
+  final at = doc.blocks.isEmpty
+      ? doc.lines.length
+      : afterIndex < 0
+      ? doc.blocks.first.start
+      : doc.blocks[afterIndex.clamp(0, doc.blocks.length - 1)].end;
+  final added = ['', for (final b in blocks) ...[b, '']];
+  doc.replaceLines(at, at, added);
+  // No doubled blank lines where they went in, none at the top or end.
+  final lines = [...doc.lines];
+  for (var i = (at + added.length + 1).clamp(0, lines.length - 1); i > 0 && i >= at - 1; i--) {
+    if (lines[i].trim().isEmpty && lines[i - 1].trim().isEmpty) lines.removeAt(i);
+  }
+  final text = lines.join('\n').replaceFirst(RegExp(r'^\s*\n'), '').trimRight();
+  return text.isEmpty ? '' : '$text\n';
+}
 
 /// Blocks that can carry a comment thread (and so a quote).
 bool _commentable(Block block) => block.type != BlockType.embed && block.type != BlockType.rule;
@@ -787,6 +908,7 @@ class _BlockTileState extends State<_BlockTile> {
         if (canPromote) _item('ask', Icons.help_outline_rounded, 'Ask a question about this block'),
         const PopupMenuDivider(),
         _item('insert', Icons.add_rounded, 'Insert text below'),
+        _item('media', Icons.add_photo_alternate_outlined, 'Insert a picture, video or file below…'),
         _item('delete', Icons.delete_outline_rounded, 'Delete block'),
       ],
     );
