@@ -60,7 +60,7 @@ Every artifact, whatever its kind, is a markdown file with YAML frontmatter. For
 ---
 id: "k3m9x2ab"
 title: "Culture regions"
-kind: document        # folder | document | board | kanban | image | pdf | video | audio | file
+kind: document        # folder | document | board | kanban | web | image | pdf | video | audio | file
 parent: "a1b2c3d4"    # the folder holding it, null for top level
 order: 3.0            # sort key among siblings (fractional, so inserting never renumbers)
 tags: ["cultures"]
@@ -68,6 +68,7 @@ type: "question"      # idea | question | a type from fields.json; absent for a 
 status: "open"        # one of the type's statuses
 fields: {"priority":"P1","areas":["combat","ui"]}   # JSON, keys from fields.json
 file: "files/k3m9x2ab.png"   # only for media kinds
+url: "https://example.com"     # only for web pages
 created: "2026-12-10T12:00:00.000Z"
 updated: "2026-12-10T12:00:00.000Z"
 ---
@@ -235,6 +236,10 @@ Layout is layered, done innermost first: each subgraph is laid out on its own, t
 
 Ways in: *New → Whiteboard from Mermaid…* (a dialog with the source, what it will draw and what it can't read); importing a `.mmd` or `.mermaid` file (a flowchart becomes a board, any other diagram stays a file); pasting Mermaid text on a board (drawn centred where it lands); *Turn into a whiteboard* in a page's block menu on a ```` ```mermaid ```` block (a board beside the page, embedded where the block was); MCP `draw_mermaid` (a new board, or drawn on one at x, y). The board's notes keep the source in a `mermaid` code block (`mermaidNotes`; pasting appends it).
 
+### Web pages
+
+A web page is an artifact with `kind: web` and a `url` (http or https; `example.com` gets `https://`); its body is notes. Without a title it takes the site's name. Where the platform can (Windows with the WebView2 runtime, through `webview_windows`), it is shown live: opened as a page with back, forward, reload, an address field (enter an address to go there; *Keep this address* makes where you browsed to its address) and *Open in browser*; embedded in a page, 420 tall and usable; on a whiteboard, shown but not taking the mouse (double-click opens it). Elsewhere, or when the runtime is missing, it is a card with its title, address and *Open in browser*. At most 12 pages are live at once; more show as cards. Kanban cards show its site. *New → Web page…* asks for the address; pasting a lone link on a whiteboard makes a web page in the board's folder, its card where it lands. MCP: `create_artifact` with `kind: web` and `url`; `update_artifact` changes `url`.
+
 ### Kanban boards
 
 A Kanban is an artifact with `kind: kanban`. It is for prioritising: columns left to right, and cards top to bottom by priority. Its payload is `boards/<id>.kanban.json`:
@@ -260,7 +265,7 @@ A stdio server. Before every call it reloads only the files whose mtime changed,
 | Area | Tools |
 |---|---|
 | Navigate | `guide` (the manual, by topic), `project_overview`, `get_tree`, `search` (`kind:x`, `tag:x`, `type:x`, `status:x` and `<field>:x` filter; an empty query with `status:open` lists every open question), `read_artifact` (images are returned as image content; embeds can be expanded) |
-| Edit | `create_artifact` (folder, document, board or kanban), `update_artifact`, `edit_body` (exact-match replace), `move_artifact`, `delete_artifact` (to trash), `import_file` |
+| Edit | `create_artifact` (folder, document, board, kanban or web), `update_artifact`, `edit_body` (exact-match replace), `move_artifact`, `delete_artifact` (to trash), `import_file` |
 | Structure | `promote` (leaves an embed, or a plain link with `as_link`), `anchor_block`, `link`, `update_relation` (type or note), `unlink`, `list_relations` |
 | Comments | `list_threads` (with where a thread is pinned), `comment` (on a whiteboard, `node` or `x`/`y` pins it), `resolve_thread` |
 | Questions | `ask_question` (about a document or block, in its folder), `answer_question` (write the answer, link a document it shaped, or both), `reopen_question` |
@@ -308,7 +313,7 @@ The app is a Linux desktop build that runs under WSLg. Its layout:
 
 - **Look:** one shape language, rounded rectangles (no pills): dialogs, menus and popups sit on a lighter surface with an outline so they stand off the page; fields are boxes that take the accent when focused. Notices are **toasts** in the bottom-right corner: see-through until hovered, gone after a few seconds (not while hovered), each with ×, at most three; the same notice again replaces the last.
 
-- **Toolbar:** project menu (open, new, recent, *Types, fields and templates…*, close), back/forward, undo/redo, search, New (folder, document, whiteboard, Kanban, whiteboard from Mermaid, question, parked idea), Import, and a toggle for the side panel.
+- **Toolbar:** project menu (open, new, recent, *Types, fields and templates…*, close), back/forward, undo/redo, search, New (folder, document, whiteboard, Kanban, whiteboard from Mermaid, web page, question, parked idea), Import, and a toggle for the side panel.
 - **Creating:** one dialog for everything, with an **In** picker (top level or any folder) that defaults as described under Folders. Questions and parked ideas also take optional details and an **About** document, prefilled with what is open; they don't open once created, so you keep reading.
 - **Sidebar:** tabs as icons, the open one with its name; counts as badges on the icons.
   - **Tree:** folders and what they hold, from `parent`/`order`. Questions (open or answered) that are about something are left out: they show on what they are about and in the Questions tab. A question about nothing stays. Drag a row above or below another to reorder, or onto a folder to put it inside. Right-click a folder for a new folder, document, whiteboard or Kanban inside, or the empty space below the rows for one at the top level (an empty tree shows those four as buttons); any row for a question about it, rename, add tag, the status moves its type allows (or *Make it an idea* for a plain document), *Move to…* (any folder or the top level), and delete. Rows also drag onto whiteboards.
@@ -393,7 +398,7 @@ A document lives in exactly one folder. It can sit on any number of whiteboards 
 
 ### Kinds and containment
 
-- Kinds: `folder`, `document` (markdown, was `note`), `board`, `kanban`, and the media kinds `image`, `pdf`, `video`, `audio`, `file`.
+- Kinds: `folder`, `document` (markdown, was `note`), `board`, `kanban`, `web` (a web page: its `url`), and the media kinds `image`, `pdf`, `video`, `audio`, `file`.
 - **Only folders contain.** `parent` is a folder id or null. `Project` refuses any other parent, so documents no longer have child documents: related documents are linked. The tree becomes a file browser and never shows relations.
 - A document created from a whiteboard or a Kanban goes into the board's folder.
 

@@ -13,6 +13,7 @@ import '../board/board_screen.dart';
 import '../editor/markdown_editor.dart';
 import '../kanban/kanban_screen.dart';
 import '../media.dart';
+import '../web_page.dart';
 import '../media_import.dart';
 import '../../state/workspace.dart';
 import '../dialogs.dart';
@@ -1142,6 +1143,14 @@ class EmbeddedBody extends StatelessWidget {
     }
     if (artifact.kind == ArtifactKind.kanban) {
       children.add(KanbanPreview(kanbanId: artifact.id));
+    }
+    if (artifact.kind == ArtifactKind.web && artifact.url != null) {
+      children.add(
+        ClipRRect(
+          borderRadius: BorderRadius.circular(6),
+          child: SizedBox(height: 420, child: WebPageView(url: artifact.url!, title: artifact.title)),
+        ),
+      );
     }
     final media = artifact.file == null ? null : p.join(ws.project.root, artifact.file!);
     if (media != null && File(media).existsSync()) {

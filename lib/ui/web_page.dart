@@ -1,0 +1,375 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:material_ui/material_ui.dart';
+import 'package:stormcenter_core/stormcenter_core.dart';
+import 'package:webview_windows/webview_windows.dart';
+
+import '../state/workspace.dart';
+import 'dialogs.dart' show defaultPlace;
+import 'toast.dart';
+
+/// Opens [url] in the system's browser.
+Future<void> openInBrowser(String url) async {
+  try {
+    if (Platform.isWindows) {
+      await Process.run('rundll32', ['url.dll,FileProtocolHandler', url]);
+    } else if (Platform.isMacOS) {
+      await Process.run('open', [url]);
+    } else {
+      await Process.run('xdg-open', [url]);
+    }
+  } on Object {
+    // No browser to hand: nothing to do.
+  }
+}
+
+/// Whether pages can be shown live here: Windows with the WebView2
+/// runtime. Asked once.
+Future<bool> get liveWebAvailable => _available ??= () async {
+  if (!Platform.isWindows || Platform.environment.containsKey('FLUTTER_TEST')) return false;
+  try {
+    return await WebviewController.getWebViewVersion() != null;
+  } on Object {
+    return false;
+  }
+}();
+Future<bool>? _available;
+
+/// Live pages shown at once, at most: each is a browser of its own.
+const _maxLive = 12;
+var _live = 0;
+
+/// Web page [url]: live where the platform can show it (WebView2 on
+/// Windows), else (or when it fails) a card that opens it in the browser.
+/// Not [interactive], it shows the page without taking the mouse.
+class WebPageView extends StatefulWidget {
+  const WebPageView({super.key, required this.url, this.title, this.interactive = true, this.controllerReady});
+  final String url;
+  final String? title;
+  final bool interactive;
+
+  /// Called with the live page's controller, once it shows the page.
+  final void Function(WebviewController controller)? controllerReady;
+
+  @override
+  State<WebPageView> createState() => _WebPageViewState();
+}
+
+class _WebPageViewState extends State<WebPageView> {
+  WebviewController? _controller;
+  bool _failed = false;
+  bool _counted = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _start();
+  }
+
+  Future<void> _start() async {
+    if (!await liveWebAvailable || _live >= _maxLive) {
+      if (mounted) setState(() => _failed = true);
+      return;
+    }
+    _live++;
+    _counted = true;
+    final c = WebviewController();
+    try {
+      await c.initialize();
+      await c.setPopupWindowPolicy(WebviewPopupWindowPolicy.sameWindow);
+      await c.loadUrl(widget.url);
+    } on Object {
+      unawaited(c.dispose());
+      if (mounted) setState(() => _failed = true);
+      return;
+    }
+    if (!mounted) {
+      unawaited(c.dispose());
+      return;
+    }
+    setState(() => _controller = c);
+    widget.controllerReady?.call(c);
+  }
+
+  @override
+  void didUpdateWidget(WebPageView old) {
+    super.didUpdateWidget(old);
+    if (old.url != widget.url) _controller?.loadUrl(widget.url);
+  }
+
+  @override
+  void dispose() {
+    if (_counted) _live--;
+    _controller?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = _controller;
+    if (_failed) return WebLinkCard(url: widget.url, title: widget.title);
+    if (c == null) {
+      return ColoredBox(
+        color: Theme.of(context).colorScheme.surfaceContainerLow,
+        child: const Center(child: SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2))),
+      );
+    }
+    final view = Webview(c);
+    return widget.interactive ? view : IgnorePointer(child: view);
+  }
+}
+
+/// A web page as a card: its title and address, and a button that opens it
+/// in the browser.
+class WebLinkCard extends StatelessWidget {
+  const WebLinkCard({super.key, required this.url, this.title});
+  final String url;
+  final String? title;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final host = Uri.tryParse(url)?.host ?? url;
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: scheme.outlineVariant),
+      ),
+      child: Row(
+        children: [
+          Icon(Icons.public_rounded, size: 28, color: scheme.primary),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title ?? host,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
+                ),
+                Text(url, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          TextButton.icon(
+            onPressed: () => openInBrowser(url),
+            icon: const Icon(Icons.open_in_new_rounded, size: 16),
+            label: const Text('Open in browser'),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// A web page artifact opened: back, forward, reload, its address (edit it
+/// to go elsewhere; *Keep this address* makes where you are its address),
+/// then the page.
+class WebBrowser extends StatefulWidget {
+  const WebBrowser({super.key, required this.artifact});
+  final Artifact artifact;
+
+  @override
+  State<WebBrowser> createState() => _WebBrowserState();
+}
+
+class _WebBrowserState extends State<WebBrowser> {
+  final _address = TextEditingController();
+  final _focus = FocusNode();
+  WebviewController? _controller;
+  String? _at;
+  bool _canBack = false, _canForward = false;
+  final _subs = <StreamSubscription<Object?>>[];
+
+  @override
+  void initState() {
+    super.initState();
+    _address.text = widget.artifact.url ?? '';
+  }
+
+  @override
+  void didUpdateWidget(WebBrowser old) {
+    super.didUpdateWidget(old);
+    if (old.artifact.url != widget.artifact.url && !_focus.hasFocus) _address.text = widget.artifact.url ?? '';
+  }
+
+  @override
+  void dispose() {
+    for (final s in _subs) {
+      s.cancel();
+    }
+    _address.dispose();
+    _focus.dispose();
+    super.dispose();
+  }
+
+  void _ready(WebviewController c) {
+    setState(() => _controller = c);
+    _subs
+      ..add(
+        c.url.listen((u) {
+          if (!mounted) return;
+          setState(() => _at = u);
+          if (!_focus.hasFocus) _address.text = u;
+        }),
+      )
+      ..add(
+        c.historyChanged.listen((h) {
+          if (!mounted) return;
+          setState(() {
+            _canBack = h.canGoBack;
+            _canForward = h.canGoForward;
+          });
+        }),
+      );
+  }
+
+  void _go(String text) {
+    final url = webAddress(text);
+    if (url == null) {
+      showToast(context, 'Not a web address: $text');
+      return;
+    }
+    final c = _controller;
+    if (c != null) {
+      c.loadUrl(url);
+    } else {
+      _keep(url);
+    }
+  }
+
+  void _keep(String url) {
+    WorkspaceScope.read(context).mutate(label: 'Change address', (p) => p.updateArtifact(widget.artifact.id, url: url));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final saved = widget.artifact.url ?? '';
+    // The browser adds a slash to a bare site; that is still the same page.
+    String bare(String u) => u.endsWith('/') ? u.substring(0, u.length - 1) : u;
+    final away = _at != null && bare(_at!) != bare(saved);
+    final c = _controller;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(40, 4, 16, 8),
+          child: Row(
+            children: [
+              IconButton(
+                tooltip: 'Back',
+                onPressed: c != null && _canBack ? c.goBack : null,
+                icon: const Icon(Icons.arrow_back_rounded, size: 18),
+              ),
+              IconButton(
+                tooltip: 'Forward',
+                onPressed: c != null && _canForward ? c.goForward : null,
+                icon: const Icon(Icons.arrow_forward_rounded, size: 18),
+              ),
+              IconButton(
+                tooltip: 'Reload',
+                onPressed: c?.reload,
+                icon: const Icon(Icons.refresh_rounded, size: 18),
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: TextField(
+                  controller: _address,
+                  focusNode: _focus,
+                  style: const TextStyle(fontSize: 13),
+                  decoration: InputDecoration(
+                    isDense: true,
+                    prefixIcon: Icon(Icons.public_rounded, size: 16, color: scheme.onSurfaceVariant),
+                    prefixIconConstraints: const BoxConstraints(minWidth: 32),
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(18)),
+                  ),
+                  onSubmitted: _go,
+                ),
+              ),
+              if (away)
+                TextButton(
+                  onPressed: () => _keep(_at!),
+                  child: const Text('Keep this address'),
+                ),
+              IconButton(
+                tooltip: 'Open in browser',
+                onPressed: () => openInBrowser(_at ?? saved),
+                icon: const Icon(Icons.open_in_new_rounded, size: 18),
+              ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(40, 0, 16, 16),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(8),
+              child: WebPageView(
+                key: ValueKey('web-${widget.artifact.id}'),
+                url: saved,
+                title: widget.artifact.title,
+                controllerReady: _ready,
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Asks for a web address and a title, then makes a web page in [parent]
+/// (default: where you are) and opens it.
+Future<void> newWebPageFlow(BuildContext context, {String? parent, String? url}) async {
+  final ws = WorkspaceScope.read(context);
+  final address = TextEditingController(text: url);
+  final title = TextEditingController();
+  final go = await showDialog<bool>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: const Text('New web page'),
+      content: SizedBox(
+        width: 480,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: address,
+              autofocus: true,
+              decoration: const InputDecoration(labelText: 'Address', hintText: 'https://…', isDense: true),
+              onSubmitted: (_) => Navigator.pop(context, true),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: title,
+              decoration: const InputDecoration(labelText: 'Title', hintText: 'Its site, if left empty', isDense: true),
+              onSubmitted: (_) => Navigator.pop(context, true),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+        FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Add')),
+      ],
+    ),
+  );
+  final text = address.text;
+  final name = title.text.trim();
+  address.dispose();
+  title.dispose();
+  if (go != true) return;
+  final made = ws.mutate(
+    label: 'New web page',
+    (p) => p.createArtifact(title: name, kind: ArtifactKind.web, url: text, parent: parent ?? defaultPlace(p, ws.current)),
+  );
+  if (made != null) ws.open(made.id);
+}

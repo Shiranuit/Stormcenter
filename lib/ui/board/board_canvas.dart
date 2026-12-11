@@ -740,6 +740,19 @@ class BoardCanvasState extends State<BoardCanvas> {
     if (placed != null) _selectPlaced(placed);
   }
 
+  /// A web page for [url], beside the board in its folder, its card on the
+  /// board at [world].
+  void addWebPage(String url, {Offset? world}) {
+    final folder = _ws.project.artifact(widget.boardId)?.parent;
+    final placed = _ws.mutate(label: 'Add web page', (p) {
+      final a = p.createArtifact(title: '', kind: ArtifactKind.web, url: url, parent: folder);
+      final nodes = [BoardNode(id: '', type: BoardNodeType.artifact, artifact: a.id, w: 480, h: 360)];
+      _lineUp(nodes, world);
+      return p.placeOnBoard(widget.boardId, nodes);
+    });
+    if (placed != null) _selectPlaced(placed);
+  }
+
   /// Asks for files and puts them on the board.
   Future<void> addMediaFromDisk() async => addMedia(await pickMedia());
 
@@ -759,6 +772,7 @@ class BoardCanvasState extends State<BoardCanvas> {
     if (a == null) return;
     final (w, h) = switch (a.kind) {
       ArtifactKind.board => (420.0, 300.0),
+      ArtifactKind.web => (480.0, 360.0),
       ArtifactKind.image => (320.0, 260.0),
       _ => (300.0, 220.0),
     };
@@ -1064,6 +1078,10 @@ class BoardCanvasState extends State<BoardCanvas> {
         return;
       }
       if (MermaidChart.looksLike(text) && _pasteMermaid(text, at)) return;
+      if (RegExp(r'^https?://\S+$').hasMatch(text.trim())) {
+        addWebPage(text.trim(), world: at);
+        return;
+      }
       final node = BoardNode(id: '', type: BoardNodeType.text, w: 320, h: 40, text: text.trim());
       fitTextNode(node);
       place([node], world: at);

@@ -6,6 +6,10 @@ enum ArtifactKind {
   document,
   board,
   kanban,
+
+  /// A web page: its [Artifact.url], shown live where the platform can
+  /// (WebView2 on Windows), else as a link card. Its body is notes.
+  web,
   image,
   pdf,
   video,
@@ -52,6 +56,7 @@ class Artifact {
     this.status,
     Map<String, Object?>? fields,
     this.file,
+    this.url,
     required this.created,
     required this.updated,
     this.body = '',
@@ -77,6 +82,9 @@ class Artifact {
 
   /// Payload path relative to the project root (media and boards).
   String? file;
+
+  /// The address of a web page ([ArtifactKind.web]).
+  String? url;
   String created;
   String updated;
   String body;
@@ -96,6 +104,7 @@ class Artifact {
       for (final e in fields.entries) e.key: e.value is List ? [...e.value as List] : e.value,
     },
     file: file,
+    url: url,
     created: created,
     updated: updated,
     body: body,
@@ -110,6 +119,7 @@ class Artifact {
     'status': ?status,
     if (tags.isNotEmpty) 'tags': tags,
     if (fields.isNotEmpty) 'fields': fields,
+    'url': ?url,
   };
 }
 
@@ -275,4 +285,15 @@ class CommentThread {
     'created': created,
     'comments': [for (final c in comments) c.toJson()],
   };
+}
+
+/// [text] as a web address (http or https), or null: `example.com/x`
+/// gets `https://`.
+String? webAddress(String text) {
+  var t = text.trim();
+  if (t.isEmpty || t.contains(RegExp(r'\s'))) return null;
+  if (!t.contains('://') && RegExp(r'^[\w-]+(\.[\w-]+)+(:\d+)?(/|$)').hasMatch(t)) t = 'https://$t';
+  final uri = Uri.tryParse(t);
+  if (uri == null || !(uri.scheme == 'http' || uri.scheme == 'https') || uri.host.isEmpty) return null;
+  return t;
 }

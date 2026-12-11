@@ -1079,10 +1079,16 @@ class Project {
     double? order,
     KanbanTemplate kanbanTemplate = KanbanTemplate.priority,
     String? template,
+    String? url,
   }) {
     _requireFolder(parent);
     if (kind.hasFilePayload) {
       throw ProjectException('Use importFile to create ${kind.name} artifacts');
+    }
+    if (kind == ArtifactKind.web) {
+      url = webAddress(url ?? '');
+      if (url == null) throw ProjectException('A web page needs an address (http or https)');
+      if (title.trim().isEmpty) title = Uri.parse(url).host;
     }
     // A template fills in what isn't given; a document of a type that has
     // a default template gets it unless one is named.
@@ -1126,6 +1132,7 @@ class Project {
         for (final e in fields.entries)
           if (e.value != null) e.key: e.value,
       },
+      url: url,
       created: now,
       updated: now,
       body: body,
@@ -1259,8 +1266,13 @@ class Project {
     String? type,
     String? status,
     Map<String, Object?> fields = const {},
+    String? url,
   }) {
     final a = require(id);
+    if (url != null) {
+      if (a.kind != ArtifactKind.web) throw ProjectException('"${a.title}" is not a web page');
+      a.url = webAddress(url) ?? (throw ProjectException('Not a web address (http or https): $url'));
+    }
     if (title != null && title.trim().isNotEmpty) a.title = title.trim();
     if (body != null) a.body = body;
     if (tags != null) a.tags = tags;
