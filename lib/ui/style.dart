@@ -205,6 +205,23 @@ const tagPalette = [
   Color(0xFF7E57C2), Color(0xFFB85BB5), Color(0xFFD8578C), Color(0xFF8D7B6B),
 ];
 
+/// What colours [a]'s card: its first tag, else the first of its choice
+/// values (fields in the order they are defined) whose option has a
+/// colour. A key naming it (`#tag` or `field:value`) and the colour.
+(String, Color)? topicOf(Project project, Artifact a) {
+  if (a.tags.firstOrNull case final t?) return ('#$t', tagColor(project, t));
+  for (final f in project.schema.fieldsFor(a.type)) {
+    if (f.kind != FieldKind.choice && f.kind != FieldKind.choices) continue;
+    final v = a.fields[f.key];
+    for (final value in v is List ? v : [?v]) {
+      if (hexColor(f.options.where((o) => o.value == '$value').firstOrNull?.color) case final c?) {
+        return ('${f.key}:$value', c);
+      }
+    }
+  }
+  return null;
+}
+
 Color tagColor(Project project, String tag) {
   if (hexColor(project.tagColors[tag]) case final chosen?) return chosen;
   // FNV-1a: short names that differ in one letter still spread out.

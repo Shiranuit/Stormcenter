@@ -79,7 +79,7 @@ class Transition {
   final String label;
 
   /// A condition checked before moving: `answer` (the document has an
-  /// `## Answer` section, or something answers it).
+  /// `## Answer` section with text, or its answer shaped a document).
   final String? requires;
 
   bool leaves(String? status) => status != to && (from.isEmpty || from.contains(status));

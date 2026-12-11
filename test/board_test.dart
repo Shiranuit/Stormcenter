@@ -6,6 +6,7 @@ import 'package:stormcenter/app/theme.dart';
 import 'package:stormcenter/state/workspace.dart';
 import 'package:stormcenter/ui/board/board_canvas.dart';
 import 'package:stormcenter/ui/document/document_view.dart';
+import 'package:stormcenter/ui/style.dart';
 import 'package:stormcenter/ui/workspace_screen.dart';
 import 'package:stormcenter_core/stormcenter_core.dart';
 import 'package:flutter/gestures.dart';
@@ -450,5 +451,42 @@ void main() {
     final nodes = saved().nodes;
     expect(nodes.map((n) => n.text), contains('from Claude'));
     expect(nodes.firstWhere((n) => n.artifact == a.id).x, closeTo(160, 1));
+  });
+
+  testWidgets('cards show the fields marked for cards', (tester) async {
+    project.defineField(
+      const FieldDef(key: 'priority', kind: FieldKind.choice, options: [FieldOption('P1', color: '#d9534f')], onCards: true),
+    );
+    project.defineField(const FieldDef(key: 'owner', kind: FieldKind.text));
+    project.setFields(a.id, type: 'idea', values: {'priority': 'P1', 'owner': 'Sam'});
+    await pumpBoard(tester);
+    expect(find.text('P1'), findsOneWidget);
+    expect(find.text('Proposal'), findsOneWidget);
+    expect(find.textContaining('Sam'), findsNothing, reason: 'not marked for cards');
+  });
+
+  testWidgets('an answered question\'s card shows its answer first', (tester) async {
+    final q = project.ask('Parry arrows?', details: 'Arrows are fast.');
+    project.answer(q.id, text: 'Only with a shield.');
+    project.placeOnBoard(board.id, [
+      BoardNode(id: '', type: BoardNodeType.artifact, artifact: q.id, x: 100, y: 400, w: 300, h: 260),
+    ]);
+    await pumpBoard(tester);
+    final answer = tester.getTopLeft(find.textContaining('Only with a shield.')).dy;
+    expect(answer, lessThan(tester.getTopLeft(find.textContaining('Arrows are fast.')).dy));
+    expect(tester.getTopLeft(find.text('Answer')).dy, lessThan(answer));
+  });
+
+  test('a card takes its colour from its first tag, else its first coloured choice', () {
+    project.defineField(
+      const FieldDef(key: 'area', kind: FieldKind.choices, options: [FieldOption('combat', color: '#d9534f'), FieldOption('lore')]),
+    );
+    project.setFields(a.id, values: {'area': ['lore']});
+    expect(topicOf(project, project.require(a.id)), isNull, reason: 'no colour');
+    project.setFields(a.id, values: {'area': ['lore', 'combat']});
+    expect(topicOf(project, project.require(a.id))?.$1, 'area:combat');
+    expect(topicOf(project, project.require(a.id))?.$2, const Color(0xFFD9534F));
+    project.updateArtifact(a.id, tags: ['boss']);
+    expect(topicOf(project, project.require(a.id))?.$1, '#boss');
   });
 }

@@ -42,9 +42,11 @@ double estimateCardHeight(Artifact a, {double width = cardWidth, double min = 12
     return n < 1 ? 1 : n;
   }
 
-  // Header: title (15 px, up to two lines), tag chips, padding.
+  // Header: title (15 px, up to two lines), a row of status, tags and
+  // fields, padding.
   final titleLines = lines(a.title, width - 60, charWidth: 8.2).clamp(1, 2);
-  var height = 18 + titleLines * 19.0 + (a.tags.isEmpty ? 0 : 30);
+  final badges = a.tags.isNotEmpty || a.status != null || a.fields.isNotEmpty;
+  var height = 18 + titleLines * 19.0 + (badges ? 30 : 0);
 
   final body = a.body.length > 6000 ? a.body.substring(0, 6000) : a.body;
   final doc = MarkdownDoc(body);

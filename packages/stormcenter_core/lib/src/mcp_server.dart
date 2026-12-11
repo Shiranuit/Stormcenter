@@ -13,19 +13,20 @@ import 'mcp_guide.dart';
 import 'model.dart';
 import 'project.dart';
 import 'schema.dart';
+import 'template.dart';
 
 const _instructions = '''
-Stormcenter is a brainstorming tool: folders of markdown documents, whiteboards and Kanbans, typed relations, document types with statuses and fields, tags and comments. Changes show live in the Stormcenter app.
+Stormcenter is a brainstorming tool: folders of markdown documents, whiteboards and Kanbans, typed relations, types, statuses, fields, tags and comments. Changes show live in the Stormcenter app.
 
-The guide tool is the manual: topic "brainstorming" for how ideas are best structured here, plus one topic per structure (model, fields, tags, links, questions, whiteboards, kanbans, comments, code). Read the topics you need before changing the project.
+The guide tool is the manual: topic "brainstorming" for how ideas are best structured here, plus one topic per structure (model, fields, templates, tags, links, questions, whiteboards, kanbans, comments, code). Read the topics you need before changing the project.
 
 How the project works:
 1. The project is a graph of ideas. An idea already present is extended or linked to, never written twice: a duplicate splits its relations, questions and comments.
 2. One idea per document, with a specific title. Folders are only storage by topic; documents never contain documents.
 3. Documents connect through typed relations (expands, depends-on, contradicts, alternative-to, example-of, related) and inline [[id|label]] links.
-4. A document has a type (idea, question, or one the project defines) and a status from its type: a question is open, leaning or answered; an idea is a proposal, favoured, decided, parked or dropped. Statuses change by the type's transitions (set_fields), and fields hold the rest (priority, milestone...). list_fields shows the project's types, statuses and fields.
-5. A question is its own document, made with ask_question, with about set to the document (and block) it was raised from: that links it to its origin, files it beside it and lists it on that document.
-6. A question's answer is written in the question's own document (answer_question with answer, or edit_body then answer_question). answered_by links an existing document that answers it.
+4. A document has a type (idea, question, or one the project defines) and a status from its type: a question is open, leaning or answered; an idea is a proposal, favoured, decided, parked or dropped. Statuses change by the type's transitions (set_fields); fields hold the rest (priority, milestone...): list_fields. Templates (list_templates) are the skeletons documents start from.
+5. A question is its own document, made with ask_question, with about set to the document (and block) it came from: that links it, files it beside it and lists it there.
+6. A question's answer is written in the question's own document (answer_question with answer, or edit_body then answer_question). shapes links the decision or idea the answer shaped.
 7. Tags are free labels; anything with a fixed set of values belongs in a field. delete_artifact moves to the project's trash; status dropped keeps a rejected idea visible instead.
 8. The app renders [[id|Title]] as links, in replies too. Comments written through these tools are attributed to claude.''';
 
@@ -247,7 +248,10 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
             'Creates a document, a folder, a whiteboard or a Kanban board. '
             'For an open question use ask_question instead. A document can '
             'get a type (its status starts at the type\'s first unless given) '
-            'and field values (see list_fields).',
+            'and field values (see list_fields), and start from a template '
+            '(list_templates): it fills in the type, status, tags, fields and '
+            'body not given. A type\'s default template applies unless '
+            'another is named.',
         inputSchema: Schema.object(
           properties: {
             'title': Schema.string(),
@@ -269,7 +273,8 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
             'fields': Schema.object(description: 'Field values by key, e.g. {"priority": "P1"}.'),
             'template': Schema.string(
               description:
-                  'Kanban only: priority (Now/Next/Later, default), questions '
+                  'A document: a template key (list_templates). A Kanban: '
+                  'priority (Now/Next/Later, default), questions '
                   '(Open/Leaning/Answered: the questions in this folder by '
                   'status) or empty.',
             ),
@@ -417,6 +422,72 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
     ),
     (
       Tool(
+        name: 'list_templates',
+        description:
+            'The templates documents start from: each with its key, what it '
+            'is for, the type, tags and fields it gives, its sections, and '
+            'whether it is its type\'s default.',
+        inputSchema: Schema.object(properties: {}),
+        annotations: ToolAnnotations(readOnlyHint: true),
+      ),
+      _listTemplates,
+    ),
+    (
+      Tool(
+        name: 'read_template',
+        description: 'A template in full: what it gives and its body.',
+        inputSchema: Schema.object(properties: {'key': Schema.string()}, required: ['key']),
+        annotations: ToolAnnotations(readOnlyHint: true),
+      ),
+      _readTemplate,
+    ),
+    (
+      Tool(
+        name: 'define_template',
+        description:
+            'Adds or replaces a template (the whole of it: read_template '
+            'first to change one). body is the markdown new documents start '
+            'with, usually their ## sections, each with a line saying what '
+            'goes there. default: true makes it the template for new '
+            'documents of its type (replacing the previous default). '
+            'remove: true removes it; documents made from it stay as they '
+            'are.',
+        inputSchema: Schema.object(
+          properties: {
+            'key': Schema.string(description: 'Lowercase words joined by -, e.g. mechanic.'),
+            'name': Schema.string(),
+            'description': Schema.string(description: 'What documents made from it are for.'),
+            'type': Schema.string(),
+            'status': Schema.string(description: 'Where new documents start; default the type\'s first.'),
+            'tags': Schema.list(items: Schema.string()),
+            'fields': Schema.object(description: 'Field values by key.'),
+            'body': Schema.string(description: 'Markdown.'),
+            'default': Schema.bool(),
+            'remove': Schema.bool(),
+          },
+          required: ['key'],
+        ),
+      ),
+      _defineTemplate,
+    ),
+    (
+      Tool(
+        name: 'apply_template',
+        description:
+            'Brings an existing document in line with a template: gives it '
+            'the template\'s type if it has none, its tags, the field values '
+            'it leaves unset, and appends the template\'s ## sections it '
+            'lacks (matched by heading). Nothing it has is changed or '
+            'removed. Says what was added.',
+        inputSchema: Schema.object(
+          properties: {'id': Schema.string(), 'template': Schema.string()},
+          required: ['id', 'template'],
+        ),
+      ),
+      _applyTemplate,
+    ),
+    (
+      Tool(
         name: 'edit_body',
         description:
             'Replaces old_text with new_text in an artifact body. old_text '
@@ -535,7 +606,7 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
         name: 'link',
         description:
             'Creates a typed relation between two artifacts or blocks. '
-            'Suggested types: related, expands, questions, answers, '
+            'Suggested types: related, expands, questions, shapes, '
             'contradicts, depends-on, alternative-to, example-of, highlights.',
         inputSchema: Schema.object(
           properties: {
@@ -633,14 +704,15 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
             'Moves a question to status answered. The '
             'answer belongs in the question\'s own document: pass it as answer '
             '(written under "## Answer"), or write it with edit_body first and '
-            'omit answer. Use answered_by only when an existing document '
-            'already answers it (linked as answers). Without either, the '
-            'question must already hold its answer.',
+            'omit answer. shapes links a document the answer shaped (the '
+            'decision it led to, or the idea it changed): question shapes '
+            'document. Without either, the question must already hold its '
+            'answer.',
         inputSchema: Schema.object(
           properties: {
             'id': Schema.string(description: 'The question.'),
             'answer': Schema.string(description: 'Markdown, added under "## Answer".'),
-            'answered_by': Schema.string(description: 'Id of a document that answers it.'),
+            'shapes': Schema.string(description: 'Id of a document the answer shaped.'),
           },
           required: ['id'],
         ),
@@ -650,7 +722,7 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
     (
       Tool(
         name: 'reopen_question',
-        description: 'Opens an answered question again; its answers stay linked.',
+        description: 'Opens an answered question again; what it shaped stays linked.',
         inputSchema: Schema.object(
           properties: {'id': Schema.string()},
           required: ['id'],
@@ -1056,10 +1128,10 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
         name: 'fold_answered_questions',
         description:
             'Sets whether a whiteboard shows answered questions as cards. '
-            'Folded: an answered question whose answer has a card on the board '
-            'leaves it (the answer stands for it), now and whenever one gets '
-            'answered; the question stays in the project and its Kanban. '
-            'Unfolded: they come back under the card that answers them, and '
+            'Folded: an answered question that shaped a decided document with '
+            'a card on the board leaves it (that card stands for it), now and whenever '
+            'one gets answered; the question stays in the project and its Kanban. '
+            'Unfolded: they come back under the decision they shaped, and '
             'their frames are arranged by connections.',
         inputSchema: Schema.object(
           properties: {'board': Schema.string(), 'fold': Schema.bool()},
@@ -1179,31 +1251,17 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
   }
 
   CallToolResult _search(Map<String, Object?> args) {
-    // Accept `kind:board`, `tag:x`, `status:open`, `priority:P1`... inside
-    // the query too.
-    final filters = <String, Object?>{...args};
-    final where = <String, String>{
-      'type': ?_optString(args, 'type'),
-      'status': ?_optString(args, 'status'),
-    };
-    final words = <String>[];
-    for (final word in (_optString(args, 'query') ?? '').split(
-      RegExp(r'\s+'),
-    )) {
-      final m = RegExp(r'^([a-z][a-z0-9-]*):(\S+)$').firstMatch(word);
-      if (m != null && (m[1] == 'kind' || m[1] == 'tag')) {
-        filters[m[1]!] = m[2];
-      } else if (m != null && (m[1] == 'type' || m[1] == 'status' || project.schema.fields.containsKey(m[1]))) {
-        where[m[1]!] = m[2]!;
-      } else if (word.isNotEmpty) {
-        words.add(word);
-      }
-    }
+    // The filters can be written inside the query too.
+    final q = project.parseQuery(_optString(args, 'query') ?? '');
     final hits = project.search(
-      words.join(' '),
-      kind: _optKind(filters),
-      tag: _optString(filters, 'tag'),
-      where: where,
+      q.words,
+      kind: _optKind(args) ?? q.kind,
+      tag: _optString(args, 'tag'),
+      filters: [
+        ...q.filters,
+        if (_optString(args, 'type') case final t?) ('type', t),
+        if (_optString(args, 'status') case final st?) ('status', st),
+      ],
       limit: _optInt(args, 'limit') ?? 20,
     );
     if (hits.isEmpty) return _text('No matches.');
@@ -1278,16 +1336,19 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
       );
     }
     final parent = _optString(args, 'parent');
+    final kanban = kindName == 'kanban';
+    final template = _optString(args, 'template');
     var a = project.createArtifact(
       title: _string(args, 'title'),
       kind: ArtifactKind.parse(kindName),
+      template: kanban ? null : template,
       parent: parent,
       body: _optString(args, 'body') ?? '',
       tags: _optStrings(args, 'tags')?.map(Project.normalizeTag).toList(),
       type: _optString(args, 'type'),
       status: _optString(args, 'status'),
       fields: _optMap(args, 'fields'),
-      kanbanTemplate: switch (_optString(args, 'template')) {
+      kanbanTemplate: switch (kanban ? template : null) {
         null || 'priority' => KanbanTemplate.priority,
         'questions' => KanbanTemplate.questions,
         'empty' => KanbanTemplate.empty,
@@ -1369,6 +1430,64 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
     };
     project.defineType(TypeDef.fromJson(key, json));
     return _text('Type $key is defined.');
+  }
+
+  String _templateLine(DocTemplate t) => [
+    '- ${t.title} {${t.key}}',
+    if (t.type != null) '${t.type}${t.status == null ? '' : ': ${t.status}'}${t.isDefault ? ' (default)' : ''}',
+    if (t.tags.isNotEmpty) t.tags.map((x) => '#$x').join(' '),
+    for (final e in t.fields.entries) '${e.key} ${e.value is List ? (e.value as List).join('+') : e.value}',
+  ].join(', ');
+
+  CallToolResult _listTemplates(Map<String, Object?> args) {
+    final all = project.templates;
+    if (all.isEmpty) return _text('No templates yet (define_template).');
+    final b = StringBuffer();
+    for (final t in all) {
+      b.writeln(_templateLine(t));
+      if (t.description != null) b.writeln('    ${t.description}');
+      if (t.sections.isNotEmpty) b.writeln('    sections: ${t.sections.join(' / ')}');
+    }
+    return _text(b.toString());
+  }
+
+  CallToolResult _readTemplate(Map<String, Object?> args) {
+    final t = project.requireTemplate(_string(args, 'key'));
+    final b = StringBuffer(_templateLine(t))..writeln();
+    if (t.description != null) b.writeln(t.description);
+    b
+      ..writeln('---')
+      ..write(t.body.isEmpty ? '(empty body)\n' : t.body);
+    return _text(b.toString());
+  }
+
+  CallToolResult _defineTemplate(Map<String, Object?> args) {
+    final key = _string(args, 'key');
+    if (args['remove'] == true) {
+      project.removeTemplate(key);
+      return _text('Removed template $key.');
+    }
+    final t = project.defineTemplate(
+      DocTemplate(
+        key: key,
+        name: _optString(args, 'name'),
+        description: _optString(args, 'description'),
+        type: _optString(args, 'type'),
+        status: _optString(args, 'status'),
+        tags: _optStrings(args, 'tags') ?? const [],
+        fields: _optMap(args, 'fields'),
+        body: _optString(args, 'body') ?? '',
+        isDefault: args['default'] == true,
+      ),
+    );
+    return _text('Template defined:\n${_templateLine(t)}');
+  }
+
+  CallToolResult _applyTemplate(Map<String, Object?> args) {
+    final r = project.applyTemplate(_string(args, 'id'), _string(args, 'template'));
+    return _text(
+      r.added.isEmpty ? 'Already follows it: ${_line(r.artifact)}' : 'Added ${r.added.join(', ')} to ${_line(r.artifact)}',
+    );
   }
 
   CallToolResult _defineField(Map<String, Object?> args) {
@@ -1566,7 +1685,7 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
     final q = project.answer(
       _string(args, 'id'),
       text: _optString(args, 'answer'),
-      by: _optString(args, 'answered_by'),
+      shapes: _optString(args, 'shapes'),
     );
     return _text('Answered ${_line(q)}');
   }
@@ -1867,7 +1986,7 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
     final fold = args['fold'] == true;
     final n = project.foldAnswered(_string(args, 'board'), fold);
     return _text(
-      fold ? 'Answered questions fold into their answers: $n card(s) left the board.' : 'Answered questions show as cards: $n came back.',
+      fold ? 'Answered questions fold into what they shaped: $n card(s) left the board.' : 'Answered questions show as cards: $n came back.',
     );
   }
 
@@ -1941,8 +2060,17 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
       ..writeln('# ${a.title}')
       ..writeln(
         'id: ${a.id} | kind: ${a.kind.name}'
+        '${a.type == null ? '' : ' | type: ${a.type}'}'
+        '${a.status == null ? '' : ' | status: ${a.status}'}'
         '${a.tags.isEmpty ? '' : ' | tags: ${a.tags.join(', ')}'}',
       );
+    if (project.schema.type(a.type)?.movesFrom(a.status) case final moves? when moves.isNotEmpty) {
+      b.writeln('next: ${moves.map((m) => '${m.label} (${m.to})').join(', ')}');
+    }
+    for (final e in a.fields.entries) {
+      final f = project.schema.fields[e.key];
+      b.writeln('${f?.name ?? e.key}: ${e.value is List ? (e.value as List).join(', ') : e.value}${f == null ? ' (field no longer defined)' : ''}');
+    }
     final ancestors = project.ancestors(a.id);
     if (ancestors.isNotEmpty) {
       b.writeln(

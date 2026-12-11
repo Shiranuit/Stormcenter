@@ -13,6 +13,7 @@ import '../media.dart';
 
 import '../../state/workspace.dart';
 import '../dialogs.dart';
+import '../fields.dart';
 import '../style.dart';
 import 'document_body.dart';
 import 'questions.dart';
@@ -358,7 +359,6 @@ class _HeaderState extends State<_Header> {
             runSpacing: 6,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              if (!a.isQuestion) StatusButton(artifact: a),
               for (final tag in a.tags)
                 Tooltip(
                   message: 'Show everything tagged #$tag',
@@ -378,6 +378,18 @@ class _HeaderState extends State<_Header> {
                   ws.mutate(label: 'Edit', (p) => p.updateArtifact(a.id, tags: [...a.tags, tag]));
                 },
               ),
+              if (a.kind == ArtifactKind.document && !FieldsPanel.shows(ws.project.schema, a))
+                Builder(
+                  builder: (button) => _HeaderButton(
+                    icon: Icons.category_outlined,
+                    label: 'Type',
+                    tooltip: 'What this document is: an idea, a question…',
+                    onPressed: () {
+                      final box = button.findRenderObject()! as RenderBox;
+                      pickTypeFlow(button, a, box.localToGlobal(box.size.bottomLeft(Offset.zero)));
+                    },
+                  ),
+                ),
               if (a.kind == ArtifactKind.folder) NewInsideButton(parent: a),
               _HeaderButton(
                 icon: questionIcon,
@@ -417,6 +429,7 @@ class _HeaderState extends State<_Header> {
               ),
             ],
           ),
+          if (FieldsPanel.shows(ws.project.schema, a)) FieldsPanel(artifact: a),
           const SizedBox(height: 10),
           const Divider(),
         ],

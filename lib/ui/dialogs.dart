@@ -11,7 +11,7 @@ const suggestedRelationTypes = [
   'related',
   'expands',
   'questions',
-  'answers',
+  'shapes',
   'contradicts',
   'depends-on',
   'alternative-to',
@@ -113,7 +113,7 @@ class ArtifactSearch extends StatefulWidget {
     super.key,
     required this.onPick,
     this.exclude = const {},
-    this.hint = 'Search titles and text, #tag to filter…',
+    this.hint = 'Search titles and text; filter with #tag, status:open, priority:P1…',
     this.maxHeight = 420,
     this.initialQuery = '',
   });
@@ -141,26 +141,16 @@ class _ArtifactSearchState extends State<ArtifactSearch> {
   }
 
   List<SearchHit> _hits(Project project) {
-    // `#tag` words filter by tag (all must match); the rest is searched.
-    final words = _query.text.trim().split(RegExp(r'\s+')).where((w) => w.isNotEmpty).toList();
-    final tags = [
-      for (final w in words)
-        if (w.startsWith('#') && w.length > 1) Project.normalizeTag(w).toLowerCase(),
-    ];
-    final q = words.where((w) => !w.startsWith('#')).join(' ');
-    bool tagged(Artifact a) =>
-        tags.every((t) => a.tags.any((x) => x.toLowerCase() == t));
-    final hits = q.isEmpty
+    // `#tag`, `status:open`, `priority:P1`... filter; the rest is searched.
+    final q = project.parseQuery(_query.text);
+    final hits = q.words.isEmpty
         ? [
-            for (final a in project.artifacts.toList()
-              ..sort((a, b) => b.updated.compareTo(a.updated)))
-              SearchHit(a, 0, null, null),
+            for (final a in project.artifacts.toList()..sort((a, b) => b.updated.compareTo(a.updated)))
+              if ((q.kind == null || a.kind == q.kind) && q.filters.every((f) => Project.carries(a, f.$1, f.$2)))
+                SearchHit(a, 0, null, null),
           ]
-        : project.search(q, limit: 200);
-    return hits
-        .where((h) => !widget.exclude.contains(h.artifact.id) && tagged(h.artifact))
-        .take(40)
-        .toList();
+        : project.search(q.words, kind: q.kind, filters: q.filters, limit: 200);
+    return hits.where((h) => !widget.exclude.contains(h.artifact.id)).take(40).toList();
   }
 
   @override
@@ -545,6 +535,7 @@ Future<Artifact?> createFlow(
       status: idea,
       body: result.details.isEmpty ? '' : '${result.details}\n',
       kanbanTemplate: result.template,
+      template: result.docTemplate,
     );
     if (result.about != null) p.link(Endpoint(a.id), Endpoint(result.about!, anchor));
     return a;
@@ -565,7 +556,10 @@ Future<Artifact?> createFlow(
 }
 
 class _NewArtifact {
-  const _NewArtifact(this.title, this.details, this.place, this.about, this.template);
+  const _NewArtifact(this.title, this.details, this.place, this.about, this.template, this.docTemplate);
+
+  /// The document template to start from, if any.
+  final String? docTemplate;
   final String title;
   final String details;
   final String? place;
@@ -577,7 +571,7 @@ const _templates = {
   KanbanTemplate.priority: ('Priorities', 'Now, Next, Later: you place the cards.'),
   KanbanTemplate.questions: (
     'Questions',
-    'Open, Answered, Decided: filled from the tags, for the folder it is in.',
+    'Open, Leaning, Answered: the questions in the folder it is in, by status.',
   ),
   KanbanTemplate.empty: ('Empty', 'One column to start from.'),
 };
@@ -608,6 +602,7 @@ class _CreateDialogState extends State<_CreateDialog> {
   late String? _about = widget.about;
   bool _choosingAbout = false;
   KanbanTemplate _template = KanbanTemplate.priority;
+  String? _docTemplate;
 
   bool get _isIdea => widget.idea != null;
 
@@ -621,7 +616,7 @@ class _CreateDialogState extends State<_CreateDialog> {
   void _submit() {
     final title = _title.text.trim();
     if (title.isEmpty) return;
-    Navigator.pop(context, _NewArtifact(title, _details.text.trim(), _place, _about, _template));
+    Navigator.pop(context, _NewArtifact(title, _details.text.trim(), _place, _about, _template, _docTemplate));
   }
 
   @override
@@ -693,6 +688,28 @@ class _CreateDialogState extends State<_CreateDialog> {
               ],
               onChanged: (v) => setState(() => _place = v),
             ),
+            if (widget.kind == ArtifactKind.document && !_isIdea && ws.project.templates.isNotEmpty) ...[
+              const SizedBox(height: 16),
+              Text('Template', style: label),
+              const SizedBox(height: 4),
+              DropdownButtonFormField<String?>(
+                initialValue: _docTemplate,
+                isExpanded: true,
+                decoration: const InputDecoration(isDense: true),
+                items: [
+                  const DropdownMenuItem(value: null, child: Text('Blank')),
+                  for (final t in ws.project.templates)
+                    DropdownMenuItem(
+                      value: t.key,
+                      child: Text(
+                        [t.title, if (t.description != null) t.description!].join(' · '),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                ],
+                onChanged: (v) => setState(() => _docTemplate = v),
+              ),
+            ],
             if (widget.kind == ArtifactKind.kanban && !_isIdea) ...[
               const SizedBox(height: 16),
               Text('Start from', style: label),

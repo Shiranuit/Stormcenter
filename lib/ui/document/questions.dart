@@ -5,8 +5,8 @@ import '../../state/workspace.dart';
 import '../dialogs.dart';
 import '../style.dart';
 
-/// On a question's page: what it is about, how to answer it, and what
-/// answers it.
+/// On a question's page: what it is about, how to answer it, and what its
+/// answer shaped.
 class QuestionBar extends StatelessWidget {
   const QuestionBar({super.key, required this.question});
   final Artifact question;
@@ -20,7 +20,7 @@ class QuestionBar extends StatelessWidget {
     final status = statusOf(ws.project.schema, q);
     final color = status == null ? questionColor : statusColor(status, scheme);
     final about = ws.project.aboutOf(q.id);
-    final answers = ws.project.answersTo(q.id);
+    final shaped = ws.project.shapedBy(q.id);
     final label = TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: scheme.onSurfaceVariant);
 
     return Padding(
@@ -50,9 +50,9 @@ class QuestionBar extends StatelessWidget {
                   ),
                 ),
                 TextButton.icon(
-                  onPressed: () => _linkAnswer(context, q),
+                  onPressed: () => _linkShaped(context, q),
                   icon: const Icon(Icons.link_rounded, size: 16),
-                  label: const Text('Link an answer…'),
+                  label: const Text('Link what it shaped…'),
                 ),
                 const SizedBox(width: 4),
                 if (answered)
@@ -69,7 +69,7 @@ class QuestionBar extends StatelessWidget {
                   ),
               ],
             ),
-            if (!answered && answers.isEmpty) ...[
+            if (!answered && shaped.isEmpty) ...[
               const SizedBox(height: 4),
               Text(
                 'Write the answer under an "## Answer" heading, or mark it answered and type it.',
@@ -88,15 +88,22 @@ class QuestionBar extends StatelessWidget {
                 ],
               ),
             ],
-            if (answers.isNotEmpty) ...[
+            if (shaped.isNotEmpty) ...[
               const SizedBox(height: 6),
               Wrap(
                 spacing: 6,
                 runSpacing: 6,
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
-                  Text(answered ? 'Answered by' : 'Tentative answer', style: label),
-                  for (final a in answers) _ArtifactChip(id: a.id),
+                  Text(
+                    answered
+                        ? 'Shaped'
+                        : q.status == ProjectSchema.leaning
+                        ? 'Leaning towards'
+                        : 'Shapes',
+                    style: label,
+                  ),
+                  for (final a in shaped) _ArtifactChip(id: a.id),
                 ],
               ),
             ],
@@ -107,9 +114,9 @@ class QuestionBar extends StatelessWidget {
   }
 }
 
-/// Marks [question] answered by a document picked by search (another
-/// document already covers it).
-Future<void> _linkAnswer(BuildContext context, Artifact question) async {
+/// Links [question] to a document its answer shaped (the decision it led
+/// to, or the idea it changed), picked by search.
+Future<void> _linkShaped(BuildContext context, Artifact question) async {
   final ws = WorkspaceScope.read(context);
   final picked = await showDialog<String>(
     context: context,
@@ -122,7 +129,7 @@ Future<void> _linkAnswer(BuildContext context, Artifact question) async {
           child: Padding(
             padding: const EdgeInsets.all(14),
             child: ArtifactSearch(
-              hint: 'Which document answers it?',
+              hint: 'Which document did its answer shape?',
               exclude: {question.id},
               onPick: (hit) => Navigator.pop(dialogContext, hit.artifact.id),
             ),
@@ -132,7 +139,10 @@ Future<void> _linkAnswer(BuildContext context, Artifact question) async {
     ),
   );
   if (picked == null) return;
-  ws.mutate(label: 'Answer', (p) => p.answer(question.id, by: picked));
+  ws.mutate(
+    label: 'Link what it shaped',
+    (p) => p.link(Endpoint(question.id), Endpoint(picked), type: Project.shapesRelation),
+  );
 }
 
 /// Marks [q] answered. A question holding no answer yet asks for it first,

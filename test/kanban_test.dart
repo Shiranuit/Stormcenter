@@ -4,6 +4,7 @@ import 'package:stormcenter/app/app_state.dart';
 import 'package:stormcenter/app/settings.dart';
 import 'package:stormcenter/app/theme.dart';
 import 'package:stormcenter/state/workspace.dart';
+import 'package:stormcenter/ui/document/document_view.dart';
 import 'package:stormcenter/ui/kanban/kanban_screen.dart';
 import 'package:stormcenter/ui/workspace_screen.dart';
 import 'package:stormcenter_core/stormcenter_core.dart';
@@ -65,16 +66,31 @@ void main() {
     expect(ws.undoLabel, 'Move card');
   });
 
-  testWidgets('cards show their status and open on tap', (tester) async {
+  testWidgets('cards show their status and open in a window on tap', variant: TargetPlatformVariant.only(TargetPlatform.linux), (
+    tester,
+  ) async {
     final k = project.createArtifact(title: 'Priorities', kind: ArtifactKind.kanban);
-    final q = project.createArtifact(title: 'Open question', type: ProjectSchema.question, body: 'Why though?\n');
+    final rules = project.createArtifact(title: 'Parry rules');
+    final riposte = project.createArtifact(title: 'Riposte');
+    final q = project.createArtifact(
+      title: 'Open question',
+      type: ProjectSchema.question,
+      body: 'Why though? See [[${rules.id}]] and [[${riposte.id}|the riposte]].\n',
+    );
     project.placeOnKanban(k.id, q.id);
     await pumpApp(tester, k.id);
 
-    expect(find.text('Why though?'), findsOneWidget);
+    expect(find.text('Why though? See Parry rules and the riposte.'), findsOneWidget, reason: 'links read as label or title');
     expect(find.byIcon(Icons.help_outline_rounded), findsWidgets);
     await tester.tap(find.text('Open question').last);
     await tester.pumpAndSettle();
+    expect(find.byType(Dialog), findsOneWidget, reason: 'a window over the Kanban, as on a whiteboard');
+    expect(find.descendant(of: find.byType(Dialog), matching: find.byType(DocumentView)), findsOneWidget);
+    expect(ws.selected, k.id, reason: 'the Kanban stays the page');
+
+    await tester.tap(find.byTooltip('Open as the page'));
+    await tester.pumpAndSettle();
+    expect(find.byType(Dialog), findsNothing);
     expect(ws.selected, q.id);
   });
 
@@ -163,5 +179,68 @@ void main() {
     expect(tester.takeException(), isNull);
     expect(find.textContaining('Question number'), findsNWidgets(5), reason: 'at most maxCards');
     expect(find.text('+4 more'), findsOneWidget);
+  });
+
+  testWidgets('columns come from a field, cards show its badges, and dragging sets it', (tester) async {
+    project.defineField(
+      const FieldDef(key: 'priority', kind: FieldKind.choice, options: [FieldOption('P1'), FieldOption('P2')], onCards: true),
+    );
+    project.defineField(const FieldDef(key: 'size', kind: FieldKind.choice, options: [FieldOption('S'), FieldOption('L')], onCards: true));
+    final k = project.createArtifact(title: 'Plan', kind: ArtifactKind.kanban);
+    final a = project.createArtifact(title: 'Parry', type: 'idea', fields: {'priority': 'P1', 'size': 'L'});
+    final b = project.createArtifact(title: 'Dodge', type: 'idea', fields: {'priority': 'P2'});
+    project.placeOnKanban(k.id, a.id);
+    await pumpApp(tester, k.id);
+
+    await tester.tap(find.text('Columns from…'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Priority').last);
+    await tester.pumpAndSettle();
+    final kb = project.readKanban(k.id);
+    expect([for (final c in kb.columns) (c.title, c.tie)], [
+      ('P1', 'priority:P1'),
+      ('P2', 'priority:P2'),
+      ('Now', null),
+      ('Next', null),
+      ('Later', null),
+    ]);
+    expect(kb.column('Now')!.cards, [a.id], reason: 'placed by hand, it stays');
+    expect(kb.column('P2')!.cards, [b.id]);
+    expect(ws.undoLabel, 'Columns from Priority');
+
+    // A card shows its other fields; its column says the priority.
+    expect(find.text('L'), findsOneWidget);
+    expect(find.text('P2'), findsOneWidget, reason: 'the column header only, not repeated on Dodge');
+
+    // Dragging Dodge into P1 sets its priority.
+    final from = tester.getCenter(find.text('Dodge').last);
+    final to = tester.getCenter(find.text('P1').first) + const Offset(0, 60);
+    final gesture = await tester.startGesture(from);
+    await gesture.moveBy(const Offset(10, 0));
+    await tester.pump();
+    await gesture.moveTo(to);
+    await tester.pump();
+    await gesture.up();
+    await tester.pumpAndSettle();
+    expect(project.require(b.id).fields['priority'], 'P1');
+  });
+
+  testWidgets('a column ties to a status, a field or a tag from its menu', (tester) async {
+    project.defineField(const FieldDef(key: 'priority', kind: FieldKind.choice, options: [FieldOption('P1')]));
+    final k = project.createArtifact(title: 'Plan', kind: ArtifactKind.kanban, kanbanTemplate: KanbanTemplate.empty);
+    final q = project.ask('Why parry?');
+    await pumpApp(tester, k.id);
+    await tester.tap(find.byTooltip('Column').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Tie to…'));
+    await tester.pumpAndSettle();
+    expect(find.text('QUESTION STATUS'), findsOneWidget);
+    expect(find.text('PRIORITY'), findsOneWidget);
+    await tester.tap(find.text('Not answered yet.'));
+    await tester.pumpAndSettle();
+    final kb = project.readKanban(k.id);
+    expect(kb.columns.first.tie, 'status:open');
+    expect(kb.columns.first.cards, [q.id]);
+    expect(find.text('Open'), findsWidgets, reason: 'the header shows the status');
   });
 }

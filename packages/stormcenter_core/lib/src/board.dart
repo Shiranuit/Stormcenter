@@ -149,8 +149,8 @@ class Board {
 
   BoardViewport viewport;
 
-  /// Answered questions are not shown as cards: the card of what answers
-  /// them stands for them (see [Project.foldAnswered]).
+  /// Answered questions are not shown as cards: the card of what they
+  /// shaped stands for them (see [Project.foldAnswered]).
   bool foldAnswered;
   final List<BoardNode> nodes;
   final List<BoardEdge> edges;

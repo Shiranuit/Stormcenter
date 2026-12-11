@@ -5,6 +5,7 @@ import 'package:stormcenter/app/settings.dart';
 import 'package:stormcenter/app/theme.dart';
 import 'package:stormcenter/state/workspace.dart';
 import 'package:stormcenter/ui/dialogs.dart';
+import 'package:stormcenter/ui/fields.dart';
 import 'package:stormcenter/ui/sidebar.dart';
 import 'package:stormcenter/ui/style.dart';
 import 'package:stormcenter/ui/workspace_screen.dart';
@@ -335,7 +336,7 @@ void main() {
     expect(errors, isEmpty);
   });
 
-  testWidgets('marking a question answered, linking an answer, and reopening it', variant: _linux, (tester) async {
+  testWidgets('marking a question answered, linking what it shaped, and reopening it', variant: _linux, (tester) async {
     final doc = project.createArtifact(title: 'Parry rules');
     final other = project.createArtifact(title: 'Ranged defence');
     final q = project.ask('Can you parry arrows?', about: Endpoint(doc.id));
@@ -359,14 +360,15 @@ void main() {
     expect(find.text('Mark answered'), findsNothing);
     expect(ws.undoLabel, 'Mark answered');
 
-    await tester.tap(find.text('Link an answer…'));
+    await tester.tap(find.text('Link what it shaped…'));
     await tester.pumpAndSettle();
     await tester.enterText(find.descendant(of: find.byType(Dialog), matching: find.byType(TextField)), 'ranged');
     await tester.pumpAndSettle();
     await tester.tap(find.descendant(of: find.byType(Dialog), matching: find.text('Ranged defence')));
     await tester.pumpAndSettle();
-    expect(project.answersTo(q.id).map((a) => a.id), [other.id]);
-    expect(find.widgetWithText(ActionChip, 'Ranged defence'), findsOneWidget, reason: 'answered by');
+    expect(project.shapedBy(q.id).map((a) => a.id), [other.id]);
+    expect(find.text('Shaped'), findsOneWidget);
+    expect(find.widgetWithText(ActionChip, 'Ranged defence'), findsOneWidget, reason: 'what it shaped');
 
     // The document it is about lists it.
     ws.open(doc.id);
@@ -706,5 +708,214 @@ void main() {
     await tester.pumpAndSettle();
     expect(project.artifacts, hasLength(2));
     await drain(tester);
+  });
+
+  testWidgets('a document\'s type, status and fields edit in place', variant: _linux, (tester) async {
+    project.defineField(
+      const FieldDef(
+        key: 'priority',
+        kind: FieldKind.choice,
+        options: [FieldOption('P1', description: 'This milestone'), FieldOption('P2')],
+        onCards: true,
+      ),
+    );
+    project.defineField(const FieldDef(key: 'areas', kind: FieldKind.choices, options: [FieldOption('combat'), FieldOption('ui')], types: ['idea']));
+    project.defineField(const FieldDef(key: 'cost', kind: FieldKind.number));
+    project.defineField(const FieldDef(key: 'boss', kind: FieldKind.checkbox, types: ['idea']));
+    final a = project.createArtifact(title: 'Parry');
+    await pumpApp(tester);
+    ws.open(a.id);
+    await tester.pumpAndSettle();
+
+    // Fields for every document show even before a type is chosen.
+    expect(find.text('Priority'), findsOneWidget);
+    expect(find.text('Areas'), findsNothing, reason: 'ideas only');
+    await tester.tap(find.text('Empty').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Idea').last);
+    await tester.pumpAndSettle();
+    expect((project.require(a.id).type, project.require(a.id).status), ('idea', 'proposal'));
+    expect(find.text('Areas'), findsOneWidget);
+    expect(ws.undoLabel, 'Set type');
+
+    // The status moves its type allows.
+    await tester.tap(find.text('Proposal'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Mark as decided'));
+    await tester.pumpAndSettle();
+    expect(project.require(a.id).status, 'decided');
+
+    // A choice: its options, with what they mean.
+    final priorityRow = find.ancestor(of: find.text('Priority'), matching: find.byType(Row)).first;
+    await tester.tap(find.descendant(of: priorityRow, matching: find.text('Empty')));
+    await tester.pumpAndSettle();
+    expect(find.text('This milestone'), findsOneWidget);
+    await tester.tap(find.text('P1').last);
+    await tester.pumpAndSettle();
+    expect(project.require(a.id).fields['priority'], 'P1');
+    expect(ws.undoLabel, 'Set Priority');
+
+    // Several choices toggle one at a time.
+    final areasRow = find.ancestor(of: find.text('Areas'), matching: find.byType(Row)).first;
+    await tester.tap(find.descendant(of: areasRow, matching: find.text('Empty')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Ui').last);
+    await tester.pumpAndSettle();
+    expect(project.require(a.id).fields['areas'], ['ui']);
+
+    // A number, through a prompt; a checkbox, directly.
+    final costRow = find.ancestor(of: find.text('Cost'), matching: find.byType(Row)).first;
+    await tester.tap(find.descendant(of: costRow, matching: find.text('Empty')));
+    await tester.pumpAndSettle();
+    await tester.enterText(inDialog(find.byType(TextField)), '12');
+    await tester.tap(inDialog(find.text('Set')));
+    await tester.pumpAndSettle();
+    expect(project.require(a.id).fields['cost'], 12);
+    await tester.tap(find.byType(Checkbox));
+    await tester.pumpAndSettle();
+    expect(project.require(a.id).fields['boss'], isTrue);
+
+    // Clearing a value removes it.
+    await tester.tap(find.descendant(of: priorityRow, matching: find.byTooltip('Clear')));
+    await tester.pumpAndSettle();
+    expect(project.require(a.id).fields.containsKey('priority'), isFalse);
+    await drain(tester);
+    expect(errors, isEmpty);
+  });
+
+  testWidgets('a plain document picks its type from the header when no field applies', variant: _linux, (tester) async {
+    final a = project.createArtifact(title: 'Loose note');
+    await pumpApp(tester);
+    ws.open(a.id);
+    await tester.pumpAndSettle();
+    expect(find.text('Status'), findsNothing);
+    await tester.tap(find.widgetWithText(TextButton, 'Type'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Idea').last);
+    await tester.pumpAndSettle();
+    expect(project.require(a.id).type, 'idea');
+    expect(find.text('Status'), findsOneWidget, reason: 'the panel takes over');
+    expect(errors, isEmpty);
+  });
+
+  testWidgets('fields are added and removed from Types and fields', variant: _linux, (tester) async {
+    await pumpApp(tester);
+    showFieldsDialog(tester.element(find.byType(WorkspaceScreen)));
+    await tester.pumpAndSettle();
+    expect(find.text('Idea'), findsOneWidget, reason: 'the types are listed');
+    await tester.tap(find.text('Add a field'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.widgetWithText(TextField, 'Name'), 'Milestone');
+    await tester.enterText(find.widgetWithText(TextField, 'Options, one per line'), 'Vertical slice: first playable\nAlpha');
+    await tester.tap(find.widgetWithText(FilledButton, 'Add'));
+    await tester.pumpAndSettle();
+    final f = project.schema.fields['milestone']!;
+    expect((f.kind, f.name, f.onCards), (FieldKind.choice, 'Milestone', true));
+    expect(f.options.map((o) => (o.value, o.description)), [('Vertical slice', 'first playable'), ('Alpha', null)]);
+    expect(f.options.every((o) => o.color != null), isTrue, reason: 'new options get colours');
+    expect(find.text('Milestone'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('Remove Milestone'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Remove'));
+    await tester.pumpAndSettle();
+    expect(project.schema.fields, isEmpty);
+    expect(errors, isEmpty);
+  });
+
+  testWidgets('search filters by status and field', variant: _linux, (tester) async {
+    project.defineField(const FieldDef(key: 'priority', kind: FieldKind.choice, options: [FieldOption('P1'), FieldOption('P2')]));
+    project.createArtifact(title: 'Parry', type: 'idea', fields: {'priority': 'P1'});
+    project.createArtifact(title: 'Dodge', type: 'idea', status: 'dropped', fields: {'priority': 'P2'});
+    await pumpApp(tester);
+    showSearchPalette(tester.element(find.byType(WorkspaceScreen)), query: 'priority:p1');
+    await tester.pumpAndSettle();
+    final palette = find.byType(Dialog);
+    expect(find.descendant(of: palette, matching: find.text('Parry')), findsOneWidget);
+    expect(find.descendant(of: palette, matching: find.text('Dodge')), findsNothing);
+    await tester.enterText(find.descendant(of: palette, matching: find.byType(TextField)), 'status:dropped');
+    await tester.pumpAndSettle();
+    expect(find.descendant(of: palette, matching: find.text('Dodge')), findsOneWidget);
+    expect(find.descendant(of: palette, matching: find.text('Parry')), findsNothing);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await drain(tester);
+    expect(errors, isEmpty);
+  });
+
+  testWidgets('templates are added from the dialog and new documents start from them', variant: _linux, (tester) async {
+    await pumpApp(tester);
+    showFieldsDialog(tester.element(find.byType(WorkspaceScreen)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Add a template'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.widgetWithText(TextField, 'Name'), 'Mechanic');
+    await tester.enterText(find.widgetWithText(TextField, 'Tags (optional)'), 'mechanic, #core');
+    await tester.enterText(find.widgetWithText(TextField, 'Body'), '## What the player does\n\n## Why it is fun\n');
+    await tester.tap(find.byType(DropdownButton<String?>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Idea').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Default for new ideas'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Add'));
+    await tester.pumpAndSettle();
+    final t = project.template('mechanic')!;
+    expect((t.title, t.type, t.isDefault), ('Mechanic', 'idea', true));
+    expect(t.tags, ['mechanic', 'core']);
+    expect(t.sections, ['What the player does', 'Why it is fun']);
+    expect(find.textContaining('What the player does / Why it is fun'), findsOneWidget, reason: 'listed with its sections');
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.widgetWithText(FilledButton, 'New'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Document').last);
+    await tester.pumpAndSettle();
+    await tester.enterText(inDialog(find.byType(TextField)).first, 'Parry');
+    await tester.tap(find.text('Blank'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Mechanic').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Create'));
+    await tester.pumpAndSettle();
+    final a = project.artifacts.singleWhere((x) => x.title == 'Parry');
+    expect((a.type, a.status, a.body), ('idea', 'proposal', '## What the player does\n\n## Why it is fun\n'));
+    expect(a.tags, ['mechanic', 'core']);
+    expect(errors, isEmpty);
+  });
+
+  testWidgets('a template is applied to a document, or saved from one', variant: _linux, (tester) async {
+    project.defineTemplate(
+      const DocTemplate(key: 'mechanic', name: 'Mechanic', type: 'idea', tags: ['mechanic'], body: '## What the player does\n\n## Why it is fun\n'),
+    );
+    final a = project.createArtifact(title: 'Parry', type: 'idea', body: 'Block in time.\n\n## Why it is fun\n\nTension.\n');
+    await pumpApp(tester);
+    ws.open(a.id);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Apply a template…'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Mechanic').last);
+    await tester.pumpAndSettle();
+    final now = project.require(a.id);
+    expect(now.body, 'Block in time.\n\n## Why it is fun\n\nTension.\n\n## What the player does\n');
+    expect(now.tags, ['mechanic']);
+    expect(find.text('Added #mechanic, section "What the player does".'), findsOneWidget);
+    await drain(tester);
+
+    await tester.tap(find.text('Save as template…'));
+    await tester.pumpAndSettle();
+    expect(find.text('New template'), findsOneWidget);
+    expect(
+      tester.widget<TextField>(find.widgetWithText(TextField, 'Body')).controller!.text,
+      '## Why it is fun\n\n## What the player does\n',
+      reason: 'its sections, emptied',
+    );
+    await tester.enterText(find.widgetWithText(TextField, 'Name'), 'Combat move');
+    await tester.tap(find.widgetWithText(FilledButton, 'Add'));
+    await tester.pumpAndSettle();
+    final t = project.template('combat-move')!;
+    expect((t.type, t.isDefault), ('idea', false));
+    expect(t.tags, ['mechanic']);
+    expect(errors, isEmpty);
   });
 }

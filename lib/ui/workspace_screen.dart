@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../app/app_state.dart';
 import '../state/workspace.dart';
 import 'dialogs.dart';
+import 'fields.dart';
 import 'document/document_view.dart';
 import 'side_panel.dart';
 import 'sidebar.dart';
@@ -168,6 +169,11 @@ class _Toolbar extends StatelessWidget {
                   child: Text(path.split('/').last),
                 ),
               const Divider(),
+              MenuItemButton(
+                leadingIcon: const Icon(Icons.tune_rounded, size: 18),
+                onPressed: () => showFieldsDialog(context),
+                child: const Text('Types, fields and templates…'),
+              ),
               MenuItemButton(
                 leadingIcon: const Icon(Icons.close_rounded, size: 18),
                 onPressed: app.close,

@@ -174,23 +174,26 @@ void main() {
       );
     });
 
-    test('answer writes or links the answer and moves the status; reopen moves it back', () {
+    test('answer writes the answer, links what it shaped and moves the status; reopen moves it back', () {
       final doc = project.createArtifact(title: 'Parry');
       final q = project.ask('Can you parry arrows?', about: Endpoint(doc.id), details: 'Context.');
       final ans = project.createArtifact(title: 'Ranged defence');
 
-      project.answer(q.id, text: 'Only with a shield.', by: ans.id);
+      project.answer(q.id, text: 'Only with a shield.', shapes: ans.id);
       var now = project.require(q.id);
       expect(now.status, ProjectSchema.answered);
       expect(now.body, 'Context.\n\n## Answer\n\nOnly with a shield.\n');
-      expect(project.answersTo(q.id).map((a) => a.id), [ans.id]);
+      expect(project.shapedBy(q.id).map((a) => a.id), [ans.id]);
+      expect(project.shapersOf(ans.id).map((a) => a.id), [q.id]);
+      final r = project.relations.singleWhere((r) => r.type == Project.shapesRelation);
+      expect((r.from.artifact, r.to.artifact), (q.id, ans.id), reason: 'question shapes document');
       expect(project.questionsAbout(doc.id).map((a) => a.id), [q.id], reason: 'answered ones still listed');
 
       // A second answer adds to the same section and doesn't duplicate links.
-      project.answer(q.id, text: 'Or a parry ring.', by: ans.id);
+      project.answer(q.id, text: 'Or a parry ring.', shapes: ans.id);
       now = project.require(q.id);
       expect(now.body, 'Context.\n\n## Answer\n\nOnly with a shield.\n\nOr a parry ring.\n');
-      expect(project.relations.where((r) => r.type == Project.answersRelation), hasLength(1));
+      expect(project.relations.where((r) => r.type == Project.shapesRelation), hasLength(1));
 
       project.reopen(q.id);
       expect(project.require(q.id).status, ProjectSchema.open);
@@ -208,8 +211,13 @@ void main() {
       expect(() => project.setStatus(bare.id, ProjectSchema.answered), throwsA(isA<ProjectException>()));
       expect(project.require(bare.id).status, ProjectSchema.open);
       expect(() => project.answer(doc.id, text: 'x'), throwsA(isA<ProjectException>()), reason: 'not a question');
-      expect(project.answersTo(q.id), hasLength(1));
-      expect(() => project.answer(q.id, by: q.id), throwsA(isA<ProjectException>()));
+      expect(project.shapedBy(q.id), hasLength(1));
+      expect(() => project.answer(q.id, shapes: q.id), throwsA(isA<ProjectException>()));
+
+      // Linking what it shaped is an answer too.
+      final linked = project.ask('Linked?');
+      project.link(Endpoint(linked.id), Endpoint(ans.id), type: Project.shapesRelation);
+      expect(project.hasAnswer(project.require(linked.id)), isTrue);
     });
   });
 
@@ -618,12 +626,15 @@ Text about beacons.
       expect(project.relations, hasLength(2));
     });
 
-    test('a board can fold answered questions into the card that answers them', () {
+    test('a board can fold answered questions into the decision they shaped', () {
       final board = project.createArtifact(title: 'Board', kind: ArtifactKind.board);
-      final d = project.createArtifact(title: 'Decision');
+      final d = project.createArtifact(title: 'Decision', type: 'idea', status: 'decided');
+      // An idea the answer only refined doesn't stand for it.
+      final refined = project.createArtifact(title: 'Refined idea', type: 'idea');
+      final own = project.ask('Answer of its own?');
       final q = project.ask('Which one?');
       final open = project.ask('Still open?');
-      project.answer(q.id, by: d.id);
+      project.answer(q.id, shapes: d.id);
       project.placeOnBoard(board.id, [
         for (final x in [d, q, open]) BoardNode(id: '', type: BoardNodeType.artifact, artifact: x.id),
       ]);
@@ -631,10 +642,16 @@ Text about beacons.
 
       expect(project.foldAnswered(board.id, true), 1);
       expect(shown(), [d.id, open.id]);
+      project.placeOnBoard(board.id, [
+        for (final x in [refined, own]) BoardNode(id: '', type: BoardNodeType.artifact, artifact: x.id),
+      ]);
+      project.answer(own.id, text: 'Yes.', shapes: refined.id);
+      expect(shown(), [d.id, open.id, refined.id, own.id], reason: 'an idea it refined is not a decision');
+      project.removeFromBoard(board.id, [for (final n in project.readBoard(board.id).nodes) if (n.artifact == refined.id || n.artifact == own.id) n.id]);
       expect(Project.open(project.root).readBoard(board.id).foldAnswered, isTrue);
 
       // Answered later, by something on the board: it leaves too.
-      project.answer(open.id, by: d.id);
+      project.answer(open.id, shapes: d.id);
       expect(shown(), [d.id]);
 
       // Unfolded, both come back under the decision, connected to it.
@@ -643,7 +660,7 @@ Text about beacons.
       final dn = b.nodes.firstWhere((n) => n.artifact == d.id);
       expect(shown().toSet(), {d.id, q.id, open.id});
       for (final n in b.nodes.where((n) => n.artifact != d.id)) {
-        expect(n.y, greaterThan(dn.y + dn.h - 1), reason: 'below what answers it');
+        expect(n.y, greaterThan(dn.y + dn.h - 1), reason: 'below what it shaped');
       }
       expect(b.edges, hasLength(2));
       expect(project.foldAnswered(board.id, false), 0, reason: 'already unfolded');
@@ -965,8 +982,13 @@ Text about beacons.
           .map((h) => h.artifact.title),
       ['Caves'],
     );
-    expect(project.search('', where: {'status': 'open'}).map((h) => h.artifact.title), ['Caves']);
-    expect(project.search('', where: {'type': 'idea'}), isEmpty);
+    expect(project.search('', filters: [('status', 'open')]).map((h) => h.artifact.title), ['Caves']);
+    expect(project.search('', filters: [('type', 'idea')]), isEmpty);
+
+    final q = project.parseQuery('kind:document dragon #Lore status:OPEN tag:x nope:y "quoted"');
+    expect(q.words, 'dragon nope:y "quoted"');
+    expect(q.kind, ArtifactKind.document);
+    expect(q.filters, [('tags', 'lore'), ('status', 'open'), ('tags', 'x')]);
   });
 
   test('importFile copies media into files/', () {
@@ -1463,7 +1485,10 @@ Intro to places.
       expect(b.fields, {'priority': 'P1', 'areas': ['combat', 'ui'], 'due': '2027-01-31'});
       expect(reopened.schema.fields['priority']!.option('P1')!.description, 'Now');
       expect(reopened.schema.fields['priority']!.onCards, isTrue);
-      expect(reopened.search('', where: {'areas': 'ui'}).single.artifact.id, a.id);
+      expect(reopened.search('', filters: [('areas', 'ui')]).single.artifact.id, a.id);
+      expect(reopened.parseQuery('priority:p1').filters, [('priority', 'P1')], reason: 'spelled as defined');
+      reopened.defineField(const FieldDef(key: 'milestone', kind: FieldKind.choice, open: true));
+      expect(reopened.parseQuery('milestone:"Vertical slice" x').filters, [('milestone', 'Vertical slice')]);
       reopened.setFields(a.id, values: {'areas': null});
       expect(reopened.require(a.id).fields.containsKey('areas'), isFalse);
 
@@ -1488,6 +1513,116 @@ Intro to places.
       reopened.undo();
       expect(Project.open(project.root).schema.types.containsKey('source'), isFalse, reason: 'schema edits undo');
       expect(Project.open(project.root).schema.types.containsKey('lore-page'), isTrue);
+    });
+  });
+
+  group('templates', () {
+    test('are saved as markdown, read back, and checked against the schema', () {
+      project.defineField(const FieldDef(key: 'priority', kind: FieldKind.choice, options: [FieldOption('P1'), FieldOption('P2')]));
+      project.transaction('Template', () {
+        project.defineTemplate(
+          const DocTemplate(
+            key: 'mechanic',
+            name: ' Mechanic ',
+            description: 'Something the player does.',
+            type: 'idea',
+            tags: ['Core loop'],
+            fields: {'priority': 'P2'},
+            body: '## What the player does\n\n## Why it is fun',
+            isDefault: true,
+          ),
+        );
+      });
+      final file = File(p.join(project.root, 'templates', 'mechanic.md'));
+      expect(file.readAsStringSync(), startsWith('---\nname: "Mechanic"\n'));
+      final reopened = Project.open(project.root);
+      final t = reopened.template('mechanic')!;
+      expect((t.title, t.type, t.isDefault), ('Mechanic', 'idea', true));
+      expect(t.tags, ['Core-loop']);
+      expect(t.fields, {'priority': 'P2'});
+      expect(t.sections, ['What the player does', 'Why it is fun']);
+      expect(reopened.defaultTemplate('idea')?.key, 'mechanic');
+
+      expect(() => project.defineTemplate(const DocTemplate(key: 'Bad Key')), throwsA(isA<ProjectException>()));
+      expect(() => project.defineTemplate(const DocTemplate(key: 'x', type: 'nope')), throwsA(isA<ProjectException>()));
+      expect(() => project.defineTemplate(const DocTemplate(key: 'x', type: 'idea', status: 'open')), throwsA(isA<ProjectException>()));
+      expect(() => project.defineTemplate(const DocTemplate(key: 'x', fields: {'priority': 'P9'})), throwsA(isA<ProjectException>()));
+      expect(() => project.defineTemplate(const DocTemplate(key: 'x', isDefault: true)), throwsA(isA<ProjectException>()));
+
+      // A new default takes over; undo brings the old one back.
+      project.transaction('Template', () => project.defineTemplate(const DocTemplate(key: 'feature', type: 'idea', isDefault: true)));
+      expect(project.defaultTemplate('idea')?.key, 'feature');
+      expect(project.template('mechanic')!.isDefault, isFalse);
+      project.undo();
+      expect(project.defaultTemplate('idea')?.key, 'mechanic');
+      expect(project.template('feature'), isNull);
+
+      project.transaction('Remove', () => project.removeTemplate('mechanic'));
+      expect(file.existsSync(), isFalse);
+      project.undo();
+      expect(project.template('mechanic'), isNotNull);
+    });
+
+    test('new documents start from a template, given values winning', () {
+      project.defineField(const FieldDef(key: 'priority', kind: FieldKind.choice, options: [FieldOption('P1'), FieldOption('P2')]));
+      project.defineTemplate(
+        const DocTemplate(
+          key: 'mechanic',
+          type: 'idea',
+          status: 'favoured',
+          tags: ['mechanic'],
+          fields: {'priority': 'P2'},
+          body: '## What the player does\n',
+        ),
+      );
+      final a = project.createArtifact(title: 'Parry', template: 'mechanic', tags: ['combat'], fields: {'priority': 'P1'});
+      expect((a.type, a.status, a.body), ('idea', 'favoured', '## What the player does\n'));
+      expect(a.tags, ['mechanic', 'combat']);
+      expect(a.fields, {'priority': 'P1'});
+      final b = project.createArtifact(title: 'Dodge', template: 'mechanic', body: 'Written.\n', status: 'proposal');
+      expect((b.status, b.body), ('proposal', 'Written.\n'));
+      expect(() => project.createArtifact(title: 'Q', template: 'mechanic', type: 'question'), throwsA(isA<ProjectException>()));
+      expect(() => project.createArtifact(title: 'K', template: 'mechanic', kind: ArtifactKind.kanban), throwsA(isA<ProjectException>()));
+      expect(() => project.createArtifact(title: 'N', template: 'nope'), throwsA(isA<ProjectException>()));
+
+      // A type's default applies when no template is named, questions too.
+      project.defineTemplate(const DocTemplate(key: 'question', type: 'question', body: '## Options\n\n## Answer\n', isDefault: true));
+      final q = project.ask('Parry arrows?');
+      expect(q.body, '## Options\n\n## Answer\n');
+      expect(project.hasAnswer(q), isFalse, reason: 'an empty Answer section is no answer');
+      expect(() => project.setStatus(q.id, 'answered'), throwsA(isA<ProjectException>()));
+      project.answer(q.id, text: 'Only with a shield.');
+      expect(project.require(q.id).status, 'answered');
+      expect(project.createArtifact(title: 'Plain').body, '', reason: 'no type, no default');
+    });
+
+    test('applying a template adds what a document lacks, and only that', () {
+      project.defineField(const FieldDef(key: 'priority', kind: FieldKind.choice, options: [FieldOption('P1'), FieldOption('P2')]));
+      project.defineTemplate(
+        const DocTemplate(
+          key: 'mechanic',
+          type: 'idea',
+          tags: ['mechanic'],
+          fields: {'priority': 'P2'},
+          body: 'Intro, not a section.\n\n## What the player does\n\n_The action, in a sentence._\n\n## Why it is fun\n',
+        ),
+      );
+      final a = project.createArtifact(title: 'Parry', body: 'Block at the right time.\n\n## Why it is FUN\n\nTension.\n', fields: {'priority': 'P1'});
+      final r = project.transaction('Apply', () => project.applyTemplate(a.id, 'mechanic'));
+      expect(r.added, ['type idea', '#mechanic', 'section "What the player does"']);
+      final now = project.require(a.id);
+      expect((now.type, now.status, now.fields['priority']), ('idea', 'proposal', 'P1'));
+      expect(now.tags, ['mechanic']);
+      expect(
+        now.body,
+        'Block at the right time.\n\n## Why it is FUN\n\nTension.\n\n## What the player does\n\n_The action, in a sentence._\n',
+      );
+      expect(project.applyTemplate(a.id, 'mechanic').added, isEmpty, reason: 'nothing left to add');
+      project.undo();
+      expect(project.require(a.id).type, isNull, reason: 'one undo step');
+
+      final q = project.ask('Why?');
+      expect(() => project.applyTemplate(q.id, 'mechanic'), throwsA(isA<ProjectException>()));
     });
   });
 }
