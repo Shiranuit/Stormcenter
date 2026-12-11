@@ -495,6 +495,7 @@ Future<Artifact?> createFlow(
   String? about,
   String? aboutAnchor,
   String details = '',
+  String? template,
 }) async {
   final ws = WorkspaceScope.read(context);
   final result = await showDialog<_NewArtifact>(
@@ -507,6 +508,7 @@ Future<Artifact?> createFlow(
         place: topLevel ? null : parent ?? defaultPlace(ws.project, ws.current),
         about: about,
         details: details,
+        template: template,
       ),
     ),
   );
@@ -583,7 +585,11 @@ class _CreateDialog extends StatefulWidget {
     required this.place,
     required this.about,
     this.details = '',
+    this.template,
   });
+
+  /// The document template chosen to start with.
+  final String? template;
 
   final ArtifactKind kind;
   final String? idea;
@@ -602,7 +608,7 @@ class _CreateDialogState extends State<_CreateDialog> {
   late String? _about = widget.about;
   bool _choosingAbout = false;
   KanbanTemplate _template = KanbanTemplate.priority;
-  String? _docTemplate;
+  late String? _docTemplate = widget.template;
 
   bool get _isIdea => widget.idea != null;
 

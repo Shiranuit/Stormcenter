@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../state/workspace.dart';
 import 'dialogs.dart';
+import 'fields.dart';
 import 'style.dart';
 
 class Sidebar extends StatelessWidget {
@@ -38,6 +39,12 @@ class Sidebar extends StatelessWidget {
                   count: count(ProjectSchema.parked),
                 ),
                 const _TabButton(tab: SidebarTab.tags, icon: Icons.sell_outlined, label: 'Tags', iconOnly: true),
+                const _TabButton(
+                  tab: SidebarTab.templates,
+                  icon: Icons.file_copy_outlined,
+                  label: 'Templates',
+                  iconOnly: true,
+                ),
               ],
             ),
           ),
@@ -48,6 +55,7 @@ class Sidebar extends StatelessWidget {
               SidebarTab.questions => const IdeaList(which: ProjectSchema.question),
               SidebarTab.parked => const IdeaList(which: ProjectSchema.parked),
               SidebarTab.tags => const TagList(),
+              SidebarTab.templates => const TemplateList(),
             },
           ),
         ],

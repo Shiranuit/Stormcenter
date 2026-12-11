@@ -1625,6 +1625,97 @@ Intro to places.
       expect(() => project.applyTemplate(q.id, 'mechanic'), throwsA(isA<ProjectException>()));
     });
   });
+
+  group('connectors', () {
+    late Artifact board;
+    late List<String> ids;
+    late String edge;
+    setUp(() {
+      board = project.createArtifact(title: 'Board', kind: ArtifactKind.board);
+      final a = project.createArtifact(title: 'A', body: 'a\n');
+      final b = project.createArtifact(title: 'B', body: 'b\n');
+      ids = [
+        for (final n in project.placeOnBoard(board.id, [
+          BoardNode(id: '', type: BoardNodeType.artifact, artifact: a.id, x: 0, y: 0, w: 200, h: 100),
+          BoardNode(id: '', type: BoardNodeType.artifact, artifact: b.id, x: 600, y: 0, w: 200, h: 100),
+        ]))
+          n.id,
+      ];
+      edge = project.connectOnBoard(board.id, ids[0], ids[1], relationType: 'expands').id;
+    });
+
+    test('take a colour, a style and bends, checked', () {
+      project.updateBoardEdges(board.id, [
+        {
+          'id': edge,
+          'color': 'green',
+          'style': 'straight',
+          'points': [
+            [400, 300],
+          ],
+        },
+      ], edgeStyle: 'straight');
+      final e = project.readBoard(board.id).edges.single;
+      expect((e.color, e.style), ('green', 'straight'));
+      expect(e.points, [(400.0, 300.0)]);
+      expect(project.readBoard(board.id).edgeStyle, 'straight');
+      expect(() => project.updateBoardEdges(board.id, [{'id': edge, 'color': 'mauve'}]), throwsA(isA<ProjectException>()));
+      expect(() => project.updateBoardEdges(board.id, [{'id': edge, 'style': 'wiggly'}]), throwsA(isA<ProjectException>()));
+      project.updateBoardEdges(board.id, [{'id': edge, 'color': '', 'points': []}]);
+      expect(project.readBoard(board.id).edges.single.color, isNull);
+      expect(project.readBoard(board.id).edges.single.points, isEmpty);
+    });
+
+    test('bends move with both ends, and go when one end moves alone', () {
+      project.updateBoardEdges(board.id, [
+        {
+          'id': edge,
+          'points': [
+            [400, 300],
+          ],
+        },
+      ]);
+      project.updateBoardNodes(board.id, [
+        {'id': ids[0], 'x': 100, 'y': 50},
+        {'id': ids[1], 'x': 700, 'y': 50},
+      ]);
+      expect(project.readBoard(board.id).edges.single.points, [(500.0, 350.0)]);
+      project.updateBoardNodes(board.id, [
+        {'id': ids[1], 'x': 900},
+      ]);
+      expect(project.readBoard(board.id).edges.single.points, isEmpty);
+    });
+
+    test('routes leave and reach the boxes\' borders, through the bends', () {
+      const a = (left: 0.0, top: 0.0, right: 200.0, bottom: 100.0);
+      const b = (left: 600.0, top: 0.0, right: 800.0, bottom: 100.0);
+      final straight = connectorRoute(a, b, curved: false);
+      expect(straight, [(200.0, 50.0), (600.0, 50.0)]);
+      final curved = connectorRoute(a, b, points: [(400.0, 300.0)]);
+      // Towards a bend below, they leave and arrive through the bottoms.
+      expect(curved.first, (160.0, 100.0));
+      expect(curved.last, (640.0, 100.0));
+      expect(curved, contains((400.0, 300.0)), reason: 'through its bend');
+    });
+
+    test('a card can be fitted to its text', () {
+      project.updateBoardNodes(board.id, [
+        {'id': ids[0], 'fit': true},
+      ]);
+      final n = project.readBoard(board.id).node(ids[0])!;
+      expect((n.w, n.h), estimateCardSize(project.artifact(n.artifact!)!));
+    });
+
+    test('a snapshot draws the board as a PNG, around the nodes asked for', () {
+      final all = renderBoardSnapshot(project, board.id, width: 800);
+      expect(all.png.sublist(1, 4), 'PNG'.codeUnits);
+      expect(all.width, 800);
+      expect(all.left, lessThan(0));
+      expect(all.right, greaterThan(800));
+      final one = renderBoardSnapshot(project, board.id, around: [ids[1]], width: 400);
+      expect(one.left, greaterThan(400), reason: 'only the part around B');
+    });
+  });
 }
 
 /// A node's rectangle, for overlap checks.

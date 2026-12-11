@@ -858,21 +858,33 @@ class _TemplateEditorDialogState extends State<_TemplateEditorDialog> {
   late final _tags = TextEditingController(text: _start?.tags.join(', ') ?? '');
   late final _body = TextEditingController(text: _start?.body ?? '');
   late String? _type = _start?.type;
+  late String? _status = _start?.status;
+  late final Map<String, Object?> _values = {...?_start?.fields};
   late bool _default = _start?.isDefault ?? false;
+
+  /// Text fields' controllers, by field key.
+  final _texts = <String, TextEditingController>{};
 
   @override
   void dispose() {
-    for (final c in [_name, _description, _tags, _body]) {
+    for (final c in [_name, _description, _tags, _body, ..._texts.values]) {
       c.dispose();
     }
     super.dispose();
   }
 
+  void _setType(ProjectSchema schema, String? type) => setState(() {
+    _type = type;
+    // A status, and the values of fields the new type doesn't have, go.
+    if (schema.type(type)?.status(_status) == null) _status = null;
+    final keep = {for (final f in schema.fieldsFor(type)) f.key};
+    _values.removeWhere((k, _) => !keep.contains(k));
+  });
+
   void _submit() {
     final name = _name.text.trim();
     final key = widget.template?.key ?? _FieldEditorDialogState.keyOf(name);
     if (key.isEmpty) return;
-    final sameType = _type == _start?.type;
     Navigator.pop(
       context,
       DocTemplate(
@@ -880,26 +892,103 @@ class _TemplateEditorDialogState extends State<_TemplateEditorDialog> {
         name: name.isEmpty ? null : name,
         description: _description.text.trim().isEmpty ? null : _description.text.trim(),
         type: _type,
-        // A status or field values belong to the type they were set for.
-        status: sameType ? _start?.status : null,
+        status: _type == null ? null : _status,
         tags: [for (final t in _tags.text.split(RegExp(r'[,\s]+'))) if (t.trim().isNotEmpty) t.trim().replaceFirst('#', '')],
-        fields: sameType ? _start?.fields ?? const {} : const {},
+        fields: {
+          for (final e in _values.entries)
+            if (e.value != null && e.value != '' && !(e.value is List && (e.value as List).isEmpty)) e.key: e.value,
+        },
         body: _body.text,
         isDefault: _type != null && _default,
       ),
     );
   }
 
+  /// An editor for [f]'s value in the template.
+  Widget _fieldEditor(FieldDef f) {
+    final v = _values[f.key];
+    switch (f.kind) {
+      case FieldKind.choice:
+        final options = [...f.options.map((o) => o.value), if (v != null && !f.options.any((o) => o.value == '$v')) '$v'];
+        return DropdownButton<String?>(
+          value: v == null ? null : '$v',
+          isExpanded: true,
+          isDense: true,
+          items: [
+            const DropdownMenuItem(value: null, child: Text('Not set')),
+            for (final o in options)
+              DropdownMenuItem(value: o, child: Text(f.options.where((x) => x.value == o).firstOrNull?.name ?? o)),
+          ],
+          onChanged: (x) => setState(() => _values[f.key] = x),
+        );
+      case FieldKind.choices:
+        final chosen = [for (final x in v is List ? v : const []) '$x'];
+        return Wrap(
+          spacing: 6,
+          runSpacing: 4,
+          children: [
+            for (final o in f.options)
+              FilterChip(
+                label: Text(o.name),
+                visualDensity: VisualDensity.compact,
+                selected: chosen.contains(o.value),
+                onSelected: (on) => setState(
+                  () => _values[f.key] = on ? [...chosen, o.value] : [for (final c in chosen) if (c != o.value) c],
+                ),
+              ),
+          ],
+        );
+      case FieldKind.checkbox:
+        return Align(
+          alignment: Alignment.centerLeft,
+          child: Checkbox(value: v == true, onChanged: (x) => setState(() => _values[f.key] = x == true ? true : null)),
+        );
+      case FieldKind.link:
+        return Text('Set on each document', style: TextStyle(fontSize: 12.5, color: Theme.of(context).colorScheme.onSurfaceVariant));
+      case FieldKind.text || FieldKind.number || FieldKind.date:
+        final c = _texts.putIfAbsent(f.key, () => TextEditingController(text: v == null ? '' : '$v'));
+        return TextField(
+          controller: c,
+          decoration: InputDecoration(
+            isDense: true,
+            hintText: switch (f.kind) {
+              FieldKind.date => 'YYYY-MM-DD',
+              FieldKind.number => 'A number',
+              _ => 'Not set',
+            },
+          ),
+          onChanged: (x) {
+            final t = x.trim();
+            _values[f.key] = t.isEmpty ? null : (f.kind == FieldKind.number ? (num.tryParse(t) ?? t) : t);
+          },
+        );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final ws = WorkspaceScope.of(context);
+    final schema = ws.project.schema;
     final scheme = Theme.of(context).colorScheme;
     final label = TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: scheme.onSurfaceVariant);
-    final fields = _start?.fields ?? const {};
+    final def = schema.type(_type);
+    final fields = schema.fieldsFor(_type).toList();
+    Widget row(String name, Widget child, {String? tooltip}) => Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: Row(
+        children: [
+          SizedBox(
+            width: 130,
+            child: Tooltip(message: tooltip ?? '', child: Text(name, style: label)),
+          ),
+          Expanded(child: child),
+        ],
+      ),
+    );
     return AlertDialog(
       title: Text(widget.template == null ? 'New template' : 'Edit ${widget.template!.title}'),
       content: SizedBox(
-        width: 620,
+        width: 760,
         child: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -916,43 +1005,57 @@ class _TemplateEditorDialogState extends State<_TemplateEditorDialog> {
                 decoration: const InputDecoration(labelText: 'What documents made from it are for (optional)'),
               ),
               const SizedBox(height: 14),
-              Text('Type', style: label),
-              DropdownButton<String?>(
-                value: _type,
-                isExpanded: true,
-                items: [
-                  const DropdownMenuItem(value: null, child: Text('No type')),
-                  for (final t in ws.project.schema.types.values) DropdownMenuItem(value: t.key, child: Text(t.name)),
-                ],
-                onChanged: (v) => setState(() => _type = v),
+              row(
+                'Type',
+                DropdownButton<String?>(
+                  value: _type,
+                  isExpanded: true,
+                  isDense: true,
+                  items: [
+                    const DropdownMenuItem(value: null, child: Text('No type')),
+                    for (final t in schema.types.values) DropdownMenuItem(value: t.key, child: Text(t.name)),
+                  ],
+                  onChanged: (v) => _setType(schema, v),
+                ),
               ),
+              if (def != null && def.statuses.isNotEmpty)
+                row(
+                  'Starts as',
+                  DropdownButton<String?>(
+                    value: _status,
+                    isExpanded: true,
+                    isDense: true,
+                    items: [
+                      DropdownMenuItem(value: null, child: Text('${def.status(def.start)?.name ?? 'First status'} (the type\'s first)')),
+                      for (final st in def.statuses) DropdownMenuItem(value: st.value, child: Text(st.name)),
+                    ],
+                    onChanged: (v) => setState(() => _status = v),
+                  ),
+                ),
               CheckboxListTile(
                 dense: true,
                 contentPadding: EdgeInsets.zero,
                 value: _type != null && _default,
                 onChanged: _type == null ? null : (v) => setState(() => _default = v ?? false),
                 title: Text(
-                  _type == null
-                      ? 'Default for its type'
-                      : 'Default for new ${ws.project.schema.type(_type)?.name.toLowerCase() ?? _type}s',
+                  _type == null ? 'Default for its type' : 'Default for new ${def?.name.toLowerCase() ?? _type}s',
                 ),
               ),
               TextField(
                 controller: _tags,
                 decoration: const InputDecoration(labelText: 'Tags (optional)', hintText: 'combat, mechanic'),
               ),
-              if (fields.isNotEmpty && _type == _start?.type) ...[
-                const SizedBox(height: 8),
-                Text(
-                  'Field values: ${fields.entries.map((e) => '${ws.project.schema.fields[e.key]?.name ?? e.key} ${e.value}').join(', ')}',
-                  style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant),
-                ),
+              if (fields.isNotEmpty) ...[
+                const SizedBox(height: 14),
+                Text('FIELD VALUES', style: label.copyWith(fontSize: 11.5, letterSpacing: 0.6)),
+                const SizedBox(height: 6),
+                for (final f in fields) row(f.name, _fieldEditor(f), tooltip: f.description),
               ],
               const SizedBox(height: 14),
               TextField(
                 controller: _body,
-                minLines: 8,
-                maxLines: 18,
+                minLines: 10,
+                maxLines: 24,
                 style: const TextStyle(fontFamily: 'monospace', fontSize: 13),
                 decoration: const InputDecoration(
                   labelText: 'Body',
@@ -968,6 +1071,175 @@ class _TemplateEditorDialogState extends State<_TemplateEditorDialog> {
       actions: [
         TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
         FilledButton(onPressed: _submit, child: Text(widget.template == null ? 'Add' : 'Save')),
+      ],
+    );
+  }
+}
+
+/// The Templates tab: every template, to edit, start a document from, make
+/// a type's default or remove; and New template.
+class TemplateList extends StatelessWidget {
+  const TemplateList({super.key});
+
+  Future<void> _menu(BuildContext context, DocTemplate t, Offset at) async {
+    final ws = WorkspaceScope.read(context);
+    final type = ws.project.schema.type(t.type);
+    final choice = await _menuAt(context, at, [
+      const PopupMenuItem(value: 'edit', height: 34, child: Text('Edit…')),
+      const PopupMenuItem(value: 'new', height: 34, child: Text('New document from it…')),
+      const PopupMenuItem(value: 'copy', height: 34, child: Text('Duplicate')),
+      if (type != null)
+        PopupMenuItem(
+          value: 'default',
+          height: 34,
+          child: Text(t.isDefault ? 'Stop being the default' : 'Make it the default for ${type.name.toLowerCase()}s'),
+        ),
+      const PopupMenuDivider(),
+      const PopupMenuItem(value: 'remove', height: 34, child: Text('Remove…')),
+    ]);
+    if (!context.mounted) return;
+    switch (choice) {
+      case 'edit':
+        await editTemplateFlow(context, t);
+      case 'new':
+        await createFlow(context, template: t.key);
+      case 'copy':
+        await editTemplateFlow(context, null, from: t);
+      case 'default':
+        ws.mutate(label: 'Template default', (p) => p.defineTemplate(t.copyWith(isDefault: !t.isDefault)));
+      case 'remove':
+        final ok = await confirm(
+          context,
+          title: 'Remove the template "${t.title}"?',
+          message: 'Documents made from it stay as they are.',
+          action: 'Remove',
+          destructive: true,
+        );
+        if (ok) ws.mutate(label: 'Remove template', (p) => p.removeTemplate(t.key));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final ws = WorkspaceScope.of(context);
+    final scheme = Theme.of(context).colorScheme;
+    final muted = TextStyle(fontSize: 12, color: scheme.onSurfaceVariant);
+    final templates = ws.project.templates;
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(8, 6, 8, 12),
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.only(left: 6),
+                child: Text(
+                  'TEMPLATES',
+                  style: TextStyle(fontSize: 11.5, letterSpacing: 0.6, fontWeight: FontWeight.w600, color: scheme.onSurfaceVariant),
+                ),
+              ),
+            ),
+            TextButton.icon(
+              onPressed: () => editTemplateFlow(context, null),
+              icon: const Icon(Icons.add_rounded, size: 17),
+              label: const Text('New template'),
+            ),
+          ],
+        ),
+        if (templates.isEmpty)
+          Padding(
+            padding: const EdgeInsets.all(8),
+            child: Text(
+              'A template is the skeleton a kind of document starts from: its type and status, tags, field values '
+              'and text. One per type can be its default.',
+              style: muted,
+            ),
+          ),
+        for (final t in templates)
+          Builder(
+            builder: (row) {
+              final type = ws.project.schema.type(t.type);
+              return Material(
+                color: Colors.transparent,
+                borderRadius: BorderRadius.circular(6),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(6),
+                  onTap: () => editTemplateFlow(context, t),
+                  onSecondaryTapUp: (d) => _menu(row, t, d.globalPosition),
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(8, 7, 4, 7),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.only(top: 1),
+                          child: Icon(
+                            iconNamed(type?.icon) ?? Icons.description_outlined,
+                            size: 16,
+                            color: hexColor(type?.color) ?? scheme.onSurfaceVariant,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  Flexible(
+                                    child: Text(
+                                      t.title,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
+                                    ),
+                                  ),
+                                  if (t.isDefault) ...[
+                                    const SizedBox(width: 6),
+                                    Tooltip(
+                                      message: 'New ${type?.name.toLowerCase() ?? t.type}s start from it',
+                                      child: Container(
+                                        padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                                        decoration: BoxDecoration(
+                                          color: scheme.secondaryContainer,
+                                          borderRadius: BorderRadius.circular(6),
+                                        ),
+                                        child: Text('default', style: TextStyle(fontSize: 10.5, color: scheme.onSecondaryContainer)),
+                                      ),
+                                    ),
+                                  ],
+                                ],
+                              ),
+                              Text(
+                                [
+                                  type?.name ?? 'No type',
+                                  if (t.tags.isNotEmpty) t.tags.map((x) => '#$x').join(' '),
+                                ].join(' · '),
+                                style: muted,
+                              ),
+                              if (t.description != null) Text(t.description!, style: muted),
+                              if (t.sections.isNotEmpty)
+                                Text('Sections: ${t.sections.join(' / ')}', style: muted, maxLines: 2, overflow: TextOverflow.ellipsis),
+                            ],
+                          ),
+                        ),
+                        Builder(
+                          builder: (button) => IconButton(
+                            tooltip: 'More',
+                            visualDensity: VisualDensity.compact,
+                            icon: const Icon(Icons.more_horiz_rounded, size: 18),
+                            onPressed: () {
+                              final box = button.findRenderObject()! as RenderBox;
+                              _menu(button, t, box.localToGlobal(box.size.bottomLeft(Offset.zero)));
+                            },
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
       ],
     );
   }

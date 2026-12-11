@@ -16,7 +16,7 @@ import 'board_painters.dart';
 
 enum BoardTool { select, note, frame, sticky, text, rect, ellipse, diamond }
 
-enum _Drag { none, pan, move, resize, connect, marquee, frame }
+enum _Drag { none, pan, move, resize, connect, marquee, frame, bend }
 
 const _minZoom = 0.03;
 
@@ -76,6 +76,15 @@ class BoardCanvasState extends State<BoardCanvas> {
   _Drag _drag = _Drag.none;
   Offset _dragStart = Offset.zero;
   final _origin = <String, Offset>{};
+
+  /// While nodes move: the bends of the connectors whose two ends move, as
+  /// they were, by connector id (they move along).
+  final _originBends = <String, List<BoardPoint>>{};
+
+  /// The bend being dragged on the selected connector, and whether the
+  /// press pulled it out (a click that does not drag takes it back).
+  int _bend = -1;
+  bool _bendNew = false;
   Size _originSize = Size.zero;
   bool _dragMoved = false;
   String? _connectFrom;
@@ -296,8 +305,7 @@ class BoardCanvasState extends State<BoardCanvas> {
         for (final MapEntry(key: (a, b), value: count) in bundles.entries)
           EdgeGeometry(
             id: 'bundle:$a:$b',
-            from: _screenRect(ends[a]!),
-            to: _screenRect(ends[b]!),
+            route: _route(ends[a]!, ends[b]!),
             label: count > 1 ? '$count links' : null,
             isRelation: true,
             selected: false,
@@ -306,31 +314,97 @@ class BoardCanvasState extends State<BoardCanvas> {
           ),
       ];
     }
+    // Cards, to keep the labels of the connectors in focus off them.
+    final cards = [
+      for (final n in board.nodes)
+        if (n.type != BoardNodeType.frame) _screenRect(n).inflate(6),
+    ];
+    Offset? clear(List<Offset> route) {
+      final along = <double>[0];
+      for (var i = 1; i < route.length; i++) {
+        along.add(along.last + (route[i] - route[i - 1]).distance);
+      }
+      final half = along.last / 2;
+      final order = [for (var i = 0; i < route.length; i++) i]
+        ..sort((a, b) => (along[a] - half).abs().compareTo((along[b] - half).abs()));
+      for (final i in order) {
+        if (!cards.any((r) => r.contains(route[i]))) return route[i];
+      }
+      return null;
+    }
+
     return [
       for (final e in board.edges)
         if (board.node(e.from) case final from?)
           if (board.node(e.to) case final to?)
-            EdgeGeometry(
-              id: e.id,
-              from: _screenRect(from),
-              to: _screenRect(to),
-              label: e.label ?? (e.relation == null ? null : _ws.project.relation(e.relation!)?.type),
-              isRelation: e.relation != null,
-              selected: e.id == _selectedEdge,
-              faded: e.id != _selectedEdge && faded(e),
-            ),
+            for (final route in [_route(from, to, e, board)])
+              EdgeGeometry(
+                id: e.id,
+                route: route,
+                labelAt: e.id == _selectedEdge || focus.contains(e.from) || focus.contains(e.to) ? clear(route) : null,
+                color: hexColor(connectorColor(_ws.project, e)),
+                label: e.label ?? (e.relation == null ? null : _ws.project.relation(e.relation!)?.type),
+                isRelation: e.relation != null,
+                selected: e.id == _selectedEdge,
+                faded: e.id != _selectedEdge && faded(e),
+                highlighted: focus.contains(e.from) || focus.contains(e.to),
+              ),
     ];
   }
 
+  /// The way connector [e] (or a bundle, without one) runs from [a] to
+  /// [b], on screen.
+  List<Offset> _route(BoardNode a, BoardNode b, [BoardEdge? e, Board? board]) {
+    final points = connectorRoute(
+      Board.boxOf(a),
+      Board.boxOf(b),
+      points: e?.points ?? const [],
+      curved: e != null && (e.style ?? board?.edgeStyle ?? BoardEdge.curved) == BoardEdge.curved,
+    );
+    return [for (final (x, y) in points) Offset(x * _zoom + _pan.dx, y * _zoom + _pan.dy)];
+  }
+
   BoardEdge? _hitEdge(Offset screen) {
+    BoardEdge? best;
+    var bestDistance = 7.0;
     for (final g in _edgeGeometry().reversed) {
       if (g.count > 1 || g.id.startsWith('bundle:')) continue;
-      final (a, b) = g.segment;
-      if (distanceToSegment(screen, a, b) < 6) {
-        return _board!.edges.firstWhere((e) => e.id == g.id);
+      final d = g.distanceTo(screen);
+      if (d < bestDistance) {
+        bestDistance = d;
+        best = _board!.edges.firstWhere((e) => e.id == g.id);
       }
     }
-    return null;
+    return best;
+  }
+
+  /// The selected connector's bends on screen, and the places between them
+  /// (on the line) where a new bend can be pulled out, before the bend of
+  /// the same index.
+  (List<Offset>, List<Offset>) _bendHandles() {
+    final board = _board;
+    final id = _selectedEdge;
+    if (board == null || id == null || !widget.interactive) return (const [], const []);
+    final e = board.edges.where((e) => e.id == id).firstOrNull;
+    final g = _edgeGeometry().where((g) => g.id == id).firstOrNull;
+    if (e == null || g == null || g.route.length < 2) return (const [], const []);
+    final bends = [for (final (x, y) in e.points) Offset(x * _zoom + _pan.dx, y * _zoom + _pan.dy)];
+    final stops = [g.route.first, ...bends, g.route.last];
+    final adds = <Offset>[];
+    for (var i = 1; i < stops.length; i++) {
+      final mid = (stops[i - 1] + stops[i]) / 2;
+      // The point of the line nearest the middle of the stretch.
+      var best = g.route.first;
+      for (var j = 1; j < g.route.length; j++) {
+        final a = g.route[j - 1], ab = g.route[j] - a;
+        final len2 = ab.dx * ab.dx + ab.dy * ab.dy;
+        final t = len2 == 0 ? 0.0 : (((mid - a).dx * ab.dx + (mid - a).dy * ab.dy) / len2).clamp(0.0, 1.0);
+        final p = a + ab * t;
+        if ((p - mid).distance < (best - mid).distance) best = p;
+      }
+      if ((best - stops[i - 1]).distance > 18 && (best - stops[i]).distance > 18) adds.add(best);
+    }
+    return (bends, adds);
   }
 
   Rect? _selectionBounds() {
@@ -399,10 +473,7 @@ class BoardCanvasState extends State<BoardCanvas> {
       final from = _selected.single;
       final ends = [
         for (final e in board.edges)
-          if (e.from == from)
-            e.to
-          else if (e.to == from)
-            e.from,
+          if (e.from == from) e.to else if (e.to == from) e.from,
       ];
       if (ends.length == 1) target = ends.single;
     }
@@ -520,7 +591,13 @@ class BoardCanvasState extends State<BoardCanvas> {
       for (final id in edges) {
         final from = local.edges.where((e) => e.id == id).firstOrNull;
         final to = disk.edges.where((e) => e.id == id).firstOrNull;
-        if (from != null && to != null) to.label = from.label;
+        if (from != null && to != null) {
+          to
+            ..label = from.label
+            ..color = from.color
+            ..style = from.style
+            ..points = [...from.points];
+        }
       }
       disk.regroup(regroup, frames: frames);
       p.writeBoard(widget.boardId, disk);
@@ -626,13 +703,10 @@ class BoardCanvasState extends State<BoardCanvas> {
   /// Sizes document cards [ids] to show their whole text (as far as a
   /// card shows): each is drawn once unseen, in full, to measure it. Then,
   /// with [tidy], spreads apart what that made overlap.
-  /// Widths a long document's card may grow to, to show it all.
-  static const _fitWidths = [480.0, 640.0, 800.0, 1040.0, 1280.0];
-
   /// Sizes the document cards among [ids] to their text: as tall as it
-  /// needs; a card that would be over 1000 tall widens instead, to the
-  /// narrowest of [_fitWidths] at which it is no taller than about 1.3
-  /// times its width (else the widest). Then tidies the board, if [tidy].
+  /// needs; a card that would be over [fitRatio] times taller than wide
+  /// widens instead, to the narrowest of [fitWidths] at which it no longer
+  /// is (else the widest). Then tidies the board, if [tidy].
   Future<void> fitCards(Iterable<String> ids, {bool tidy = true, String label = 'Fit to content'}) async {
     final board = _board;
     if (board == null) return;
@@ -650,21 +724,21 @@ class BoardCanvasState extends State<BoardCanvas> {
     };
     final long = [
       for (final n in docs)
-        if ((size[n.id]?.$2 ?? 0) > 1000) n,
+        if ((size[n.id]?.$2 ?? 0) > n.w * fitRatio) n,
     ];
     if (long.isNotEmpty) {
       final wide = await _measure({
         for (final n in long)
-          for (final w in _fitWidths)
+          for (final w in fitWidths)
             if (w > n.w) '${n.id}@$w': (n, w),
       });
       for (final n in long) {
         final options = [
-          for (final w in _fitWidths)
+          for (final w in fitWidths)
             if (wide['${n.id}@$w'] case final h?) (w, h),
         ];
         if (options.isEmpty) continue;
-        size[n.id] = options.firstWhere((o) => o.$2 <= o.$1 * 1.3, orElse: () => options.last);
+        size[n.id] = options.firstWhere((o) => o.$2 <= o.$1 * fitRatio, orElse: () => options.last);
       }
     }
     if (!mounted) return;
@@ -1261,6 +1335,34 @@ class BoardCanvasState extends State<BoardCanvas> {
       return;
     }
 
+    if (_selectedEdge case final id?) {
+      final edge = board.edges.where((e) => e.id == id).firstOrNull;
+      final (bends, adds) = _bendHandles();
+      if (edge != null) {
+        for (var i = 0; i < bends.length; i++) {
+          if ((bends[i] - local).distance > 9) continue;
+          if (isDouble) {
+            setState(() => edge.points.removeAt(i));
+            _save(edges: [id], label: 'Straighten connector');
+            return;
+          }
+          _drag = _Drag.bend;
+          _bend = i;
+          _bendNew = false;
+          return;
+        }
+        for (var i = 0; i < adds.length; i++) {
+          if ((adds[i] - local).distance > 9) continue;
+          final at = _toWorld(adds[i]);
+          setState(() => edge.points.insert(i, (at.dx.roundToDouble(), at.dy.roundToDouble())));
+          _drag = _Drag.bend;
+          _bend = i;
+          _bendNew = true;
+          return;
+        }
+      }
+    }
+
     if (_selected.length == 1) {
       final n = board.node(_selected.first);
       if (n != null && !_fitted(n)) {
@@ -1309,6 +1411,12 @@ class BoardCanvasState extends State<BoardCanvas> {
         ..addAll({
           for (final n in board.nodes)
             if (moving.contains(n.id)) n.id: Offset(n.x, n.y),
+        });
+      _originBends
+        ..clear()
+        ..addAll({
+          for (final e in board.edges)
+            if (e.points.isNotEmpty && moving.contains(e.from) && moving.contains(e.to)) e.id: [...e.points],
         });
       widget.onStateChanged?.call();
       return;
@@ -1365,6 +1473,12 @@ class BoardCanvasState extends State<BoardCanvas> {
                 ..y = (o.dy + delta.dy).roundToDouble();
             }
           }
+          for (final e in board.edges) {
+            final o = _originBends[e.id];
+            if (o != null) {
+              e.points = [for (final (x, y) in o) ((x + delta.dx).roundToDouble(), (y + delta.dy).roundToDouble())];
+            }
+          }
           _dropFrame = _frameUnder(board);
         });
       case _Drag.resize:
@@ -1377,6 +1491,11 @@ class BoardCanvasState extends State<BoardCanvas> {
             ..w = math.max(40, (_originSize.width + delta.dx).roundToDouble())
             ..h = math.max(30, (_originSize.height + delta.dy).roundToDouble());
         });
+      case _Drag.bend:
+        final edge = board.edges.where((x) => x.id == _selectedEdge).firstOrNull;
+        if (edge == null || _bend < 0 || _bend >= edge.points.length) return;
+        _dragMoved = true;
+        setState(() => edge.points[_bend] = (world.dx.roundToDouble(), world.dy.roundToDouble()));
       case _Drag.connect:
         setState(() {
           _connectTo = e.localPosition;
@@ -1415,6 +1534,15 @@ class BoardCanvasState extends State<BoardCanvas> {
         if (_dragMoved) _save(nodes: _origin.keys.toList(), regroup: _selected.toList(), label: 'Move on board');
       case _Drag.resize:
         if (_dragMoved) _save(nodes: _selected.toList(), label: 'Resize');
+      case _Drag.bend:
+        final id = _selectedEdge;
+        final edge = _board?.edges.where((x) => x.id == id).firstOrNull;
+        if (id == null || edge == null) break;
+        if (_dragMoved) {
+          _save(edges: [id], label: 'Bend connector');
+        } else if (_bendNew && _bend < edge.points.length) {
+          setState(() => edge.points.removeAt(_bend));
+        }
       case _Drag.pan:
         if (_dragMoved) {
           _viewChanged();
@@ -1548,7 +1676,9 @@ class BoardCanvasState extends State<BoardCanvas> {
       frameSelection();
       return KeyEventResult.handled;
     }
-    if (key == LogicalKeyboardKey.keyF && !HardwareKeyboard.instance.isControlPressed && followLink(back: HardwareKeyboard.instance.isShiftPressed)) {
+    if (key == LogicalKeyboardKey.keyF &&
+        !HardwareKeyboard.instance.isControlPressed &&
+        followLink(back: HardwareKeyboard.instance.isShiftPressed)) {
       return KeyEventResult.handled;
     }
     if (key == LogicalKeyboardKey.keyA && HardwareKeyboard.instance.isControlPressed) {
@@ -1585,6 +1715,17 @@ class BoardCanvasState extends State<BoardCanvas> {
           rect: _screenRect(n),
           child: FittedBox(fit: BoxFit.fill, child: _nodeView(n, single, ws, ancestors)),
         );
+        final edges = _edgeGeometry();
+        EdgePainter edgePainter({bool over = false}) => EdgePainter(
+          edges: edges,
+          zoom: _zoom,
+          relationColor: scheme.primary,
+          drawingColor: scheme.onSurfaceVariant,
+          selectedColor: scheme.tertiary,
+          labelBackground: scheme.surface,
+          labelStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500),
+          over: over,
+        );
 
         final canvas = Stack(
           clipBehavior: Clip.hardEdge,
@@ -1605,19 +1746,7 @@ class BoardCanvasState extends State<BoardCanvas> {
                         child: IgnorePointer(child: _tile(board, n, ws, text: false)),
                       )
                     : node(n),
-            Positioned.fill(
-              child: CustomPaint(
-                painter: EdgePainter(
-                  edges: _edgeGeometry(),
-                  zoom: _zoom,
-                  relationColor: scheme.primary,
-                  drawingColor: scheme.onSurfaceVariant,
-                  selectedColor: scheme.tertiary,
-                  labelBackground: scheme.surface,
-                  labelStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500),
-                ),
-              ),
-            ),
+            Positioned.fill(child: CustomPaint(painter: edgePainter())),
             for (final n in board.nodes)
               if (n.type != BoardNodeType.frame && !_tileOf.containsKey(n.id) && _screenRect(n).overlaps(visible))
                 node(n),
@@ -1669,6 +1798,9 @@ class BoardCanvasState extends State<BoardCanvas> {
                 ),
               ),
             Positioned.fill(
+              child: IgnorePointer(child: CustomPaint(painter: edgePainter(over: true))),
+            ),
+            Positioned.fill(
               child: IgnorePointer(
                 child: CustomPaint(
                   painter: OverlayPainter(
@@ -1691,6 +1823,8 @@ class BoardCanvasState extends State<BoardCanvas> {
                         : _screenRect(board.node(_connectTarget!)!),
                     color: scheme.primary,
                     surface: scheme.surface,
+                    bends: _bendHandles().$1,
+                    addBends: _bendHandles().$2,
                   ),
                 ),
               ),
@@ -1842,8 +1976,7 @@ class BoardCanvasState extends State<BoardCanvas> {
       final edge = board.edges.where((e) => e.id == _selectedEdge).firstOrNull;
       final g = _edgeGeometry().where((g) => g.id == _selectedEdge).firstOrNull;
       if (edge != null && g != null) {
-        final (a, b) = g.segment;
-        anchor = Rect.fromPoints(a, b);
+        anchor = g.bounds;
         final relation = edge.relation == null ? null : _ws.project.relation(edge.relation!);
         if (relation != null) {
           children.add(
@@ -1872,6 +2005,55 @@ class BoardCanvasState extends State<BoardCanvas> {
         children.add(
           _BarButton(icon: Icons.label_outline_rounded, tooltip: 'Label', onPressed: () => _editEdgeLabel(edge)),
         );
+        void look(String label, void Function() change) {
+          setState(change);
+          _save(edges: [edge.id], label: label);
+        }
+
+        final style = edge.style ?? board.edgeStyle;
+        children.addAll([
+          _BarButton(
+            icon: Icons.gesture_rounded,
+            tooltip: 'Curved',
+            selected: style == BoardEdge.curved,
+            onPressed: () => look('Curve connector', () => edge.style = BoardEdge.curved),
+          ),
+          _BarButton(
+            icon: Icons.timeline_rounded,
+            tooltip: 'Straight',
+            selected: style == BoardEdge.straight,
+            onPressed: () => look('Straighten connector', () => edge.style = BoardEdge.straight),
+          ),
+          if (edge.points.isNotEmpty)
+            _BarButton(
+              icon: Icons.restart_alt_rounded,
+              tooltip: 'Remove its bends (double-click one to remove it)',
+              onPressed: () => look('Remove bends', () => edge.points = []),
+            ),
+          if (edge.relation != null)
+            _BarButton(
+              icon: Icons.format_color_reset_outlined,
+              tooltip: 'Colour of its relation type',
+              selected: edge.color == null,
+              onPressed: () => look('Colour', () => edge.color = null),
+            ),
+          for (final MapEntry(key: name, value: hex) in boardStrokeColors.entries)
+            InkWell(
+              onTap: () => look('Colour', () => edge.color = edge.color == name ? null : name),
+              child: Padding(
+                padding: const EdgeInsets.all(4),
+                child: Container(
+                  width: 18,
+                  height: 18,
+                  decoration: BoxDecoration(
+                    color: hexColor(hex),
+                    shape: BoxShape.circle,
+                    border: Border.all(color: scheme.outline, width: edge.color == name ? 2 : 0.5),
+                  ),
+                ),
+              ),
+            ),
+        ]);
       }
     } else if (_selected.isNotEmpty && _drag == _Drag.none && _editing == null) {
       anchor = _selectionBounds();

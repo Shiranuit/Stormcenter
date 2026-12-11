@@ -6,19 +6,22 @@ const cardWidth = 320.0;
 const cardHeight = 220.0;
 
 /// Widths a long document's card may grow to, to show it all.
-const fitWidths = [480.0, 640.0, 800.0, 1040.0, 1280.0];
+const fitWidths = [400.0, 480.0, 560.0, 640.0, 800.0, 1040.0, 1280.0];
+
+/// How much taller than wide a fitted card may be before it widens.
+const fitRatio = 1.25;
 
 /// The size a card for document [a] needs to show it all: [cardWidth] wide
-/// and as tall as its text, or, when that would be over 1000 tall, the
-/// narrowest of [fitWidths] at which it is no taller than about 1.3 times
-/// its width (else the widest). Estimated, as [estimateCardHeight].
+/// and as tall as its text, or, when that would be over [fitRatio] times
+/// its width, the narrowest of [fitWidths] at which it no longer is (else
+/// the widest). Estimated, as [estimateCardHeight].
 (double, double) estimateCardSize(Artifact a) {
   final h = estimateCardHeight(a, max: 2400);
-  if (h <= 1000) return (cardWidth, h);
+  if (h <= cardWidth * fitRatio) return (cardWidth, h);
   (double, double)? last;
   for (final w in fitWidths) {
     last = (w, estimateCardHeight(a, width: w, max: 2400));
-    if (last.$2 <= w * 1.3) return last;
+    if (last.$2 <= w * fitRatio) return last;
   }
   return last!;
 }

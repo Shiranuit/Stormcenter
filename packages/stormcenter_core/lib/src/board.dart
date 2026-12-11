@@ -101,6 +101,9 @@ class BoardNode {
   };
 }
 
+/// A point on a board, in board units.
+typedef BoardPoint = (double, double);
+
 class BoardEdge {
   BoardEdge({
     required this.id,
@@ -108,7 +111,16 @@ class BoardEdge {
     required this.to,
     this.label,
     this.relation,
-  });
+    this.color,
+    this.style,
+    List<BoardPoint>? points,
+  }) : points = points ?? [];
+
+  /// How a connector runs: a [straight] line (or one bent at its points),
+  /// or a [curved] one (smooth through its points).
+  static const straight = 'straight';
+  static const curved = 'curved';
+  static const styles = [straight, curved];
 
   final String id;
   String from;
@@ -118,12 +130,28 @@ class BoardEdge {
   /// Id of the relation this connector stands for, if any.
   String? relation;
 
+  /// A colour name ([boardColors]) or `#rrggbb`. Null: a relation's
+  /// connector takes its type's colour, any other the drawing colour.
+  String? color;
+
+  /// One of [styles]; null: the board's [Board.edgeStyle].
+  String? style;
+
+  /// Where the connector bends, in order from [from] to [to].
+  List<BoardPoint> points;
+
   factory BoardEdge.fromJson(Map<String, Object?> json) => BoardEdge(
     id: json['id'] as String,
     from: json['from'] as String,
     to: json['to'] as String,
     label: json['label'] as String?,
     relation: json['relation'] as String?,
+    color: json['color'] as String?,
+    style: json['style'] as String?,
+    points: [
+      for (final p in json['points'] as List? ?? const [])
+        if (p is List && p.length == 2) (_num(p[0]), _num(p[1])),
+    ],
   );
 
   Map<String, Object?> toJson() => {
@@ -132,8 +160,18 @@ class BoardEdge {
     'to': to,
     if (label != null) 'label': label,
     if (relation != null) 'relation': relation,
+    if (color != null) 'color': color,
+    if (style != null) 'style': style,
+    if (points.isNotEmpty) 'points': [for (final (x, y) in points) [x, y]],
   };
 }
+
+/// Colour names a node or connector can take.
+const boardColors = ['yellow', 'orange', 'pink', 'purple', 'blue', 'green', 'gray'];
+
+/// Whether [color] is a colour a node or connector can take: one of
+/// [boardColors] or `#rrggbb`.
+bool isBoardColor(String color) => boardColors.contains(color) || RegExp(r'^#[0-9a-fA-F]{6}$').hasMatch(color);
 
 class Board {
   Board({
@@ -141,6 +179,7 @@ class Board {
     List<BoardNode>? nodes,
     List<BoardEdge>? edges,
     this.foldAnswered = false,
+    this.edgeStyle = BoardEdge.curved,
   }) : viewport = viewport ?? const BoardViewport(),
        nodes = nodes ?? [],
        edges = edges ?? [];
@@ -152,6 +191,10 @@ class Board {
   /// Answered questions are not shown as cards: the card of what they
   /// shaped stands for them (see [Project.foldAnswered]).
   bool foldAnswered;
+
+  /// How connectors without a style of their own run ([BoardEdge.styles]).
+  String edgeStyle;
+
   final List<BoardNode> nodes;
   final List<BoardEdge> edges;
 
@@ -259,6 +302,26 @@ class Board {
   /// than its frame still lies in it).
   static (double, double) anchorOf(BoardNode n) => (n.x + n.w / 2, n.y + (n.h < 120 ? n.h / 2 : 60));
 
+  /// Keeps connectors' bends where they belong after nodes moved from
+  /// where they were on [before]: a connector whose two ends moved
+  /// together has its bends moved with them; one with an end moved on its
+  /// own loses them, as they no longer fit its way.
+  void keepRoutes(Board before) {
+    for (final e in edges) {
+      if (e.points.isEmpty) continue;
+      final a0 = before.node(e.from), b0 = before.node(e.to);
+      final a1 = node(e.from), b1 = node(e.to);
+      if (a0 == null || b0 == null || a1 == null || b1 == null) continue;
+      final (dx, dy) = (a1.x - a0.x, a1.y - a0.y);
+      if (dx == 0 && dy == 0 && b1.x == b0.x && b1.y == b0.y) continue;
+      if ((b1.x - b0.x - dx).abs() < 0.5 && (b1.y - b0.y - dy).abs() < 0.5) {
+        e.points = [for (final (x, y) in e.points) (x + dx, y + dy)];
+      } else {
+        e.points = [];
+      }
+    }
+  }
+
   /// Puts each of [ids] in the innermost frame its anchor lies in, as the
   /// frames lay at [frames] (their place before a move; by default where
   /// they are), or in none: dropping a node on a frame makes it a member,
@@ -302,6 +365,7 @@ class Board {
           BoardEdge.fromJson((e as Map).cast()),
       ],
       foldAnswered: json['foldAnswered'] == true,
+      edgeStyle: BoardEdge.styles.contains(json['edgeStyle']) ? json['edgeStyle'] as String : BoardEdge.curved,
     );
     // Frames saved before they recorded their members hold what lies in
     // them.
@@ -325,6 +389,7 @@ class Board {
     'version': formatVersion,
     'viewport': viewport.toJson(),
     if (foldAnswered) 'foldAnswered': true,
+    if (edgeStyle != BoardEdge.curved) 'edgeStyle': edgeStyle,
     'nodes': [for (final n in nodes) n.toJson()],
     'edges': [for (final e in edges) e.toJson()],
   };

@@ -2,7 +2,9 @@
 library;
 
 export 'src/board.dart';
+export 'src/board_snapshot.dart';
 export 'src/card_size.dart';
+export 'src/connector_route.dart';
 export 'src/frontmatter.dart'
     show parseArtifact, serializeArtifact, ArtifactFormatException;
 export 'src/ids.dart' show newId, slugify;

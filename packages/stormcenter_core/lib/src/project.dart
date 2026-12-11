@@ -1759,6 +1759,7 @@ class Project {
     board
       ..pruneFrames()
       ..fitFrames();
+    if (before != null) board.keepRoutes(before);
     a.file ??= 'boards/${a.id}.board.json';
     _writeBoardFile(a.file!, board);
     _saveArtifact(a);
@@ -2021,6 +2022,16 @@ class Project {
       if (u.containsKey('text')) node.text = u['text'] as String?;
       if (u.containsKey('color')) node.color = u['color'] as String?;
       if (u.containsKey('shape')) node.shape = u['shape'] as String?;
+      if (u['fit'] == true) {
+        final a = artifact(node.artifact ?? '');
+        if (a == null || a.kind != ArtifactKind.document) {
+          throw ProjectException('Only a document card can be fitted to its text ("$id" is not one)');
+        }
+        final (w, h) = estimateCardSize(a);
+        node
+          ..w = w
+          ..h = h;
+      }
       if (u.containsKey('frame')) {
         _setFrame(board, node, u['frame'] as String?);
       } else if (dx != 0 || dy != 0) {
@@ -2028,6 +2039,53 @@ class Project {
       }
     }
     board.regroup(moved, frames: frames);
+    writeBoard(boardId, board);
+  }
+
+  /// Changes connectors of board [boardId]. Each update names one by `id`
+  /// and sets any of `label`, `color` (a [boardColors] name or `#rrggbb`),
+  /// `style` ([BoardEdge.styles]) and `points` (where it bends, as
+  /// `[x, y]` pairs); null or empty clears one. [edgeStyle] sets how the
+  /// board's connectors run when they have no style of their own.
+  void updateBoardEdges(String boardId, List<Map<String, Object?>> updates, {String? edgeStyle}) {
+    final board = readBoard(boardId);
+    if (edgeStyle != null) {
+      if (!BoardEdge.styles.contains(edgeStyle)) {
+        throw ProjectException('No connector style "$edgeStyle": ${BoardEdge.styles.join(' or ')}');
+      }
+      board.edgeStyle = edgeStyle;
+    }
+    String? blank(Object? v) => v is String && v.trim().isNotEmpty ? v.trim() : null;
+    for (final u in updates) {
+      final id = u['id'] as String?;
+      final edge = board.edges.where((e) => e.id == id).firstOrNull;
+      if (edge == null) throw ProjectException('No connector "$id" on this board');
+      if (u.containsKey('label')) edge.label = blank(u['label']);
+      if (u.containsKey('color')) {
+        final c = blank(u['color']);
+        if (c != null && !isBoardColor(c)) {
+          throw ProjectException('No colour "$c": one of ${boardColors.join(', ')}, or #rrggbb');
+        }
+        edge.color = c;
+      }
+      if (u.containsKey('style')) {
+        final st = blank(u['style']);
+        if (st != null && !BoardEdge.styles.contains(st)) {
+          throw ProjectException('No connector style "$st": ${BoardEdge.styles.join(' or ')}');
+        }
+        edge.style = st;
+      }
+      if (u.containsKey('points')) {
+        final raw = u['points'];
+        edge.points = [
+          for (final p in raw is List ? raw : const [])
+            if (p is List && p.length == 2 && p[0] is num && p[1] is num)
+              ((p[0] as num).toDouble(), (p[1] as num).toDouble())
+            else
+              throw ProjectException('Points are [x, y] pairs'),
+        ];
+      }
+    }
     writeBoard(boardId, board);
   }
 

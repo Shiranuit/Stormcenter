@@ -6,6 +6,7 @@ import 'package:dart_mcp/server.dart';
 import 'package:path/path.dart' as p;
 
 import 'board.dart';
+import 'board_snapshot.dart';
 import 'card_size.dart';
 import 'kanban.dart';
 import 'markdown.dart';
@@ -1144,7 +1145,9 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
       Tool(
         name: 'update_board_nodes',
         description:
-            'Moves, resizes or edits existing board nodes. Moving a frame '
+            'Moves, resizes or edits existing board nodes. fit: true sizes a '
+            'document card to its text (as place_on_board does without w/h). '
+            'Moving a frame '
             'moves what it holds. A node moved into the area of a frame joins '
             'that frame, and one moved out of the area of its frame leaves it; '
             'frame (a frame id, or null for none) sets that outright. Frames '
@@ -1165,6 +1168,7 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
                   'color': Schema.string(),
                   'shape': Schema.string(),
                   'frame': Schema.string(description: 'Frame to put the node in; null takes it out of its frame.'),
+                  'fit': Schema.bool(description: 'Size a document card to its text.'),
                 },
                 required: ['id'],
               ),
@@ -1174,6 +1178,68 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
         ),
       ),
       _updateNodes,
+    ),
+    (
+      Tool(
+        name: 'update_board_edges',
+        description:
+            'Changes how connectors look: label, color (yellow, orange, pink, '
+            'purple, blue, green, gray or #rrggbb; empty: back to its relation '
+            'type\'s colour), style (straight or curved; empty: the board\'s), '
+            'and points, the [x, y] board positions it bends through, in order '
+            '(empty: none). edge_style sets how the board\'s connectors run '
+            'when they have no style of their own (curved by default). Moving '
+            'both ends of a connector moves its bends along; moving one end '
+            'alone drops them. read_board lists connector ids.',
+        inputSchema: Schema.object(
+          properties: {
+            'board': Schema.string(),
+            'edges': Schema.list(
+              items: Schema.object(
+                properties: {
+                  'id': Schema.string(),
+                  'label': Schema.string(),
+                  'color': Schema.string(),
+                  'style': Schema.string(),
+                  'points': Schema.list(items: Schema.list(items: Schema.num())),
+                },
+                required: ['id'],
+              ),
+            ),
+            'edge_style': Schema.string(description: 'straight or curved'),
+          },
+          required: ['board'],
+        ),
+      ),
+      _updateEdges,
+    ),
+    (
+      Tool(
+        name: 'view_board',
+        description:
+            'A picture of a whiteboard, to see its layout before rearranging '
+            'it: cards with their title, status and start of text, frames, '
+            'connectors in their colours with their bends, node and connector '
+            'ids, and a grid labelled in board units. Of the part around '
+            'nodes (around; a frame brings what it holds), of a region (x, y, '
+            'w, h in board units), else of the whole board. It is drawn apart '
+            'from the app: what the user sees is not moved. Zoom in on a part '
+            'to read its cards.',
+        inputSchema: Schema.object(
+          properties: {
+            'board': Schema.string(),
+            'around': Schema.list(items: Schema.string(), description: 'Node ids to frame the view on.'),
+            'x': Schema.num(),
+            'y': Schema.num(),
+            'w': Schema.num(),
+            'h': Schema.num(),
+            'width': Schema.int(description: 'Picture width in pixels, 200 to 2400 (default 1400).'),
+            'ids': Schema.bool(description: 'Mark nodes and connectors with their ids (default true).'),
+          },
+          required: ['board'],
+        ),
+      ),
+      _viewBoard,
     ),
     (
       Tool(
@@ -1854,12 +1920,17 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
         if (t.pin case BoardPin(:final x?, :final y?)) 'thread ${t.id} @(${x.round()}, ${y.round()})',
     ];
     if (loose.isNotEmpty) b.writeln('\nComments pinned to points: ${loose.join(', ')}');
-    if (board.edges.isNotEmpty) b.writeln('\nConnectors:');
+    if (board.edges.isNotEmpty) {
+      b.writeln('\nConnectors${board.edgeStyle == BoardEdge.curved ? '' : ' (${board.edgeStyle} unless said)'}:');
+    }
     for (final e in board.edges) {
       b.writeln(
         '- ${e.id}: ${e.from} -> ${e.to}'
         '${e.label == null ? '' : ' "${e.label}"'}'
-        '${e.relation == null ? '' : ' (relation ${e.relation})'}',
+        '${e.relation == null ? '' : ' (relation ${e.relation})'}'
+        '${e.color == null ? '' : ' colour ${e.color}'}'
+        '${e.style == null ? '' : ' ${e.style}'}'
+        '${e.points.isEmpty ? '' : ' through ${e.points.map((p) => '(${p.$1.round()}, ${p.$2.round()})').join(' ')}'}',
       );
     }
     return _text(b.toString());
@@ -2016,6 +2087,43 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
     ];
     project.updateBoardNodes(_string(args, 'board'), nodes);
     return _text('Updated ${nodes.length} node(s).');
+  }
+
+  CallToolResult _updateEdges(Map<String, Object?> args) {
+    final edges = [
+      for (final e in (args['edges'] as List? ?? const []).cast<Map>())
+        e.cast<String, Object?>(),
+    ];
+    project.updateBoardEdges(_string(args, 'board'), edges, edgeStyle: _optString(args, 'edge_style'));
+    return _text('Updated ${edges.length} connector(s).');
+  }
+
+  CallToolResult _viewBoard(Map<String, Object?> args) {
+    final board = _string(args, 'board');
+    Box? region;
+    if (args['x'] is num && args['y'] is num && args['w'] is num && args['h'] is num) {
+      final x = (args['x'] as num).toDouble(), y = (args['y'] as num).toDouble();
+      region = (left: x, top: y, right: x + (args['w'] as num).toDouble(), bottom: y + (args['h'] as num).toDouble());
+    }
+    final shot = renderBoardSnapshot(
+      project,
+      board,
+      around: _optStrings(args, 'around'),
+      region: region,
+      width: args['width'] is int ? args['width'] as int : 1400,
+      ids: args['ids'] != false,
+    );
+    return CallToolResult(
+      content: [
+        ImageContent(data: base64Encode(shot.png), mimeType: 'image/png'),
+        TextContent(
+          text:
+              'Board units x ${shot.left.round()} to ${shot.right.round()}, y ${shot.top.round()} to '
+              '${shot.bottom.round()}, at ${shot.scale.toStringAsFixed(3)} px per unit; grid lines every '
+              '${shot.gridStep.round()} units.',
+        ),
+      ],
+    );
   }
 
   CallToolResult _removeFromBoard(Map<String, Object?> args) {

@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'dart:ui' show PointMode;
 
 import 'package:material_ui/material_ui.dart';
+import 'package:stormcenter_core/stormcenter_core.dart' show routeMiddle;
 
 /// Dotted background that moves and scales with the board.
 class GridPainter extends CustomPainter {
@@ -40,21 +41,35 @@ class GridPainter extends CustomPainter {
 class EdgeGeometry {
   const EdgeGeometry({
     required this.id,
-    required this.from,
-    required this.to,
+    required this.route,
     required this.label,
     required this.isRelation,
     required this.selected,
+    this.color,
     this.faded = false,
+    this.highlighted = false,
+    this.labelAt,
     this.count = 1,
   });
 
+  /// Where its label goes, when not halfway along it (a stretch clear of
+  /// the cards).
+  final Offset? labelAt;
+
   final String id;
-  final Rect from;
-  final Rect to;
+
+  /// It touches what is in focus (the card hovered or selected): drawn
+  /// stronger, its label over the cards.
+  final bool highlighted;
+
+  /// The way it runs, on screen, from its start to the arrowhead.
+  final List<Offset> route;
   final String? label;
   final bool isRelation;
   final bool selected;
+
+  /// Its own colour, or its relation type's; null: the default.
+  final Color? color;
 
   /// Drawn faint: it leads away from what is in focus.
   final bool faded;
@@ -63,9 +78,28 @@ class EdgeGeometry {
   /// between two groups shown as tiles are drawn as one.
   final int count;
 
-  /// Segment between the two rectangles' borders, along their centres.
-  (Offset, Offset) get segment =>
-      (clipToRect(from, to.center), clipToRect(to, from.center));
+  /// How far [p] is from the connector.
+  double distanceTo(Offset p) {
+    var best = double.infinity;
+    for (var i = 1; i < route.length; i++) {
+      best = math.min(best, distanceToSegment(p, route[i - 1], route[i]));
+    }
+    return best;
+  }
+
+  Rect get bounds {
+    var r = Rect.fromPoints(route.first, route.first);
+    for (final p in route) {
+      r = r.expandToInclude(Rect.fromPoints(p, p));
+    }
+    return r;
+  }
+
+  /// The point halfway along it.
+  Offset get middle {
+    final (x, y) = routeMiddle([for (final p in route) (p.dx, p.dy)]);
+    return Offset(x, y);
+  }
 }
 
 /// Point where the ray from [r]'s centre towards [toward] leaves [r].
@@ -96,7 +130,13 @@ class EdgePainter extends CustomPainter {
     required this.selectedColor,
     required this.labelBackground,
     required this.labelStyle,
+    this.casing,
+    this.over = false,
   });
+
+  /// The layer over the cards: only the labels of highlighted connectors.
+  /// Otherwise the lines, and the labels of the rest where they fit.
+  final bool over;
 
   final List<EdgeGeometry> edges;
   final double zoom;
@@ -105,6 +145,9 @@ class EdgePainter extends CustomPainter {
   final Color selectedColor;
   final Color labelBackground;
   final TextStyle labelStyle;
+
+  /// Drawn under each line, a little wider, so crossing lines stay apart.
+  final Color? casing;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -115,32 +158,64 @@ class EdgePainter extends CustomPainter {
     final segments = <(Color, double), List<Offset>>{};
     final heads = <Color, Path>{};
     final labels = <(Offset, String, Color)>[];
-    for (final e in edges) {
-      final (a, b) = e.segment;
-      if (!Rect.fromPoints(a, b).inflate(12).overlaps(view)) continue;
+    final scale = math.max(0.6, math.min(zoom, 1.4));
+    // Faded ones first, so those in focus are drawn over them.
+    final ordered = [...edges.where((e) => e.faded && !e.selected), ...edges.where((e) => !e.faded || e.selected)];
+    for (final e in ordered) {
+      final route = e.route;
+      if (route.length < 2 || !e.bounds.inflate(12).overlaps(view)) continue;
+      if (over && !(e.highlighted || e.selected)) continue;
       final base = e.selected
           ? selectedColor
-          : e.isRelation
-          ? relationColor
-          : drawingColor;
+          : e.color ??
+                (e.isRelation ? relationColor : drawingColor);
       final color = e.faded && !e.selected
-          ? base.withValues(alpha: base.a * 0.22)
+          ? base.withValues(alpha: base.a * 0.3)
           : e.id.startsWith('bundle:')
-          ? base.withValues(alpha: base.a * 0.5)
+          ? base.withValues(alpha: base.a * 0.55)
           : base;
-      final width = (e.selected ? 2.6 : 1.8) * math.max(0.6, math.min(zoom, 1.4)) * (1 + math.log(e.count) / math.ln2 * 0.9);
+      final width = (e.selected ? 3.4 : e.highlighted ? 3.0 : 2.3) * scale * (1 + math.log(e.count) / math.ln2 * 0.9);
+      if (over) {
+        if (e.label != null && e.label!.isNotEmpty) {
+          labels.add((e.labelAt ?? e.middle, e.label!, e.selected ? selectedColor : base));
+        }
+        continue;
+      }
       final points = segments.putIfAbsent((color, width), () => []);
       if (e.isRelation) {
-        points
-          ..add(a)
-          ..add(b);
+        for (var i = 1; i < route.length; i++) {
+          points
+            ..add(route[i - 1])
+            ..add(route[i]);
+        }
       } else {
-        _dashed(points, a, b, 7 * zoom.clamp(0.5, 1.5), 5 * zoom.clamp(0.5, 1.5), view);
+        _dashed(points, route, 8 * zoom.clamp(0.5, 1.5), 6 * zoom.clamp(0.5, 1.5), view);
       }
       // A bundle of connectors has no one direction.
-      if (e.count == 1) _arrow(heads.putIfAbsent(color, Path.new), a, b);
-      if (e.label != null && e.label!.isNotEmpty && (zoom > 0.3 || e.count > 1) && !e.faded) {
-        labels.add(((a + b) / 2, e.label!, color));
+      if (e.count == 1) _arrow(heads.putIfAbsent(color, Path.new), route, width);
+      // A label goes where its line has room for it; those of the
+      // connectors in focus are drawn over the cards instead.
+      if (e.label != null &&
+          e.label!.isNotEmpty &&
+          (zoom > 0.3 || e.count > 1) &&
+          !e.faded &&
+          !e.highlighted &&
+          !e.selected &&
+          _gap(e) >= e.label!.length * 6.5 * scale + 28) {
+        labels.add((e.middle, e.label!, base));
+      }
+    }
+    if (casing case final under?) {
+      for (final MapEntry(key: (color, width), value: points) in segments.entries) {
+        if (color.a < 0.5) continue;
+        canvas.drawPoints(
+          PointMode.lines,
+          points,
+          Paint()
+            ..color = under
+            ..strokeWidth = width + 3 * scale
+            ..strokeCap = StrokeCap.round,
+        );
       }
     }
     for (final MapEntry(key: (color, width), value: points) in segments.entries) {
@@ -161,24 +236,49 @@ class EdgePainter extends CustomPainter {
     }
   }
 
-  /// Adds the dashes of the line from [a] to [b] that fall within [view]
-  /// to [points], as pairs of ends.
-  void _dashed(List<Offset> points, Offset a, Offset b, double dash, double gap, Rect view) {
-    final total = (b - a).distance;
-    if (total == 0) return;
-    final dir = (b - a) / total;
-    // Only the stretch of the line inside the view gets dashes.
-    var from = 0.0, to = total;
-    if (!view.contains(a) || !view.contains(b)) {
-      final (t0, t1) = _clip(a, b, view);
-      if (t0 >= t1) return;
-      from = (t0 * total / (dash + gap)).floor() * (dash + gap);
-      to = t1 * total;
+  /// How long [e]'s line is on screen, end to end.
+  static double _gap(EdgeGeometry e) {
+    var total = 0.0;
+    for (var i = 1; i < e.route.length; i++) {
+      total += (e.route[i] - e.route[i - 1]).distance;
     }
-    for (var d = from; d < to; d += dash + gap) {
-      points
-        ..add(a + dir * d)
-        ..add(a + dir * math.min(d + dash, total));
+    return total;
+  }
+
+  /// Adds the dashes of [route] that fall within [view] to [points], as
+  /// pairs of ends, the pattern running on across its bends.
+  void _dashed(List<Offset> points, List<Offset> route, double dash, double gap, Rect view) {
+    final cycle = dash + gap;
+    var phase = 0.0;
+    for (var i = 1; i < route.length; i++) {
+      final a = route[i - 1], b = route[i];
+      final len = (b - a).distance;
+      if (len == 0) continue;
+      final dir = (b - a) / len;
+      var (t0, t1) = view.contains(a) && view.contains(b) ? (0.0, 1.0) : _clip(a, b, view);
+      if (t0 >= t1) {
+        phase = (phase + len) % cycle;
+        continue;
+      }
+      var d = t0 * len;
+      phase = (phase + d) % cycle;
+      final stop = t1 * len;
+      while (d < stop) {
+        if (phase < dash) {
+          final to = math.min(stop, d + dash - phase);
+          points
+            ..add(a + dir * d)
+            ..add(a + dir * to);
+          phase += to - d;
+          d = to;
+        } else {
+          final to = math.min(stop, d + cycle - phase);
+          phase += to - d;
+          d = to;
+        }
+        if (phase >= cycle) phase -= cycle;
+      }
+      phase = (phase + len - stop) % cycle;
     }
   }
 
@@ -205,15 +305,25 @@ class EdgePainter extends CustomPainter {
     return (1, 0);
   }
 
-  void _arrow(Path path, Offset a, Offset b) {
-    final d = b - a;
-    if (d.distance < 4) return;
+  /// An arrowhead at the end of [route], pointing the way the route
+  /// arrives (judged over its last stretch, so a curve's last short piece
+  /// does not tilt it).
+  void _arrow(Path path, List<Offset> route, double width) {
+    final tip = route.last;
+    final size = 11 * math.max(0.7, math.min(zoom, 1.4)) + width * 1.4;
+    var from = route[route.length - 2];
+    for (var i = route.length - 2; i >= 0; i--) {
+      from = route[i];
+      if ((tip - from).distance >= size) break;
+    }
+    final d = tip - from;
+    if (d.distance < 2) return;
     final angle = math.atan2(d.dy, d.dx);
-    final size = 9 * math.max(0.7, math.min(zoom, 1.4));
     path
-      ..moveTo(b.dx, b.dy)
-      ..lineTo(b.dx - size * math.cos(angle - 0.42), b.dy - size * math.sin(angle - 0.42))
-      ..lineTo(b.dx - size * math.cos(angle + 0.42), b.dy - size * math.sin(angle + 0.42))
+      ..moveTo(tip.dx, tip.dy)
+      ..lineTo(tip.dx - size * math.cos(angle - 0.4), tip.dy - size * math.sin(angle - 0.4))
+      ..lineTo(tip.dx - size * 0.72 * math.cos(angle), tip.dy - size * 0.72 * math.sin(angle))
+      ..lineTo(tip.dx - size * math.cos(angle + 0.4), tip.dy - size * math.sin(angle + 0.4))
       ..close();
   }
 
@@ -224,7 +334,8 @@ class EdgePainter extends CustomPainter {
   void _label(Canvas canvas, Offset at, String text, Color color) {
     // Scale in steps of 0.05, so labels are laid out again only when it
     // shows.
-    final scale = (zoom.clamp(0.6, 1.4) * 20).round() / 20;
+    // Those in focus stay readable zoomed out.
+    final scale = ((over ? zoom.clamp(0.9, 1.4) : zoom.clamp(0.6, 1.4)) * 20).round() / 20;
     if (_labels.length > 400) {
       for (final tp in _labels.values) {
         tp.dispose();
@@ -243,12 +354,17 @@ class EdgePainter extends CustomPainter {
         ellipsis: '…',
       )..layout(maxWidth: 220 * scale),
     );
-    final rect = Rect.fromCenter(center: at, width: tp.width + 10, height: tp.height + 4);
+    final rect = Rect.fromCenter(center: at, width: tp.width + 12, height: tp.height + 6);
+    final shape = RRect.fromRectAndRadius(rect, Radius.circular(rect.height / 2));
+    canvas.drawRRect(shape, Paint()..color = labelBackground);
     canvas.drawRRect(
-      RRect.fromRectAndRadius(rect, const Radius.circular(4)),
-      Paint()..color = labelBackground,
+      shape,
+      Paint()
+        ..color = color.withValues(alpha: color.a * 0.7)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1,
     );
-    tp.paint(canvas, rect.topLeft + const Offset(5, 2));
+    tp.paint(canvas, rect.topLeft + const Offset(6, 3));
   }
 
   @override
@@ -266,7 +382,13 @@ class OverlayPainter extends CustomPainter {
     required this.connectTarget,
     required this.color,
     required this.surface,
+    this.bends = const [],
+    this.addBends = const [],
   });
+
+  /// A selected connector's bends, and where a new one can be pulled out.
+  final List<Offset> bends;
+  final List<Offset> addBends;
 
   final List<Rect> selected;
   final Rect? handlesFor;
@@ -305,6 +427,23 @@ class OverlayPainter extends CustomPainter {
       canvas.drawCircle(c, 6, outline);
       canvas.drawLine(c - const Offset(3, 0), c + const Offset(3, 0), outline..strokeWidth = 1.4);
       canvas.drawLine(c - const Offset(0, 3), c + const Offset(0, 3), outline);
+    }
+    if (bends.isNotEmpty || addBends.isNotEmpty) {
+      final fill = Paint()..color = surface;
+      final ring = Paint()
+        ..color = color
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.6;
+      for (final b in addBends) {
+        canvas.drawCircle(b, 5, fill);
+        canvas.drawCircle(b, 5, ring..color = color.withValues(alpha: 0.75));
+        canvas.drawLine(b - const Offset(2.5, 0), b + const Offset(2.5, 0), ring);
+        canvas.drawLine(b - const Offset(0, 2.5), b + const Offset(0, 2.5), ring);
+      }
+      for (final b in bends) {
+        canvas.drawCircle(b, 6, Paint()..color = color);
+        canvas.drawCircle(b, 6, ring..color = surface);
+      }
     }
     final m = marquee;
     if (m != null) {
