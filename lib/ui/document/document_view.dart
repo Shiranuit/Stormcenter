@@ -496,6 +496,7 @@ class NewInsideButton extends StatelessWidget {
           (ArtifactKind.document, Icons.note_add_outlined),
           (ArtifactKind.board, Icons.dashboard_customize_outlined),
           (ArtifactKind.kanban, Icons.view_kanban_outlined),
+          (ArtifactKind.web, Icons.public_rounded),
         ])
           MenuItemButton(
             leadingIcon: Icon(icon, size: 18),

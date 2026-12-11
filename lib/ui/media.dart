@@ -47,11 +47,25 @@ class PdfThumbnail extends StatelessWidget {
 /// Video or audio player with play/pause, seek and time. Audio files show
 /// just the controls.
 class MediaPlayer extends StatefulWidget {
-  const MediaPlayer({super.key, required this.path, required this.audioOnly, this.controls = true});
+  const MediaPlayer({super.key, required this.path, required this.audioOnly, this.controls = true, this.playKey});
 
   final String path;
   final bool audioOnly;
   final bool controls;
+
+  /// Played and paused from outside through [toggle] (a whiteboard, which
+  /// takes the clicks on its cards itself); its button then only shows.
+  final String? playKey;
+
+  static final _byKey = <String, _MediaPlayerState>{};
+
+  /// Plays or pauses the player with [playKey] [key]; false when there is none.
+  static bool toggle(String key) {
+    final s = _byKey[key];
+    if (s == null || !s.mounted) return false;
+    s._toggle();
+    return true;
+  }
 
   @override
   State<MediaPlayer> createState() => _MediaPlayerState();
@@ -72,6 +86,18 @@ class _MediaPlayerState extends State<MediaPlayer> {
       if (mounted) setState(() => _error = e);
     });
     _controller.addListener(_tick);
+    if (widget.playKey case final key?) MediaPlayer._byKey[key] = this;
+  }
+
+  void _toggle() {
+    final value = _controller.value;
+    if (!value.isInitialized) return;
+    if (value.isPlaying) {
+      _controller.pause();
+    } else {
+      if (value.position >= value.duration) _controller.seekTo(Duration.zero);
+      _controller.play();
+    }
   }
 
   void _tick() {
@@ -80,6 +106,7 @@ class _MediaPlayerState extends State<MediaPlayer> {
 
   @override
   void dispose() {
+    if (widget.playKey case final key? when identical(MediaPlayer._byKey[key], this)) MediaPlayer._byKey.remove(key);
     _controller.removeListener(_tick);
     _controller.dispose();
     super.dispose();
@@ -97,20 +124,13 @@ class _MediaPlayerState extends State<MediaPlayer> {
     final value = _controller.value;
     final ready = value.isInitialized;
 
+    final toggle = _toggle;
+
     final controls = Row(
       children: [
         IconButton(
           tooltip: value.isPlaying ? 'Pause' : 'Play',
-          onPressed: !ready
-              ? null
-              : () {
-                  if (value.isPlaying) {
-                    _controller.pause();
-                  } else {
-                    if (value.position >= value.duration) _controller.seekTo(Duration.zero);
-                    _controller.play();
-                  }
-                },
+          onPressed: !ready ? null : toggle,
           icon: Icon(value.isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded),
         ),
         Text(_fmt(value.position), style: const TextStyle(fontSize: 12, fontFeatures: [FontFeature.tabularFigures()])),
@@ -155,12 +175,38 @@ class _MediaPlayerState extends State<MediaPlayer> {
             child: Center(child: SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))),
           );
     if (!widget.controls) {
-      return Stack(
-        alignment: Alignment.center,
-        children: [
-          ColoredBox(color: Colors.black, child: Center(child: video)),
-          const Icon(Icons.play_circle_outline_rounded, size: 48, color: Colors.white70),
-        ],
+      // Small (a card): the picture, a play/pause button over it, and a thin
+      // bar for how far it has played.
+      final played = ready && value.duration.inMilliseconds > 0
+          ? (value.position.inMilliseconds / value.duration.inMilliseconds).clamp(0.0, 1.0)
+          : 0.0;
+      return ColoredBox(
+        color: Colors.black,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            Center(child: video),
+            Center(
+              child: IgnorePointer(
+                ignoring: widget.playKey != null,
+                child: IconButton(
+                  tooltip: value.isPlaying ? 'Pause' : 'Play',
+                  iconSize: 48,
+                  color: Colors.white.withValues(alpha: value.isPlaying ? 0.3 : 0.85),
+                  onPressed: ready ? toggle : null,
+                  icon: Icon(value.isPlaying ? Icons.pause_circle_outline_rounded : Icons.play_circle_outline_rounded),
+                ),
+              ),
+            ),
+            if (played > 0)
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: 0,
+                child: LinearProgressIndicator(value: played, minHeight: 3, color: scheme.primary, backgroundColor: Colors.white24),
+              ),
+          ],
+        ),
       );
     }
     return ClipRRect(

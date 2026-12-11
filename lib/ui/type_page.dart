@@ -262,10 +262,12 @@ class _TypePageState extends State<TypePage> {
                   ],
                 ),
                 const Divider(height: 24),
-                Row(
+                Wrap(
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  runSpacing: 6,
                   children: [
                     Text('STATUSES AND MOVES', style: TextStyle(fontSize: 11.5, letterSpacing: 0.6, fontWeight: FontWeight.w600, color: scheme.onSurfaceVariant)),
-                    const Spacer(),
                     if (t.statuses.length > 1)
                       SegmentedButton<bool>(
                         showSelectedIcon: false,

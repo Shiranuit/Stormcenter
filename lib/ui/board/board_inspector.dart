@@ -186,19 +186,22 @@ class BoardInspector extends StatelessWidget {
       ],
       if (worded) ...[
         const _Label('Size of words'),
+        // Each preset is a size; any other can be typed.
         _Choices<double?>(
-          value: _sizeStep(nodes),
-          nullable: true,
+          value: same((n) => n.fontSize ?? _baseSize(n)),
           options: const [
-            (0.75, Text('S', style: TextStyle(fontSize: 12)), 'Small'),
-            (null, Text('M', style: TextStyle(fontSize: 14)), 'Regular'),
-            (1.5, Text('L', style: TextStyle(fontSize: 17)), 'Large'),
-            (2.25, Text('XL', style: TextStyle(fontSize: 16)), 'Extra large'),
-            (3.5, Text('XXL', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800)), 'Huge'),
+            (12.0, Text('S', style: TextStyle(fontSize: 12)), 'Small: 12'),
+            (16.0, Text('M', style: TextStyle(fontSize: 14)), 'Regular: 16'),
+            (24.0, Text('L', style: TextStyle(fontSize: 17)), 'Large: 24'),
+            (32.0, Text('XL', style: TextStyle(fontSize: 16)), 'Extra large: 32'),
+            (48.0, Text('XXL', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800)), 'Huge: 48'),
           ],
-          onPick: (v) => set('Size of words', (n) {
-            n.fontSize = v == null ? null : (_baseSize(n) * v).roundToDouble();
-          }),
+          onPick: (v) => set('Size of words', (n) => n.fontSize = v),
+        ),
+        const SizedBox(height: 6),
+        _SizeField(
+          value: same((n) => n.fontSize ?? _baseSize(n)),
+          onSet: (v) => set('Size of words', (n) => n.fontSize = v),
         ),
       ],
     ];
@@ -211,14 +214,6 @@ class BoardInspector extends StatelessWidget {
     _ => 15,
   };
 
-  /// The size step all of [nodes] share (null: their usual size; a step
-  /// none of the options has when they differ).
-  static double? _sizeStep(List<BoardNode> nodes) {
-    double? step(BoardNode n) => n.fontSize == null ? null : n.fontSize! / _baseSize(n);
-    final first = step(nodes.first);
-    if (!nodes.every((n) => step(n) == first)) return -1;
-    return first;
-  }
 
   // ------------------------------------------------------------ connectors
 
@@ -412,6 +407,87 @@ class _Action extends StatelessWidget {
 }
 
 /// A row of small toggles, one per option; the one equal to [value] is on.
+/// A size typed in board units: shows [value] (blank when the selection's
+/// sizes differ) and sets what is entered (6 to 400) on Enter or leaving.
+class _SizeField extends StatefulWidget {
+  const _SizeField({required this.value, required this.onSet});
+  final double? value;
+  final void Function(double value) onSet;
+
+  @override
+  State<_SizeField> createState() => _SizeFieldState();
+}
+
+class _SizeFieldState extends State<_SizeField> {
+  final _text = TextEditingController();
+  final _focus = FocusNode();
+
+  /// The size just set, until the selection shows it (Enter then leaving
+  /// the field sets it once).
+  double? _sent;
+
+  static String _show(double? v) => v == null ? '' : (v == v.roundToDouble() ? '${v.round()}' : '$v');
+
+  @override
+  void initState() {
+    super.initState();
+    _text.text = _show(widget.value);
+    _focus.addListener(() {
+      if (!_focus.hasFocus) _apply();
+    });
+  }
+
+  @override
+  void didUpdateWidget(_SizeField old) {
+    super.didUpdateWidget(old);
+    if (widget.value != old.value) _sent = null;
+    if (!_focus.hasFocus) _text.text = _show(widget.value);
+  }
+
+  @override
+  void dispose() {
+    _text.dispose();
+    _focus.dispose();
+    super.dispose();
+  }
+
+  void _apply() {
+    final v = double.tryParse(_text.text.trim().replaceAll(',', '.'));
+    if (v == null) {
+      _text.text = _show(widget.value);
+      return;
+    }
+    final size = v.clamp(6.0, 400.0).roundToDouble();
+    if (size != widget.value && size != _sent) {
+      _sent = size;
+      widget.onSet(size);
+    }
+    _text.text = _show(size);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Row(
+      children: [
+        SizedBox(
+          width: 72,
+          child: TextField(
+            controller: _text,
+            focusNode: _focus,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            style: const TextStyle(fontSize: 13),
+            decoration: const InputDecoration(isDense: true, hintText: 'Mixed'),
+            onSubmitted: (_) => _apply(),
+          ),
+        ),
+        const SizedBox(width: 6),
+        Text('units', style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
+      ],
+    );
+  }
+}
+
 class _Choices<T> extends StatelessWidget {
   const _Choices({required this.value, required this.options, required this.onPick, this.nullable = false});
   final T? value;

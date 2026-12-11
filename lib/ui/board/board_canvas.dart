@@ -11,6 +11,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../state/workspace.dart';
 import '../comments_panel.dart';
 import '../dialogs.dart';
+import '../media.dart';
 import '../media_import.dart';
 import '../style.dart';
 import '../document/document_view.dart';
@@ -1712,6 +1713,9 @@ class BoardCanvasState extends State<BoardCanvas> {
     }
 
     final node = _hitNode(world);
+    // A video card's play button plays or pauses it (and is no click on
+    // the card, so two in a row don't open it).
+    if (node != null && _onPlayButton(node, world) && MediaPlayer.toggle(node.id)) return;
     if (node != null) {
       if (isDouble) {
         if (_tiles.contains(node.id)) {
@@ -1804,6 +1808,16 @@ class BoardCanvasState extends State<BoardCanvas> {
     _marqueeLines = keptLines;
     _marqueeStart = local;
     _marquee = Rect.fromPoints(local, local);
+  }
+
+  /// Whether [world] falls on video card [n]'s play button: the middle of
+  /// the picture under its header.
+  bool _onPlayButton(BoardNode n, Offset world) {
+    if (n.type != BoardNodeType.artifact) return false;
+    if (_ws.project.artifact(n.artifact ?? '')?.kind != ArtifactKind.video) return false;
+    final head = cardHeaderHeight(n.id) ?? 44;
+    final centre = Offset(n.x + n.w / 2, n.y + head + (n.h - head) / 2);
+    return (world - centre).distance <= 34;
   }
 
   /// Starts moving the selection (with what its frames hold, and its

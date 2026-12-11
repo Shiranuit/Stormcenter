@@ -729,22 +729,7 @@ class _FieldsDialog extends StatelessWidget {
                 ),
               const SizedBox(height: 4),
               TextButton.icon(
-                onPressed: () async {
-                  final name = (await promptText(context, title: 'New type', hint: 'e.g. Character', action: 'Add'))?.trim();
-                  if (name == null || name.isEmpty || !context.mounted) return;
-                  final key = freshValue(schema.types.keys, name);
-                  ws.mutate(
-                    label: 'Add type',
-                    (p) => p.defineType(
-                      TypeDef(
-                        key: key,
-                        label: name,
-                        statuses: const [FieldOption('draft'), FieldOption('done')],
-                      ),
-                    ),
-                  );
-                  if (ws.project.schema.types.containsKey(key) && context.mounted) await openTypeFlow(context, key);
-                },
+                onPressed: () => addTypeFlow(context),
                 icon: const Icon(Icons.add_rounded, size: 18),
                 label: const Text('Add a type'),
               ),
@@ -758,19 +743,26 @@ class _FieldsDialog extends StatelessWidget {
 }
 
 /// Adds a field ([field] null) or changes one, through a dialog.
-Future<void> editFieldFlow(BuildContext context, FieldDef? field) async {
+/// Edits [field], or makes a new one (for documents of type [forType]
+/// only, when given). Returns the field saved.
+Future<FieldDef?> editFieldFlow(BuildContext context, FieldDef? field, {String? forType}) async {
   final ws = WorkspaceScope.read(context);
   final result = await showDialog<FieldDef>(
     context: context,
-    builder: (_) => WorkspaceScope(workspace: ws, child: _FieldEditorDialog(field: field)),
+    builder: (_) => WorkspaceScope(workspace: ws, child: _FieldEditorDialog(field: field, forType: forType)),
   );
-  if (result == null) return;
-  ws.mutate(label: field == null ? 'Add field' : 'Edit field', (p) => p.defineField(result));
+  if (result == null) return null;
+  final ok = ws.mutate(label: field == null ? 'Add field' : 'Edit field', (p) {
+    p.defineField(result);
+    return true;
+  });
+  return ok == true ? result : null;
 }
 
 class _FieldEditorDialog extends StatefulWidget {
-  const _FieldEditorDialog({this.field});
+  const _FieldEditorDialog({this.field, this.forType});
   final FieldDef? field;
+  final String? forType;
 
   @override
   State<_FieldEditorDialog> createState() => _FieldEditorDialogState();
@@ -788,7 +780,7 @@ class _FieldEditorDialogState extends State<_FieldEditorDialog> {
   late var _kind = widget.field?.kind ?? FieldKind.choice;
   late var _open = widget.field?.open ?? false;
   late var _onCards = widget.field?.onCards ?? true;
-  late final _types = {...?widget.field?.types};
+  late final _types = {...?widget.field?.types, if (widget.field == null) ?widget.forType};
 
   @override
   void dispose() {
@@ -924,6 +916,111 @@ class _FieldEditorDialogState extends State<_FieldEditorDialog> {
       actions: [
         TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
         FilledButton(onPressed: _submit, child: Text(widget.field == null ? 'Add' : 'Save')),
+      ],
+    );
+  }
+}
+
+/// Asks for a name, makes a type with two statuses (draft, done) and opens
+/// its page.
+Future<void> addTypeFlow(BuildContext context) async {
+  final ws = WorkspaceScope.read(context);
+  final name = (await promptText(context, title: 'New type', hint: 'e.g. Character', action: 'Add'))?.trim();
+  if (name == null || name.isEmpty || !context.mounted) return;
+  final key = freshValue(ws.project.schema.types.keys, name);
+  ws.mutate(
+    label: 'Add type',
+    (p) => p.defineType(
+      TypeDef(key: key, label: name, statuses: const [FieldOption('draft'), FieldOption('done')]),
+    ),
+  );
+  if (ws.project.schema.types.containsKey(key) && context.mounted) await openTypeFlow(context, key);
+}
+
+/// The project's types, each with its statuses in order; one clicked opens
+/// its page, where its statuses and the moves between them are edited.
+class TypeList extends StatelessWidget {
+  const TypeList({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final ws = WorkspaceScope.of(context);
+    final scheme = Theme.of(context).colorScheme;
+    final muted = TextStyle(fontSize: 12, color: scheme.onSurfaceVariant);
+    final types = ws.project.schema.types.values.toList();
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(8, 6, 8, 12),
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.only(left: 6),
+                child: Text(
+                  'TYPES',
+                  style: TextStyle(fontSize: 11.5, letterSpacing: 0.6, fontWeight: FontWeight.w600, color: scheme.onSurfaceVariant),
+                ),
+              ),
+            ),
+            TextButton.icon(
+              onPressed: () => addTypeFlow(context),
+              icon: const Icon(Icons.add_rounded, size: 17),
+              label: const Text('New type'),
+            ),
+          ],
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(8, 0, 8, 6),
+          child: Text('What documents are, and the statuses they move through. Open one to edit its moves.', style: muted),
+        ),
+        for (final t in types)
+          Material(
+            color: ws.openedType == t.key ? scheme.secondaryContainer : Colors.transparent,
+            borderRadius: BorderRadius.circular(6),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(6),
+              onTap: () => ws.openType(t.key),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(8, 7, 4, 7),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.only(top: 1),
+                      child: Icon(iconNamed(t.icon) ?? Icons.label_outline_rounded, size: 16, color: hexColor(t.color) ?? scheme.onSurfaceVariant),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Flexible(
+                                child: Text(t.name, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600)),
+                              ),
+                              const SizedBox(width: 6),
+                              Text(
+                                t.transitions == null ? 'any move' : '${t.transitions!.length} moves',
+                                style: muted,
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 4),
+                          Wrap(
+                            spacing: 4,
+                            runSpacing: 4,
+                            children: [for (final s in t.statuses) StatusBadge(status: s)],
+                          ),
+                        ],
+                      ),
+                    ),
+                    Icon(Icons.chevron_right_rounded, size: 18, color: scheme.onSurfaceVariant),
+                  ],
+                ),
+              ),
+            ),
+          ),
       ],
     );
   }

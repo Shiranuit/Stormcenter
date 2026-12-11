@@ -10,7 +10,6 @@ import 'document/document_view.dart';
 import 'side_panel.dart';
 import 'template_page.dart';
 import 'type_page.dart';
-import 'web_page.dart';
 import 'sidebar.dart';
 import 'style.dart';
 
@@ -292,6 +291,7 @@ class _Toolbar extends StatelessWidget {
                 (ArtifactKind.document, Icons.note_add_outlined),
                 (ArtifactKind.board, Icons.dashboard_customize_outlined),
                 (ArtifactKind.kanban, Icons.view_kanban_outlined),
+                (ArtifactKind.web, Icons.public_rounded),
               ])
                 MenuItemButton(
                   leadingIcon: Icon(icon, size: 18),
@@ -302,11 +302,6 @@ class _Toolbar extends StatelessWidget {
                 leadingIcon: const Icon(Icons.account_tree_outlined, size: 18),
                 onPressed: () => mermaidFlow(context),
                 child: const Text('Whiteboard from Mermaid…'),
-              ),
-              MenuItemButton(
-                leadingIcon: const Icon(Icons.public_rounded, size: 18),
-                onPressed: () => newWebPageFlow(context),
-                child: const Text('Web page…'),
               ),
               const Divider(height: 8),
               MenuItemButton(

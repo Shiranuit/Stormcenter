@@ -613,7 +613,7 @@ class _ArtifactCard extends StatelessWidget {
       case ArtifactKind.pdf when a.file != null:
         body = PdfThumbnail(path: p.join(ws.project.root, a.file!));
       case ArtifactKind.video when a.file != null:
-        body = MediaPlayer(path: p.join(ws.project.root, a.file!), audioOnly: false, controls: false);
+        body = MediaPlayer(path: p.join(ws.project.root, a.file!), audioOnly: false, controls: false, playKey: node.id);
       case ArtifactKind.audio when a.file != null:
         body = Center(child: MediaPlayer(path: p.join(ws.project.root, a.file!), audioOnly: true));
       default:
@@ -789,6 +789,9 @@ const cardTextLimit = 6000;
 /// last drawn in full at that width (see "Fit to content").
 final contentHeights = <String, ({double width, double height})>{};
 final _headerHeights = <String, double>{};
+
+/// The height of [nodeId]'s card header as last drawn, in board units.
+double? cardHeaderHeight(String nodeId) => _headerHeights[nodeId];
 
 /// Lays its child out at its natural height and clips it to its own;
 /// when the child is taller, or [truncated], the child fades out above a

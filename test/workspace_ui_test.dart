@@ -9,6 +9,7 @@ import 'package:stormcenter/ui/fields.dart';
 import 'package:stormcenter/ui/sidebar.dart';
 import 'package:stormcenter/ui/style.dart';
 import 'package:stormcenter/ui/template_page.dart';
+import 'package:stormcenter/ui/type_page.dart';
 import 'package:stormcenter/ui/workspace_screen.dart';
 import 'package:stormcenter_core/stormcenter_core.dart';
 import 'package:flutter/gestures.dart' show PointerDeviceKind, kSecondaryButton;
@@ -154,6 +155,55 @@ void main() {
     expect(project.readBoard(board.id).nodes.map((n) => n.text), ['Ask', 'Answer']);
     expect(project.require(a.id).body, 'Intro\n\n![[${board.id}|Doc: flowchart]]\n\nAfter\n');
     expect(ws.undoLabel, 'Turn into a whiteboard');
+    await drain(tester);
+  });
+
+  testWidgets('a tree row dropped on a page embeds it where it lands', variant: _linux, (tester) async {
+    final a = project.createArtifact(title: 'Doc', body: 'First\n\nSecond\n');
+    final b = project.createArtifact(title: 'Dragged one', body: 'its text\n');
+    await pumpApp(tester);
+    ws.open(a.id);
+    await tester.pumpAndSettle();
+
+    final row = find.descendant(of: find.byType(ArtifactTree), matching: find.text('Dragged one'));
+    final below = tester.getBottomLeft(find.text('First', findRichText: true).first) + const Offset(40, 2);
+    final g = await tester.startGesture(tester.getCenter(row));
+    await g.moveBy(const Offset(30, 0));
+    await tester.pump();
+    await g.moveTo(below);
+    await tester.pump();
+    await g.up();
+    await tester.pumpAndSettle();
+    expect(project.require(a.id).body, 'First\n\n![[${b.id}|Dragged one]]\n\nSecond\n');
+    expect(ws.undoLabel, 'Embed');
+    await drain(tester);
+  });
+
+  testWidgets('the Types tab lists types and opens their statuses and moves', variant: _linux, (tester) async {
+    await pumpApp(tester);
+    await tester.tap(find.byTooltip('Types and statuses'));
+    await tester.pumpAndSettle();
+    expect(find.text('TYPES'), findsOneWidget);
+    await tester.tap(find.text('Question').first);
+    await tester.pumpAndSettle();
+    expect(ws.openedType, ProjectSchema.question);
+    expect(find.byType(StatusMachine), findsOneWidget);
+    await drain(tester);
+  });
+
+  testWidgets('a template takes a field from another type through Add a property', variant: _linux, (tester) async {
+    project.defineField(const FieldDef(key: 'era', kind: FieldKind.text, types: [ProjectSchema.question]));
+    project.defineTemplate(const DocTemplate(key: 'idea-t', name: 'Idea sheet', type: ProjectSchema.idea));
+    await pumpApp(tester);
+    ws.openTemplate('idea-t');
+    await tester.pumpAndSettle();
+    expect(find.text('Era'), findsNothing);
+    await tester.tap(find.text('Add a property'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.textContaining('Era (a field of question)'));
+    await tester.pumpAndSettle();
+    expect(project.schema.fields['era']!.types, [ProjectSchema.question, ProjectSchema.idea]);
+    expect(find.text('Era'), findsOneWidget);
     await drain(tester);
   });
 

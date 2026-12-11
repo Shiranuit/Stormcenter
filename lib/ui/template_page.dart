@@ -96,6 +96,43 @@ class _TemplatePageState extends State<TemplatePage> {
     _ws.mutate(label: label, (p) => p.defineTemplate(change(t)));
   }
 
+  /// A field for this template's documents: a new one, or one the project
+  /// has that doesn't apply to its type yet (it then applies to it too).
+  Future<void> _addProperty(BuildContext anchor, DocTemplate t, ProjectSchema schema) async {
+    final shown = {for (final f in schema.fieldsFor(t.type)) f.key};
+    final others = [
+      if (t.type != null)
+        for (final f in schema.fields.values)
+          if (!shown.contains(f.key)) f,
+    ];
+    final box = anchor.findRenderObject()! as RenderBox;
+    final choice = await menuAt(anchor, box.localToGlobal(box.size.bottomLeft(Offset.zero)), [
+      optionItem('\u0000new', 'New field…', icon: Icons.add_rounded),
+      for (final f in others) optionItem(f.key, '${f.name} (a field of ${f.types.join(', ')})', icon: Icons.tune_rounded),
+    ]);
+    if (choice == null || !mounted) return;
+    if (choice == '\u0000new') {
+      await editFieldFlow(context, null, forType: t.type);
+      return;
+    }
+    final f = schema.fields[choice]!;
+    _ws.mutate(
+      label: 'Edit field',
+      (p) => p.defineField(
+        FieldDef(
+          key: f.key,
+          kind: f.kind,
+          label: f.label,
+          description: f.description,
+          options: f.options,
+          open: f.open,
+          types: [...f.types, t.type!],
+          onCards: f.onCards,
+        ),
+      ),
+    );
+  }
+
   /// Renames it. While its key still follows its name (as for a template
   /// just made), the key, its file's name, follows the new name too.
   void _rename() {
@@ -309,6 +346,17 @@ class _TemplatePageState extends State<TemplatePage> {
             }),
           ),
         ),
+      Align(
+        alignment: Alignment.centerLeft,
+        child: Builder(
+          builder: (button) => TextButton.icon(
+            style: TextButton.styleFrom(foregroundColor: scheme.onSurfaceVariant, visualDensity: VisualDensity.compact),
+            icon: const Icon(Icons.add_rounded, size: 16),
+            label: const Text('Add a property'),
+            onPressed: () => _addProperty(button, t, schema),
+          ),
+        ),
+      ),
     ];
 
     final body = _body;

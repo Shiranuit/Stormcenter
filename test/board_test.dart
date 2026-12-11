@@ -273,10 +273,18 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Bold'));
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Large'));
+    await tester.tap(find.byTooltip('Large: 24'));
     await tester.pumpAndSettle();
     final shape = saved().nodes.singleWhere((n) => n.type == BoardNodeType.shape);
-    expect((shape.color, shape.stroke, shape.strokeWidth, shape.fontSize), ('none', 'blue', 3.5, 23.0));
+    expect((shape.color, shape.stroke, shape.strokeWidth, shape.fontSize), ('none', 'blue', 3.5, 24.0));
+    // The size field shows it, and takes any other.
+    final sizeField = find.widgetWithText(TextField, '24');
+    expect(sizeField, findsOneWidget);
+    await tester.enterText(sizeField, '20');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    expect(saved().nodes.singleWhere((n) => n.type == BoardNodeType.shape).fontSize, 20.0);
+    ws.undo();
     ws.undo();
     await tester.pumpAndSettle();
     expect(saved().nodes.singleWhere((n) => n.type == BoardNodeType.shape).fontSize, isNull, reason: 'one step each');

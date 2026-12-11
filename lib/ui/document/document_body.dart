@@ -341,7 +341,12 @@ class _DocumentBodyState extends State<DocumentBody> {
 
   /// Files dropped at [global]: embedded after the block they land on (or
   /// above), else at the end.
-  void _dropFiles(List<String> paths, Offset global) {
+  void _dropFiles(List<String> paths, Offset global) =>
+      _insertMedia([for (final f in paths) IncomingMedia.file(f)], afterIndex: _blockAt(global));
+
+  /// The block something dropped at [global] goes after: the one it lands
+  /// on (or the last above it); -1 above them all, past the end below.
+  int _blockAt(Offset global) {
     var after = -1;
     for (final (i, key) in _tileKeys.indexed) {
       final box = key.currentContext?.findRenderObject() as RenderBox?;
@@ -353,7 +358,21 @@ class _DocumentBodyState extends State<DocumentBody> {
       // Dropped below a document whose blocks are all out of view.
       if (first == null) after = 1 << 30;
     }
-    _insertMedia([for (final f in paths) IncomingMedia.file(f)], afterIndex: after);
+    return after;
+  }
+
+  /// An artifact dragged from the tree (or a Kanban card) and dropped at
+  /// [global]: embedded there.
+  void _dropArtifact(String id, Offset global) {
+    final ws = WorkspaceScope.read(context);
+    final target = ws.project.artifact(id);
+    if (target == null || id == artifact.id) return;
+    if (_edit != null) _commit();
+    final after = _blockAt(global);
+    ws.mutate(label: 'Embed', (p) {
+      final body = p.require(artifact.id).body;
+      return p.updateArtifact(artifact.id, body: withBlocks(body, [_embed(target)], afterIndex: after));
+    });
   }
 
   /// A paste while a block is edited: a picture or copied files become
@@ -413,6 +432,25 @@ class _DocumentBodyState extends State<DocumentBody> {
     });
   }
 
+  /// Asks for a web address, makes a web page beside this one, and embeds
+  /// it after block [index].
+  Future<void> _embedWebPage(int index) async {
+    if (_edit != null) _commit();
+    final url = await askWebAddress(context);
+    if (url == null || !mounted) return;
+    final ws = WorkspaceScope.read(context);
+    ws.mutate(label: 'Embed web page', (p) {
+      final page = p.createArtifact(
+        title: '',
+        kind: ArtifactKind.web,
+        url: url,
+        parent: artifact.kind == ArtifactKind.folder ? artifact.id : artifact.parent,
+      );
+      final body = p.require(artifact.id).body;
+      return p.updateArtifact(artifact.id, body: withBlocks(body, [_embed(page)], afterIndex: index));
+    });
+  }
+
   /// Asks for files and embeds them after block [index].
   Future<void> _pickMedia(int index) async => _insertMedia(await pickMedia(), afterIndex: index);
 
@@ -450,6 +488,8 @@ class _DocumentBodyState extends State<DocumentBody> {
         await _pickEmbed(index);
       case 'mermaid':
         _mermaidToBoard(doc, index);
+      case 'web':
+        await _embedWebPage(index);
       case 'delete':
         if (artifact.body != ws.project.artifact(artifact.id)?.body) return;
         final d = MarkdownDoc(artifact.body);
@@ -605,6 +645,7 @@ class _DocumentBodyState extends State<DocumentBody> {
           onTap: () => _startInsert(doc.blocks.length - 1),
           onEmbed: () => _pickEmbed(doc.blocks.length - 1),
           onMedia: () => _pickMedia(doc.blocks.length - 1),
+          onWeb: () => _embedWebPage(doc.blocks.length - 1),
         ),
       );
     }
@@ -620,11 +661,14 @@ class _DocumentBodyState extends State<DocumentBody> {
         setState(() => _filesOver = false);
         _dropFiles([for (final f in d.files) f.path], d.globalPosition);
       },
-      child: DecoratedBox(
+      child: DragTarget<String>(
+        onWillAcceptWithDetails: (d) => d.data != artifact.id && WorkspaceScope.read(context).project.artifact(d.data) != null,
+        onAcceptWithDetails: (d) => _dropArtifact(d.data, d.offset),
+        builder: (context, candidates, _) => DecoratedBox(
         position: DecorationPosition.foreground,
         decoration: BoxDecoration(
-          border: _filesOver ? Border.all(color: scheme.primary, width: 2) : null,
-          color: _filesOver ? scheme.primary.withValues(alpha: 0.04) : null,
+          border: _filesOver || candidates.isNotEmpty ? Border.all(color: scheme.primary, width: 2) : null,
+          color: _filesOver || candidates.isNotEmpty ? scheme.primary.withValues(alpha: 0.04) : null,
         ),
         child: Scrollbar(
       controller: _scroll,
@@ -673,6 +717,7 @@ class _DocumentBodyState extends State<DocumentBody> {
           ),
         ),
       ),
+        ),
         ),
       ),
     );
@@ -988,6 +1033,7 @@ class _BlockTileState extends State<_BlockTile> {
         _item('insert', Icons.add_rounded, 'Insert text below'),
         _item('embed', Icons.dashboard_customize_outlined, 'Embed a document, whiteboard or Kanban below…'),
         _item('media', Icons.add_photo_alternate_outlined, 'Insert a picture, video or file below…'),
+        _item('web', Icons.public_rounded, 'Embed a web page below…'),
         _item('delete', Icons.delete_outline_rounded, 'Delete block'),
       ],
     );
@@ -1238,10 +1284,11 @@ class EmbeddedBody extends StatelessWidget {
 }
 
 class _AddBlockButton extends StatelessWidget {
-  const _AddBlockButton({required this.onTap, required this.onEmbed, required this.onMedia});
+  const _AddBlockButton({required this.onTap, required this.onEmbed, required this.onMedia, required this.onWeb});
   final VoidCallback onTap;
   final VoidCallback onEmbed;
   final VoidCallback onMedia;
+  final VoidCallback onWeb;
 
   @override
   Widget build(BuildContext context) {
@@ -1269,6 +1316,12 @@ class _AddBlockButton extends StatelessWidget {
               onPressed: onMedia,
               icon: const Icon(Icons.add_photo_alternate_outlined, size: 16),
               label: const Text('Picture or video…'),
+              style: TextButton.styleFrom(foregroundColor: scheme.onSurfaceVariant),
+            ),
+            TextButton.icon(
+              onPressed: onWeb,
+              icon: const Icon(Icons.public_rounded, size: 16),
+              label: const Text('Web page…'),
               style: TextButton.styleFrom(foregroundColor: scheme.onSurfaceVariant),
             ),
           ],

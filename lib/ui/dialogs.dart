@@ -8,6 +8,7 @@ import '../app/theme.dart';
 import '../state/workspace.dart';
 import 'style.dart';
 import 'toast.dart';
+import 'web_page.dart' show newWebPageFlow;
 
 const suggestedRelationTypes = [
   'related',
@@ -499,6 +500,8 @@ Future<Artifact?> createFlow(
   String details = '',
   String? template,
 }) async {
+  // A web page is its address.
+  if (kind == ArtifactKind.web) return newWebPageFlow(context, parent: parent, topLevel: topLevel);
   final ws = WorkspaceScope.read(context);
   final result = await showDialog<_NewArtifact>(
     context: context,
