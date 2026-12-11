@@ -55,6 +55,12 @@ class ChangeSet {
 
 /// A search as typed (see [Project.parseQuery]): the words to find, and
 /// filters as `(key, value)`: `tags`, `type`, `status` or a field's key.
+/// A test on a property in a search, beyond carrying one value: `in`, any
+/// of [values] (`priority:P1,P2`); `>`, `>=`, `<`, `<=` against one value
+/// (`estimate:>3`, `due:<2027-01-01`, `created:>=2026-06-01`); `any`, any
+/// value at all (`priority:any`, or `-priority:none`). [not] turns it round.
+typedef FieldTest = ({String key, String op, List<String> values, bool not});
+
 class SearchQuery {
   const SearchQuery(
     this.words, {
@@ -66,6 +72,7 @@ class SearchQuery {
     this.excludeFilters = const [],
     this.folder,
     this.missing = const [],
+    this.tests = const [],
   });
 
   /// Words found anywhere: title, body or tags.
@@ -90,6 +97,9 @@ class SearchQuery {
 
   /// Fields (or type, status, tags) that must be empty.
   final List<String> missing;
+
+  /// Tests beyond one value: any of several, a comparison, any value.
+  final List<FieldTest> tests;
 
   /// Nothing to match in the text: only filters.
   bool get filtersOnly => words.trim().isEmpty && phrases.isEmpty && title.isEmpty;
@@ -1015,6 +1025,7 @@ class Project {
     final filters = <(String, String)>[];
     final excludeFilters = <(String, String)>[];
     final missing = <String>[];
+    final tests = <FieldTest>[];
     ArtifactKind? kind;
     String? folder;
     String canonical(String key, String value) {
@@ -1043,6 +1054,28 @@ class Project {
         final key = m[2]!, value = m[3] ?? m[4]!;
         final asKind = key == 'kind' ? ArtifactKind.values.where((k) => k.name == value).firstOrNull : null;
         final known = key == 'type' || key == 'status' || key == 'tags' || _schema.fields.containsKey(key);
+        final prop = key == 'tag' ? 'tags' : key;
+        // Beyond one value (unquoted): a comparison, any value, any of several.
+        if ((known || key == 'tag' || key == 'created' || key == 'updated') && m[3] == null) {
+          final cmp = RegExp(r'^(>=|<=|>|<)(.+)$').firstMatch(value);
+          if (cmp != null) {
+            tests.add((key: prop, op: cmp[1]!, values: [cmp[2]!], not: not));
+            continue;
+          }
+          final low = value.toLowerCase();
+          if (low == 'any' || (low == 'none' && not)) {
+            tests.add((key: prop, op: 'any', values: const [], not: false));
+            continue;
+          }
+          if (value.contains(',')) {
+            final values = [
+              for (final v in value.split(','))
+                if (v.trim().isNotEmpty) canonical(prop, prop == 'tags' ? normalizeTag(v.trim()) : v.trim()),
+            ];
+            tests.add((key: prop, op: 'in', values: values, not: not));
+            continue;
+          }
+        }
         if (asKind != null && !not) {
           kind = asKind;
         } else if (key == 'title' && !not) {
@@ -1070,7 +1103,47 @@ class Project {
       excludeFilters: excludeFilters,
       folder: folder,
       missing: missing,
+      tests: tests,
     );
+  }
+
+  /// Whether [a] passes test [t] (see [FieldTest]).
+  static bool passes(Artifact a, FieldTest t) {
+    final raw = switch (t.key) {
+      'type' => a.type,
+      'status' => a.status,
+      'tags' => a.tags,
+      'created' => a.created,
+      'updated' => a.updated,
+      _ => a.fields[t.key],
+    };
+    final values = switch (raw) {
+      null => const <String>[],
+      final List<Object?> l => [for (final x in l) '$x'],
+      final String s when s.isEmpty => const <String>[],
+      final v => ['$v'],
+    };
+    final ok = switch (t.op) {
+      'any' => values.isNotEmpty,
+      'in' => values.any(t.values.contains),
+      final op => values.any((v) => _compares(v, t.values.first, op)),
+    };
+    return ok != t.not;
+  }
+
+  /// [v] against [w] by [op]: as numbers when both are, else as text, a
+  /// timestamp cut to its day when [w] is a day.
+  static bool _compares(String v, String w, String op) {
+    final x = num.tryParse(v), y = num.tryParse(w);
+    final c = x != null && y != null
+        ? x.compareTo(y)
+        : (w.length == 10 && v.length > 10 ? v.substring(0, 10) : v).compareTo(w);
+    return switch (op) {
+      '>' => c > 0,
+      '>=' => c >= 0,
+      '<' => c < 0,
+      _ => c <= 0,
+    };
   }
 
   /// The folder [idOrTitle] names: its id, else its title (case ignored).
@@ -1132,6 +1205,7 @@ class Project {
       if (!q.filters.every((f) => carries(a, f.$1, f.$2))) continue;
       if (q.excludeFilters.any((f) => carries(a, f.$1, f.$2))) continue;
       if (!q.missing.every((k) => empty(a, k))) continue;
+      if (!q.tests.every((t) => passes(a, t))) continue;
       if (within != null && !ancestors(a.id).any((x) => x.id == within)) continue;
       if (a == idHit) {
         hits.add(SearchHit(a, 1 << 30, null, byId![2]));
