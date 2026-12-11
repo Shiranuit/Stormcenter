@@ -37,7 +37,7 @@ The MCP `guide` tool explains each tool. This skill says how to use them well, a
   Roadmap             Kanban: a column per milestone
   Priorities          Kanban: Now / Next / Later
   Sources/            raw material the ideas came from (type source): linked, never on a board
-  <Section>/          one folder per section, a topic noun ("Story and magic")
+  <Section>/          one folder per section, a topic noun ("Billing", "Combat", "Characters")
     <Section>: tracker   Kanban scoped to the folder, columns by status
     <topic board>        whiteboard, only when a topic needs room: a diagram, a comparison, a tree
     ideas and questions, each its own document
@@ -59,7 +59,7 @@ When a project differs from this shape, propose the change, say what moves, and 
 
 ## Best practices
 
-- **One idea per document**, titled with the idea itself: "Corruption spreads like fire, one region a year", not "Corruption ideas".
+- **One idea per document**, titled with the idea itself: "Guests see only the boards shared with them", not "Sharing ideas".
 - **Questions are documents, never bullets.** Each is decision-shaped, ends with "?", and is asked about its origin.
 - **Prefer precise relations:** expands, depends-on, alternative-to, contradicts, example-of. Use `related` last.
 - **Tags are themes, fields are values.** A priority, milestone or area is a field, never a tag.

@@ -4,20 +4,20 @@ Tracking works best in **tied columns**: a column shows every document carrying 
 
 ## Setting up (once, after the user agrees)
 
-1. **Milestones.** Look for an existing field first: a phase, a release or a build-plan step (`list_fields`) is the milestone field, so don't add a second. When the milestones exist only in a document (a build plan listing phases A to H), define the field from that document's own phases, and set each document's value from what the plan links or names. Otherwise ask the user for the milestones and run:
+1. **Milestones.** Look for an existing field first: a phase, a release or a build-plan step (`list_fields`) is the milestone field, so don't add a second. When the milestones exist only in a document (a plan listing its phases), define the field from that document's own phases, and set each document's value from what the plan links or names. Otherwise ask the user for the milestones and run:
    ```
    define_field key: milestone, kind: choice, on_cards: true, types: [idea, question]
-     options: [{value: m1-prototype, description: "Walk the world, one biome"}, {value: m2-slice, description: ...}]
+     options: [{value: m1-prototype, description: "The core loop, end to end"}, {value: m2-slice, description: ...}]
    ```
 2. **Priority:**
    ```
    define_field key: priority, kind: choice, on_cards: true, types: [idea, question]
      options: [{value: now, description: "Being worked on, or blocking"}, {value: next, ...}, {value: later, ...}]
    ```
-3. **Tasks** only if the project needs work items that are neither ideas nor questions ("Draw the region map"): `define_type` task, with statuses todo, doing, done and dropped.
+3. **Tasks** only if the project needs work items that are neither ideas nor questions ("Draw the first wireframes"): `define_type` task, with statuses todo, doing, done and dropped.
 4. **A tracker per section**, in the section folder:
    ```
-   create_artifact kind: kanban, title: "Story and magic: tracker", parent: <section>, template: empty,
+   create_artifact kind: kanban, title: "<Section>: tracker", parent: <section>, template: empty,
      scope: {folder: <section>},
      columns: ["Open questions #status:open", "Leaning #status:leaning", "Proposals #status:proposal",
                "Favoured #status:favoured", "Decided #status:decided"]
@@ -25,7 +25,7 @@ Tracking works best in **tied columns**: a column shows every document carrying 
    The same columns serve every section: only the title, parent and scope change.
    With tasks, add `"To do #status:todo", "Doing #status:doing", "Done #status:done"`.
 5. **Project Kanbans** at the root, each scoped to the root folder:
-   - Roadmap: `["Phase D #phase:D", "Phase E #phase:E", ...]`, one column per milestone value.
+   - Roadmap: `["M1 #milestone:m1-prototype", "M2 #milestone:m2-slice", ...]`, one column per milestone value.
    - Priorities: `["Now #priority:now", "Next #priority:next", "Later #priority:later"]`.
    - Questions: scope type question, columns by status. Many projects have it already.
 6. **On the map:** each tracker goes as a card in its section's frame, and the Roadmap goes in the Start here frame. The user can open them in place.
@@ -33,18 +33,18 @@ Tracking works best in **tied columns**: a column shows every document carrying 
 ## What a section tracker shows
 
 ```
-# Story and magic: tracker
+# Billing: tracker
 ## Open questions (tied to status:open)
-  - Does an age end with a timeskip (cycle of ages)?        priority now
+  - Do guests count as seats?                                priority now
 ## Leaning
-  - Which model drives the long story?
+  - Which pricing model do we launch with?
 ## Proposals
-  - Nurseries: where creature lines are born                priority now
-  - The World Tree
+  - Annual plans at two months free                          priority now
+  - Usage-based pricing for storage
 ## Favoured
-  - Generated warlords                                       priority next, phase G
+  - A free plan for teams of three                           priority next, milestone m2-slice
 ## Decided
-  - Corruption: an arrival-time field                        phase G
+  - Pricing per seat, billed monthly                         milestone m1-prototype
 ```
 
 Read it left to right: what is undecided, what is leaning, what is settled. Within a column, the order is the priority: use `place_on_kanban` with `position: 0` for the most pressing.

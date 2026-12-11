@@ -8,12 +8,12 @@ Draw whenever a structure is easier to see than to read: a game loop, a process,
 
 ```
 graph TD
-  subgraph Spread
-    seal([A seal breaks]) --> front[The corruption front advances one realm step]
-    front --> near{Sanctity nearby?}
-    near -- yes --> stall[The front stalls at the border]
-    near -- no --> turn[The land turns corrupt]
-    turn -- next year --> front
+  subgraph Trial
+    signup([A team signs up]) --> trial[Two weeks with every feature]
+    trial --> invited{Invited a teammate?}
+    invited -- yes --> offer[Offer the team plan]
+    invited -- no --> nudge[Show how to invite]
+    nudge -- two days later --> invited
   end
 ```
 
@@ -60,10 +60,10 @@ Use `([...])` for a start or event (an oval), `[...]` for a step, `{...}` for a 
 ## Pictures
 
 Pictures make a board readable at a glance:
-- mood and reference pictures beside the biome, culture or place they set
+- mood and reference pictures beside the place, character or screen they set
 - sketches, maps and screenshots beside the mechanic they show
 - a chart from data (a curve, a distribution) beside the balancing question it informs
-- an SVG drawing for what shapes and arrows can't show well: a map sketch, a curve, a cross-section of the depth stack
+- an SVG drawing for what shapes and arrows can't show well: a map sketch, a curve, a cross-section, a floor plan
 
 To add one:
 1. Run `import_file` with a local file (png, jpg, gif, webp, bmp or svg), or with `svg` and the SVG source text to make a drawing directly. An SVG is sharp at any size. Give it a `viewBox`, and keep its text short and large enough to read on a card.

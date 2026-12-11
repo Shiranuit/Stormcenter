@@ -16,27 +16,24 @@ A whiteboard per section would only repeat the folders, and relations between se
 ## The map
 
 ```
-+- Start here -------------------+   +- World shape and regions ---------------------------+
-| Overview         Glossary      |   | +- Regions and scale ----+ +- Danger -------------+ |
-| [Roadmap Kanban]               |   | | Regions of 4-16 km2    | | Danger grows with... | |
-| Build plan                     |   | | How large is a region?  | | How is danger laid..?| |
++- Start here -------------------+   +- <Section A> ----------------------------------------+
+| Overview         Glossary      |   | +- <Subtopic 1> ---------+ +- <Subtopic 2> --------+ |
+| [Roadmap Kanban]               |   | | Decided idea           | | Idea      Rival idea  | |
+| Main plan                      |   | | Open question?         | | Which of the two...?  | |
 +--------------------------------+   | +------------------------+ +----------------------+ |
-                                     | [World shape: tracker]                              |
-                                     +-----------------------------------------------------+
-+- Story and magic --------------------------------------------------------------+
-| +- Magic: corruption and sanctity -+ +- The long story --------------------------+ |
-| | Magic properties in order        | | The long story   Generated     No fixed    | |
-| | Corruption    Sanctity           | | Which model...?  warlords      ending      | |
-| +----------------------------------+ | Does an age end...?            Seals...    | |
-| +- The World Tree -+ +- Creatures and myth -+                                    | |
-| | The World Tree   | | Trolls and sunlight  | [Corruption: how it spreads] (board) | |
-| | ...can be destroyed| Nurseries           | [Story and magic: tracker] (Kanban)  | |
-+--------------------------------------------------------------------------------+
+                                     | [<Section A>: tracker] (Kanban)                      |
+                                     +------------------------------------------------------+
++- <Section B> -------------------------------------------------------------------+
+| +- <Subtopic 3> ------------------+ +- <Subtopic 4> ----------------------------+ |
+| | Core idea    Idea expanding it  | | Idea        Idea        Open question?    | |
+| +---------------------------------+ +-------------------------------------------+ |
+| [<Topic board>] (board)    [<Section B>: tracker] (Kanban)                        |
++---------------------------------------------------------------------------------+
 ```
 
 - **Start here:** the Overview, the Glossary, the Roadmap Kanban, and the project's main plan. Put it top left.
 - **One frame per section**, titled like its folder. Lay out sections that relate most next to each other.
-- **Subframes by subtopic,** three to six per section, each named for what its cards share: "Magic: corruption and sanctity", "The long story". Don't make subframes by status ("Decided", "Open"): the badges and the tracker already show status.
+- **Subframes by subtopic,** three to six per section, each named for what its cards share ("Pricing tiers", "The villain's arc", "Sampling method"). Don't make subframes by status ("Decided", "Open"): the badges and the tracker already show status.
 - **Inside a subframe:** the source or decided core first, the ideas that expand it beside it, rivals side by side, and each question right below the card it is about.
 - **The section's tracker and its topic boards** go as cards in the section frame.
 - **Size.** Keep a subframe to about 15 cards and a section to about 40. Past that, move the detail to a topic board.
