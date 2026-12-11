@@ -21,7 +21,7 @@ The MCP `guide` tool explains each tool. This skill says how to use them well, a
 
 ## Start every session the same way
 
-1. `project_overview` and `get_tree`: the sections, boards, Kanbans, and how many questions and ideas sit in each status.
+1. `project_overview` and `get_tree`: the sections, boards, Kanbans, and how many questions and ideas sit in each status. Read the Overview. For a quick digest of a section or a status, `search` with filters only and `preview: true` (`status:decided in:<section>`) gives each document's first line; `read_artifact` with `ids` and `body_only` reads several without their headers.
 2. `list_fields`, `list_tags`, `list_templates`, and the Glossary document if there is one: the project's vocabulary. Reuse it, and never coin a second name for something that already has one.
 3. Before adding to a topic, `search` it with several wordings, then read the closest documents with `list_relations`. An idea already there is extended or linked, never written twice. Search syntax: `"phrase"`, `title:x`, `in:<section>`, `priority:none`, and `-status:dropped` to exclude; `grep` finds exact lines.
 4. Before touching a board or a Kanban, `read_board` and `view_board`, or `read_kanban`.
