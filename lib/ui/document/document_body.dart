@@ -10,6 +10,7 @@ import 'package:path/path.dart' as p;
 import 'package:re_editor/re_editor.dart';
 
 import '../board/board_screen.dart';
+import '../board/board_canvas.dart';
 import '../editor/markdown_editor.dart';
 import '../kanban/kanban_screen.dart';
 import '../media.dart';
@@ -1155,6 +1156,10 @@ class EmbedCard extends StatefulWidget {
 class _EmbedCardState extends State<EmbedCard> {
   late bool _expanded = widget.depth == 0;
 
+  /// An embedded whiteboard or Kanban being worked in place, as a nested
+  /// card is on a whiteboard: double-click to start, Esc or Done to stop.
+  bool _live = false;
+
   @override
   Widget build(BuildContext context) {
     final ws = WorkspaceScope.of(context);
@@ -1176,11 +1181,59 @@ class _EmbedCardState extends State<EmbedCard> {
     }
     final cycle = widget.ancestors.contains(target.id);
     final childCount = ws.project.children(target.id).length;
+    final workable = !cycle && (target.kind == ArtifactKind.board || target.kind == ArtifactKind.kanban);
+    final live = _live && workable && _expanded;
+    void setLive(bool on) => setState(() {
+      _live = on;
+      if (on) _expanded = true;
+    });
+
+    Widget body = EmbeddedBody(
+      artifact: target,
+      ancestors: {...widget.ancestors, target.id},
+      depth: widget.depth + 1,
+    );
+    if (live) {
+      body = CallbackShortcuts(
+        bindings: {const SingleActivator(LogicalKeyboardKey.escape): () => setLive(false)},
+        child: Focus(
+          autofocus: true,
+          child: SizedBox(
+            height: target.kind == ArtifactKind.kanban ? 620 : 560,
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(6),
+              child: target.kind == ArtifactKind.kanban
+                  ? KanbanScreen(key: ValueKey('embed-kanban-${target.id}'), kanbanId: target.id, inPlace: true)
+                  : ColoredBox(
+                      color: scheme.surfaceContainerLow,
+                      child: BoardCanvas(
+                        key: ValueKey('embed-board-${target.id}'),
+                        boardId: target.id,
+                        depth: 1,
+                        ancestors: {...widget.ancestors, target.id},
+                        onExit: () => setLive(false),
+                      ),
+                    ),
+            ),
+          ),
+        ),
+      );
+    } else if (workable) {
+      body = Tooltip(
+        message: 'Double-click to work in it here',
+        waitDuration: const Duration(milliseconds: 800),
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onDoubleTap: () => setLive(true),
+          child: AbsorbPointer(child: body),
+        ),
+      );
+    }
 
     return Container(
       decoration: BoxDecoration(
         color: widget.depth.isEven ? scheme.surfaceContainerLowest : scheme.surfaceContainerLow,
-        border: Border.all(color: scheme.outlineVariant),
+        border: Border.all(color: live ? scheme.primary : scheme.outlineVariant, width: live ? 1.5 : 1),
         borderRadius: BorderRadius.circular(8),
       ),
       clipBehavior: Clip.antiAlias,
@@ -1214,6 +1267,16 @@ class _EmbedCardState extends State<EmbedCard> {
                       '$childCount inside',
                       style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
                     ),
+                  if (workable)
+                    live
+                        ? TextButton(onPressed: () => setLive(false), child: const Text('Done'))
+                        : IconButton(
+                            tooltip: 'Work in it here (or double-click it)',
+                            iconSize: 16,
+                            visualDensity: VisualDensity.compact,
+                            icon: const Icon(Icons.edit_outlined),
+                            onPressed: () => setLive(true),
+                          ),
                   IconButton(
                     tooltip: 'Open',
                     iconSize: 16,
@@ -1228,11 +1291,7 @@ class _EmbedCardState extends State<EmbedCard> {
           if (_expanded && !cycle)
             Padding(
               padding: const EdgeInsets.fromLTRB(14, 0, 14, 12),
-              child: EmbeddedBody(
-                artifact: target,
-                ancestors: {...widget.ancestors, target.id},
-                depth: widget.depth + 1,
-              ),
+              child: body,
             ),
         ],
       ),
