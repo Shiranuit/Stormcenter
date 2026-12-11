@@ -251,40 +251,8 @@ class EdgePainter extends CustomPainter {
 
   /// Adds the dashes of [route] that fall within [view] to [points], as
   /// pairs of ends, the pattern running on across its bends.
-  void _dashed(List<Offset> points, List<Offset> route, double dash, double gap, Rect view) {
-    final cycle = dash + gap;
-    var phase = 0.0;
-    for (var i = 1; i < route.length; i++) {
-      final a = route[i - 1], b = route[i];
-      final len = (b - a).distance;
-      if (len == 0) continue;
-      final dir = (b - a) / len;
-      var (t0, t1) = view.contains(a) && view.contains(b) ? (0.0, 1.0) : _clip(a, b, view);
-      if (t0 >= t1) {
-        phase = (phase + len) % cycle;
-        continue;
-      }
-      var d = t0 * len;
-      phase = (phase + d) % cycle;
-      final stop = t1 * len;
-      while (d < stop) {
-        if (phase < dash) {
-          final to = math.min(stop, d + dash - phase);
-          points
-            ..add(a + dir * d)
-            ..add(a + dir * to);
-          phase += to - d;
-          d = to;
-        } else {
-          final to = math.min(stop, d + cycle - phase);
-          phase += to - d;
-          d = to;
-        }
-        if (phase >= cycle) phase -= cycle;
-      }
-      phase = (phase + len - stop) % cycle;
-    }
-  }
+  void _dashed(List<Offset> points, List<Offset> route, double dash, double gap, Rect view) =>
+      dashRoute(points, route, dash, gap, view);
 
   /// The part of segment [a]–[b] inside [r], as fractions along it.
   static (double, double) _clip(Offset a, Offset b, Rect r) {
@@ -511,4 +479,38 @@ class ShapePainter extends CustomPainter {
   @override
   bool shouldRepaint(ShapePainter old) =>
       old.shape != shape || old.fill != fill || old.stroke != stroke;
+}
+
+/// Adds the dashes of [route] that fall within [view] to [points], as pairs
+/// of ends, the pattern ([dash] on, [gap] off) running on across its bends.
+/// Each dash is found from its index in the pattern, never by stepping
+/// along in small increments, so rounding can't stall it.
+@visibleForTesting
+void dashRoute(List<Offset> points, List<Offset> route, double dash, double gap, Rect view) {
+  final cycle = dash + gap;
+  if (!(dash > 0) || !(gap >= 0) || !cycle.isFinite) return;
+  // Where the pattern stands at the start of each stretch.
+  var phase = 0.0;
+  for (var i = 1; i < route.length; i++) {
+    final a = route[i - 1], b = route[i];
+    final len = (b - a).distance;
+    if (!len.isFinite || len == 0) continue;
+    final start = phase;
+    phase = (phase + len) % cycle;
+    final (t0, t1) = view.contains(a) && view.contains(b) ? (0.0, 1.0) : EdgePainter._clip(a, b, view);
+    if (!(t0 < t1)) continue;
+    final dir = (b - a) / len;
+    // The visible part, in pattern coordinates.
+    final s0 = start + t0 * len, s1 = start + t1 * len;
+    final first = (s0 / cycle).floor(), last = (s1 / cycle).floor();
+    // A screen holds a few hundred dashes; more means bad input.
+    if (last - first > 20000) continue;
+    for (var k = first; k <= last; k++) {
+      final from = math.max(s0, k * cycle), to = math.min(s1, k * cycle + dash);
+      if (to <= from) continue;
+      points
+        ..add(a + dir * (from - start))
+        ..add(a + dir * (to - start));
+    }
+  }
 }

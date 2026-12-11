@@ -37,32 +37,60 @@ class KanbanScreen extends StatelessWidget {
         children: [
           _ScopeBar(kanbanId: kanbanId, kanban: kanban),
           Expanded(
-            child: Scrollbar(
-              child: ListView(
-                scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.all(14),
-                children: [
-                  for (final column in kanban.columns)
-                    _Column(key: ValueKey(column.id), kanbanId: kanbanId, kanban: kanban, column: column),
-                  Padding(
-                    padding: const EdgeInsets.only(left: 4),
-                    child: Align(
-                      alignment: Alignment.topLeft,
-                      child: OutlinedButton.icon(
-                        onPressed: () => addColumn(context, kanbanId, kanban, after: kanban.columns.length),
-                        icon: const Icon(Icons.add_rounded, size: 18),
-                        label: const Text('Add column'),
-                      ),
+            child: _ColumnsScroll(
+              children: [
+                for (final column in kanban.columns)
+                  _Column(key: ValueKey(column.id), kanbanId: kanbanId, kanban: kanban, column: column),
+                Padding(
+                  padding: const EdgeInsets.only(left: 4),
+                  child: Align(
+                    alignment: Alignment.topLeft,
+                    child: OutlinedButton.icon(
+                      onPressed: () => addColumn(context, kanbanId, kanban, after: kanban.columns.length),
+                      icon: const Icon(Icons.add_rounded, size: 18),
+                      label: const Text('Add column'),
                     ),
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
           ),
         ],
       ),
     );
   }
+}
+
+/// The columns side by side, scrolled sideways, with a scrollbar on their
+/// own controller (a scrollbar without one looks for the primary scroll
+/// controller, which a sideways list doesn't use).
+class _ColumnsScroll extends StatefulWidget {
+  const _ColumnsScroll({required this.children});
+  final List<Widget> children;
+
+  @override
+  State<_ColumnsScroll> createState() => _ColumnsScrollState();
+}
+
+class _ColumnsScrollState extends State<_ColumnsScroll> {
+  final _scroll = ScrollController();
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Scrollbar(
+    controller: _scroll,
+    child: ListView(
+      controller: _scroll,
+      scrollDirection: Axis.horizontal,
+      padding: const EdgeInsets.all(14),
+      children: widget.children,
+    ),
+  );
 }
 
 /// The columns as they are, as specs for [Project.setKanbanColumns].
