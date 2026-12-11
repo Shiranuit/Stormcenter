@@ -1237,7 +1237,9 @@ class Project {
       return known.where((k) => k.toLowerCase() == low).firstOrNull ?? value;
     }
 
-    final token = RegExp(r'(-?)(?:([a-z][a-z0-9-]*):(?:"([^"]*)"|(\S+))|#(\S+)|"([^"]+)"|(\S+))');
+    // A value: one quoted (`"Vertical slice"`, taken as is), or unquoted,
+    // where a list may quote its items (`milestone:"M1 Readable world",M2`).
+    final token = RegExp(r'(-?)(?:([a-z][a-z0-9-]*):(?:"([^"]*)"(?=\s|$)|((?:"[^"]*"|[^\s"])+))|#(\S+)|"([^"]+)"|(\S+))');
     for (final m in token.allMatches(text)) {
       final not = m[1] == '-';
       void filter(String key, String value) => (not ? excludeFilters : filters).add((key, value));
@@ -1258,7 +1260,13 @@ class Project {
         // A lone "-" is a word like any other.
         if (not || m[7] != '-') (not ? exclude : words).add(not ? m[7]!.toLowerCase() : m[7]!);
       } else {
-        final key = m[2]!, value = m[3] ?? m[4]!;
+        final key = m[2]!;
+        final raw = m[3] ?? m[4]!;
+        // A list's items, their quotes taken off.
+        final items = m[3] != null
+            ? [raw]
+            : [for (final x in RegExp(r'"([^"]*)"|([^,]+)').allMatches(raw)) x[1] ?? x[2]!];
+        final value = m[3] ?? (items.length == 1 ? items.single : raw);
         final asKind = key == 'kind' ? ArtifactKind.values.where((k) => k.name == value).firstOrNull : null;
         final known = key == 'type' || key == 'status' || key == 'tags' || _schema.fields.containsKey(key);
         final prop = key == 'tag' ? 'tags' : key;
@@ -1274,9 +1282,9 @@ class Project {
             tests.add((key: prop, op: 'any', values: const [], not: false));
             continue;
           }
-          if (value.contains(',')) {
+          if (items.length > 1) {
             final values = [
-              for (final v in value.split(','))
+              for (final v in items)
                 if (v.trim().isNotEmpty) canonical(prop, prop == 'tags' ? normalizeTag(v.trim()) : v.trim()),
             ];
             tests.add((key: prop, op: 'in', values: values, not: not));

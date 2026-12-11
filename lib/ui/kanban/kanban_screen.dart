@@ -12,6 +12,7 @@ import '../board/board_screen.dart';
 import '../dialogs.dart';
 import '../media.dart';
 import '../fields.dart';
+import '../filter_editor.dart';
 import '../document/document_view.dart';
 import '../document/markdown_view.dart';
 import '../style.dart';

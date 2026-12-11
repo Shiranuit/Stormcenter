@@ -80,6 +80,47 @@ extension QueryAssist on Project {
     (key: 'updated', detail: 'a day: updated:>2026-12-01'),
   ];
 
+  /// The values property [key] can take, for picking: a status of any
+  /// type (each once), a type, a kind, a tag, a folder's title, a field's
+  /// options (checked / not checked for a checkbox). Empty for free values.
+  List<({String v, String label, String? detail})> queryValues(String key) {
+    final values = <({String v, String label, String? detail})>[];
+    switch (key) {
+      case 'status':
+        final seen = <String>{};
+        for (final t in schema.types.values) {
+          for (final s in t.statuses) {
+            if (seen.add(s.value)) values.add((v: s.value, label: s.name, detail: 'status of ${t.name}'));
+          }
+        }
+      case 'type':
+        for (final t in schema.types.values) {
+          values.add((v: t.key, label: t.name, detail: 'type'));
+        }
+      case 'kind':
+        for (final k in ArtifactKind.values) {
+          values.add((v: k.name, label: k.name, detail: 'kind'));
+        }
+      case 'tag' || 'tags':
+        for (final t in tagCounts().keys.toList()..sort()) {
+          values.add((v: t, label: '#$t', detail: 'tag'));
+        }
+      case 'in':
+        for (final a in artifacts.where((a) => a.kind == ArtifactKind.folder)) {
+          values.add((v: a.title, label: a.title, detail: 'folder'));
+        }
+      default:
+        final f = schema.fields[key];
+        if (f != null && f.kind == FieldKind.checkbox) {
+          values.addAll([(v: 'true', label: 'checked', detail: f.name), (v: 'false', label: 'not checked', detail: f.name)]);
+        }
+        for (final o in f?.options ?? const <FieldOption>[]) {
+          values.add((v: o.value, label: o.name, detail: f!.name));
+        }
+    }
+    return values;
+  }
+
   bool _knownKey(String key) =>
       const {'status', 'type', 'tag', 'tags', 'in', 'kind', 'title', 'created', 'updated'}.contains(key) ||
       schema.fields.containsKey(key);
@@ -170,43 +211,10 @@ extension QueryAssist on Project {
       // Before the value being typed: earlier values of a list, a comparison.
       final lead = RegExp(r'^(>=|<=|>|<)?(?:[^,]*,)*').firstMatch(rest)![0]!;
       final p = rest.substring(lead.length).replaceAll('"', '');
-      String quote(String v) => v.contains(RegExp(r'\s')) && lead.isEmpty ? '"$v"' : v;
+      String quote(String v) => v.contains(RegExp(r'\s')) ? '"$v"' : v;
       void value(String v, String label, {String? detail}) =>
           out.add(QuerySuggestion(start, end, '$not$key:$lead${quote(v)} ', label, detail: detail, key: key == 'tag' ? 'tags' : key, value: v));
-      final values = <({String v, String label, String? detail})>[];
-      switch (key) {
-        case 'status':
-          final seen = <String>{};
-          for (final t in schema.types.values) {
-            for (final s in t.statuses) {
-              if (seen.add(s.value)) values.add((v: s.value, label: s.name, detail: 'status of ${t.name}'));
-            }
-          }
-        case 'type':
-          for (final t in schema.types.values) {
-            values.add((v: t.key, label: t.name, detail: 'type'));
-          }
-        case 'kind':
-          for (final k in ArtifactKind.values) {
-            values.add((v: k.name, label: k.name, detail: 'kind'));
-          }
-        case 'tag' || 'tags':
-          for (final t in tagCounts().keys.toList()..sort()) {
-            values.add((v: t, label: '#$t', detail: 'tag'));
-          }
-        case 'in':
-          for (final a in artifacts.where((a) => a.kind == ArtifactKind.folder)) {
-            values.add((v: a.title, label: a.title, detail: 'folder'));
-          }
-        default:
-          final f = schema.fields[key];
-          if (f != null && f.kind == FieldKind.checkbox) {
-            values.addAll([(v: 'true', label: 'checked', detail: f.name), (v: 'false', label: 'not checked', detail: f.name)]);
-          }
-          for (final o in f?.options ?? const <FieldOption>[]) {
-            values.add((v: o.value, label: o.name, detail: f!.name));
-          }
-      }
+      final values = [...queryValues(key)];
       if (lead.isEmpty && key != 'title' && key != 'in' && key != 'kind') {
         values.addAll([(v: 'any', label: 'any', detail: 'has a value'), (v: 'none', label: 'none', detail: 'left empty')]);
       }
