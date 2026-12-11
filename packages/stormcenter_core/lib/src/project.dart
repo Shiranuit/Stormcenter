@@ -2012,6 +2012,7 @@ class Project {
         dash: n.dash,
         view: n.view,
         members: n.type == BoardNodeType.frame ? [...?n.members] : null,
+        group: n.group,
       );
       if (n.x.isNaN || n.y.isNaN) {
         if (auto > 0 && auto % 4 == 0) {
@@ -2037,6 +2038,42 @@ class Project {
     board.regroup([for (final n in placed) n.id]);
     writeBoard(boardId, board);
     return placed;
+  }
+
+  /// The height of a card's header above a nested board's view.
+  static const _nestedHeader = 44.0;
+
+  /// Copies nodes [ids] of board [fromBoard] (with what frames among them
+  /// hold, and the connectors among them) onto board [toBoard], their
+  /// top-left corner at [x], [y]. Without a place, a copy on the same
+  /// board goes just below the original, and one on another board to the
+  /// right of its content. Returns what was added.
+  ({List<BoardNode> nodes, List<BoardEdge> edges}) copyOnBoard(
+    String fromBoard,
+    List<String> ids, {
+    String? toBoard,
+    double? x,
+    double? y,
+  }) {
+    final source = readBoard(fromBoard);
+    for (final id in ids) {
+      if (source.node(id) == null) throw ProjectException('No node "$id" on this board');
+    }
+    final clip = BoardClip.of(source, ids);
+    final box = clip.bounds;
+    if (box == null) throw ProjectException('Nothing to copy');
+    final target = toBoard ?? fromBoard;
+    double left, top;
+    if (x != null && y != null) {
+      (left, top) = (x, y);
+    } else if (target == fromBoard) {
+      (left, top) = (box.left, box.bottom + 80);
+    } else {
+      final there = readBoard(target).nodes;
+      left = there.isEmpty ? 0 : there.map((n) => n.x + n.w).reduce(math.max) + 120;
+      top = there.isEmpty ? 0 : there.map((n) => n.y).reduce(math.min);
+    }
+    return pasteOnBoard(target, clip.nodes, clip.edges, dx: left - box.left, dy: top - box.top);
   }
 
   /// Pastes [nodes] and [edges] (copied from a board, this one or another,
@@ -2405,6 +2442,29 @@ class Project {
           ..shape = BoardNode.shapeName(shape)
           ..sides = BoardNode.shapeSides(shape, (u['sides'] as num?)?.toInt() ?? node.sides);
       }
+      if (u.containsKey('show')) {
+        final a = artifact(node.artifact ?? '');
+        if (a == null || a.kind != ArtifactKind.board) {
+          throw ProjectException('Only a nested board card has a view ("$id" is not one)');
+        }
+        final r = u['show'];
+        if (r == null) {
+          node.view = null;
+        } else if (r is List && r.length == 4 && r.every((v) => v is num) && (r[2] as num) > 0 && (r[3] as num) > 0) {
+          // The card shows its board below a header; the region given is
+          // fitted, centred, into what is left.
+          final [x, y, w, h] = [for (final v in r) (v as num).toDouble()];
+          final bodyH = math.max(node.h - _nestedHeader, 1.0);
+          final zoom = math.min(node.w / w, bodyH / h).clamp(0.05, 4.0);
+          node.view = BoardViewport(
+            x: node.w / 2 - (x + w / 2) * zoom,
+            y: bodyH / 2 - (y + h / 2) * zoom,
+            zoom: zoom,
+          );
+        } else {
+          throw ProjectException('show is [x, y, w, h], a region of the nested board, or null to fit it all');
+        }
+      }
       if (u['fit'] == true) {
         final a = artifact(node.artifact ?? '');
         if (a == null || a.kind != ArtifactKind.document) {
@@ -2476,6 +2536,10 @@ class Project {
         edge.dash = d;
       }
       if (u.containsKey('width')) edge.width = _size(u['width'], 0.5, 40, 'width');
+      if (u.containsKey('group')) {
+        final g = u['group'] is String ? (u['group'] as String).trim() : '';
+        edge.group = g.isEmpty ? null : g;
+      }
       for (final start in [true, false]) {
         final key = start ? 'from' : 'to', at = start ? 'fromAt' : 'toAt';
         if (!u.containsKey(key) && !u.containsKey(at)) continue;
