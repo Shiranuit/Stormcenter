@@ -396,9 +396,23 @@ class _ThreadCardState extends State<_ThreadCard> {
                 onPressed: () => ws.mutate(label: 'Resolve thread', (p) => p.resolveThread(t.id, resolved: !t.resolved)),
                 icon: Icon(t.resolved ? Icons.undo_rounded : Icons.check_rounded),
               ),
+              IconButton(
+                tooltip: 'Delete the thread',
+                iconSize: 17,
+                visualDensity: VisualDensity.compact,
+                onPressed: () => ws.mutate(label: 'Delete comment thread', (p) => p.deleteThread(t.id)),
+                icon: const Icon(Icons.delete_outline_rounded),
+              ),
             ],
           ),
-          for (final c in t.comments) _CommentView(comment: c),
+          for (final c in t.comments)
+            _CommentView(
+              comment: c,
+              // The only comment goes with its thread, above.
+              onDelete: t.comments.length < 2
+                  ? null
+                  : () => ws.mutate(label: 'Delete comment', (p) => p.deleteComment(t.id, c.id)),
+            ),
           if (running)
             Padding(
               padding: const EdgeInsets.only(top: 6),
@@ -440,16 +454,27 @@ class _ThreadCardState extends State<_ThreadCard> {
   }
 }
 
-class _CommentView extends StatelessWidget {
-  const _CommentView({required this.comment});
+class _CommentView extends StatefulWidget {
+  const _CommentView({required this.comment, this.onDelete});
   final Comment comment;
+
+  /// Deletes it; shown while the mouse is over it.
+  final VoidCallback? onDelete;
+
+  @override
+  State<_CommentView> createState() => _CommentViewState();
+}
+
+class _CommentViewState extends State<_CommentView> {
+  bool _hover = false;
 
   @override
   Widget build(BuildContext context) {
     final ws = WorkspaceScope.read(context);
     final scheme = Theme.of(context).colorScheme;
+    final comment = widget.comment;
     final claude = comment.author == 'claude';
-    return Padding(
+    final content = Padding(
       padding: const EdgeInsets.only(top: 8, right: 6),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -467,6 +492,20 @@ class _CommentView extends StatelessWidget {
               Text(claude ? 'Claude' : 'You', style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
               const SizedBox(width: 6),
               Text(_ago(comment.created), style: TextStyle(fontSize: 11.5, color: scheme.outline)),
+              const Spacer(),
+              if (widget.onDelete != null)
+                Opacity(
+                  opacity: _hover ? 1 : 0,
+                  child: IconButton(
+                    tooltip: 'Delete this comment',
+                    iconSize: 15,
+                    visualDensity: VisualDensity.compact,
+                    constraints: const BoxConstraints(minWidth: 24, minHeight: 24),
+                    padding: EdgeInsets.zero,
+                    onPressed: widget.onDelete,
+                    icon: Icon(Icons.close_rounded, color: scheme.outline),
+                  ),
+                ),
             ],
           ),
           Padding(
@@ -484,6 +523,12 @@ class _CommentView extends StatelessWidget {
           ),
         ],
       ),
+    );
+    if (widget.onDelete == null) return content;
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hover = true),
+      onExit: (_) => setState(() => _hover = false),
+      child: content,
     );
   }
 }

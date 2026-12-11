@@ -1839,6 +1839,30 @@ class Project {
     return '${n.type.name} ${n.id} $what';
   }
 
+  /// Deletes thread [threadId] with all its comments.
+  void deleteThread(String threadId) {
+    if (thread(threadId) == null) throw ProjectException('No thread "$threadId"');
+    final path = _threads.pathOf[threadId]!;
+    _journal.remember(path);
+    final file = File(path);
+    if (file.existsSync()) file.deleteSync();
+    _threads.forget(threadId);
+  }
+
+  /// Deletes comment [commentId] of thread [threadId]; the thread goes with
+  /// its last comment.
+  void deleteComment(String threadId, String commentId) {
+    final t = thread(threadId) ?? (throw ProjectException('No thread "$threadId"'));
+    final before = t.comments.length;
+    t.comments.removeWhere((c) => c.id == commentId);
+    if (t.comments.length == before) throw ProjectException('No comment "$commentId" in this thread');
+    if (t.comments.isEmpty) {
+      deleteThread(threadId);
+    } else {
+      _saveThread(t);
+    }
+  }
+
   CommentThread resolveThread(String threadId, {bool resolved = true}) {
     final t =
         thread(threadId) ?? (throw ProjectException('No thread "$threadId"'));
@@ -1868,6 +1892,7 @@ class Project {
     // Frames always wrap what they hold.
     board
       ..pruneFrames()
+      ..pruneGroups()
       ..fitFrames();
     if (before != null) board.keepRoutes(before);
     a.file ??= 'boards/${a.id}.board.json';
@@ -1988,13 +2013,17 @@ class Project {
     final taken = {for (final n in board.nodes) n.id};
     final ids = <String, String>{};
     final added = <BoardNode>[];
+    // Pasted groups are groups of their own.
+    final groups = <String, String>{};
+    String? newGroup(String? g) => g == null ? null : groups.putIfAbsent(g, newId);
     for (final n in nodes) {
       if (n.type == BoardNodeType.artifact && (n.artifact == null || n.artifact == boardId || artifact(n.artifact!) == null)) {
         continue;
       }
       final copy = BoardNode.fromJson(n.toJson())
         ..x = n.x + dx
-        ..y = n.y + dy;
+        ..y = n.y + dy
+        ..group = newGroup(n.group);
       final id = _freshKey(taken, 'n');
       taken.add(id);
       ids[n.id] = id;
@@ -2017,7 +2046,8 @@ class Project {
         ..to = to
         ..fromAt = shift(e.fromAt)
         ..toAt = shift(e.toAt)
-        ..points = [for (final p in e.points) shift(p)!];
+        ..points = [for (final p in e.points) shift(p)!]
+        ..group = newGroup(e.group);
       final r = e.relation == null ? null : relation(e.relation!);
       final a = added.where((n) => n.id == from).firstOrNull?.artifact;
       final b = added.where((n) => n.id == to).firstOrNull?.artifact;
@@ -2321,6 +2351,10 @@ class Project {
         }
         node.dash = d;
       }
+      if (u.containsKey('group')) {
+        final g = u['group'] is String ? (u['group'] as String).trim() : '';
+        node.group = g.isEmpty ? null : g;
+      }
       if (u.containsKey('shape') || u.containsKey('sides')) {
         final shape = u.containsKey('shape') ? u['shape'] as String? : node.shape;
         node
@@ -2464,6 +2498,53 @@ class Project {
       }
     }
     writeBoard(boardId, board);
+  }
+
+  /// Groups nodes [nodeIds] and connectors or lines [edgeIds] of board
+  /// [boardId] (taking them out of any group they were in), so the app
+  /// picks, moves and scales them as one. Returns the group's id.
+  String groupOnBoard(String boardId, List<String> nodeIds, {List<String> edgeIds = const []}) {
+    final board = readBoard(boardId);
+    final nodes = [
+      for (final id in nodeIds) board.node(id) ?? (throw ProjectException('No node "$id" on this board')),
+    ];
+    final edges = [
+      for (final id in edgeIds)
+        board.edges.where((e) => e.id == id).firstOrNull ??
+            (throw ProjectException('No connector "$id" on this board')),
+    ];
+    if (nodes.toSet().length + edges.toSet().length < 2) throw ProjectException('A group takes at least two things');
+    final group = newId();
+    for (final n in nodes) {
+      n.group = group;
+    }
+    for (final e in edges) {
+      e.group = group;
+    }
+    writeBoard(boardId, board);
+    return group;
+  }
+
+  /// Breaks up the groups that nodes, connectors or lines [ids] of board
+  /// [boardId] are in. Returns how many groups that was.
+  int ungroupOnBoard(String boardId, List<String> ids) {
+    final board = readBoard(boardId);
+    final wanted = ids.toSet();
+    final groups = {
+      for (final n in board.nodes)
+        if (wanted.contains(n.id)) ?n.group,
+      for (final e in board.edges)
+        if (wanted.contains(e.id)) ?e.group,
+    };
+    if (groups.isEmpty) return 0;
+    for (final n in board.nodes) {
+      if (groups.contains(n.group)) n.group = null;
+    }
+    for (final e in board.edges) {
+      if (groups.contains(e.group)) e.group = null;
+    }
+    writeBoard(boardId, board);
+    return groups.length;
   }
 
   /// Draws a frame titled [title] around nodes [ids] of board [boardId],

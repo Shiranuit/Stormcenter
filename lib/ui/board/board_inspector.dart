@@ -123,7 +123,7 @@ class BoardInspector extends StatelessWidget {
             : cards
             ? (nodes.length == 1 ? 'Card' : '${nodes.length} cards')
             : frames
-            ? 'Group'
+            ? 'Frame'
             : '${nodes.length} items',
       ),
       if (shapes) ...[
@@ -215,7 +215,7 @@ class BoardInspector extends StatelessWidget {
         const _Label('Size of words'),
         // Each preset is a size; any other can be typed.
         _Choices<double?>(
-          value: same((n) => n.fontSize ?? _baseSize(n)),
+          value: same((n) => n.fontSize ?? baseFontSize(n)),
           options: const [
             (12.0, Text('S', style: TextStyle(fontSize: 12)), 'Small: 12'),
             (16.0, Text('M', style: TextStyle(fontSize: 14)), 'Regular: 16'),
@@ -227,15 +227,15 @@ class BoardInspector extends StatelessWidget {
         ),
         const SizedBox(height: 6),
         _SizeField(
-          value: same((n) => n.fontSize ?? _baseSize(n)),
+          value: same((n) => n.fontSize ?? baseFontSize(n)),
           onSet: (v) => set('Size of words', (n) => n.fontSize = v),
         ),
       ],
     ];
   }
 
-  /// The usual size of [n]'s words.
-  static double _baseSize(BoardNode n) => switch (n.type) {
+  /// The usual size of [n]'s words, when it sets none.
+  static double baseFontSize(BoardNode n) => switch (n.type) {
     BoardNodeType.text => 18,
     BoardNodeType.sticky => 16,
     _ => 15,

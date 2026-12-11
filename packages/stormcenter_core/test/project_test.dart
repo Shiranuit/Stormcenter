@@ -965,6 +965,27 @@ Text about beacons.
     expect(reopened.comments.map((c) => c.author), ['user', 'claude', 'user']);
   });
 
+  test('comments and whole threads are deleted, and undone', () {
+    final a = project.createArtifact(title: 'A', body: 'para\n');
+    final t = project.comment(artifactId: a.id, author: 'user', body: 'one');
+    final second = project.comment(threadId: t.id, author: 'claude', body: 'two').comments.last;
+    project.transaction('Delete comment', () => project.deleteComment(t.id, second.id));
+    expect(project.thread(t.id)!.comments.map((c) => c.body), ['one']);
+    expect(() => project.deleteComment(t.id, 'nope'), throwsA(isA<ProjectException>()));
+    // The last comment takes the thread with it.
+    project.transaction('Delete comment', () => project.deleteComment(t.id, t.comments.single.id));
+    expect(project.thread(t.id), isNull);
+    project.undo();
+    expect(project.thread(t.id)!.comments.map((c) => c.body), ['one']);
+
+    project.transaction('Delete thread', () => project.deleteThread(t.id));
+    expect(project.thread(t.id), isNull);
+    expect(Project.open(project.root).thread(t.id), isNull);
+    project.undo();
+    expect(Project.open(project.root).thread(t.id), isNotNull);
+    expect(() => project.deleteThread('nope'), throwsA(isA<ProjectException>()));
+  });
+
   test('search ranks title hits and filters by tag, type, status and field', () {
     project.createArtifact(title: 'Dragons', body: 'big\n');
     project.createArtifact(
@@ -1911,6 +1932,42 @@ Intro to places.
         () => project.placeOnBoard(board.id, [BoardNode(id: '', type: BoardNodeType.shape, dash: 'wavy')]),
         throwsA(isA<ProjectException>()),
       );
+    });
+
+    test('groups keep things together, pasted as groups of their own, and end at one thing', () {
+      final board = project.createArtifact(title: 'Groups', kind: ArtifactKind.board);
+      final placed = project.placeOnBoard(board.id, [
+        BoardNode(id: '', type: BoardNodeType.shape, x: 0, y: 0),
+        BoardNode(id: '', type: BoardNodeType.text, text: 'label', x: 0, y: 200),
+        BoardNode(id: '', type: BoardNodeType.sticky, x: 600, y: 0),
+      ]);
+      final line = project.connectOnBoard(board.id, placed[0].id, placed[1].id);
+      expect(() => project.groupOnBoard(board.id, [placed[0].id]), throwsA(isA<ProjectException>()));
+      final g = project.groupOnBoard(board.id, [placed[0].id, placed[1].id], edgeIds: [line.id]);
+      var b = project.readBoard(board.id);
+      expect([for (final n in b.nodes) n.group], [g, g, null]);
+      expect(b.edges.single.group, g);
+
+      // A copy is a group of its own.
+      final pasted = project.pasteOnBoard(board.id, [b.nodes[0], b.nodes[1]], b.edges, dx: 0, dy: 600);
+      final copyGroup = pasted.nodes.first.group;
+      expect(copyGroup, isNot(anyOf(isNull, g)));
+      expect({for (final n in pasted.nodes) n.group, for (final e in pasted.edges) e.group}, {copyGroup});
+
+      // Ungrouping one member breaks up the whole group.
+      expect(project.ungroupOnBoard(board.id, [placed[1].id]), 1);
+      b = project.readBoard(board.id);
+      expect([for (final n in b.nodes.take(3)) n.group], [null, null, null]);
+      expect(b.edges.first.group, isNull);
+
+      // Through update_board_nodes, and a group left with one node ends.
+      project.updateBoardNodes(board.id, [
+        {'id': placed[0].id, 'group': 'g1'},
+        {'id': placed[2].id, 'group': 'g1'},
+      ]);
+      expect(project.readBoard(board.id).node(placed[2].id)!.group, 'g1');
+      project.removeFromBoard(board.id, [placed[0].id]);
+      expect(project.readBoard(board.id).node(placed[2].id)!.group, isNull);
     });
 
     test('routes stop at the outline of a shape, not the box around it', () {

@@ -107,7 +107,7 @@ class _BoardScreenState extends State<BoardScreen> {
                   icon: const Icon(Icons.public_rounded),
                 ),
                 const _Sep(),
-                toolButton(BoardTool.frame, Icons.crop_free_rounded, 'Group: drag around cards to group them, or click for an empty group (Ctrl+G groups the selection)'),
+                toolButton(BoardTool.frame, Icons.crop_free_rounded, 'Frame: drag around cards to frame them, or click for an empty frame'),
                 toolButton(BoardTool.sticky, Icons.sticky_note_2_outlined, 'Sticky note'),
                 toolButton(BoardTool.text, Icons.title_rounded, 'Text'),
                 toolButton(BoardTool.rect, Icons.crop_square_rounded, 'Rectangle'),
