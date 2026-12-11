@@ -1098,8 +1098,8 @@ class Project {
   /// Everything [q] matches (see [parseQuery]), sorted by [sort]:
   /// `relevance` (title words first), `updated` or `created` (newest
   /// first) or `title`; the first [limit] of them, and how many there are
-  /// in all. A folder [SearchQuery.folder] that doesn't exist matches
-  /// nothing.
+  /// in all (every one when [limit] is 0 or less). A folder
+  /// [SearchQuery.folder] that doesn't exist matches nothing.
   ({List<SearchHit> hits, int total}) find(SearchQuery q, {int limit = 20, String sort = 'relevance'}) {
     final terms = q.words.toLowerCase().split(RegExp(r'\s+')).where((t) => t.isNotEmpty).toList();
     final wanted = [...terms, ...q.phrases, ...q.title];
@@ -1165,7 +1165,7 @@ class Project {
       default:
         hits.sort((x, y) => y.score.compareTo(x.score));
     }
-    return (hits: hits.take(limit).toList(), total: hits.length);
+    return (hits: limit <= 0 ? hits : hits.take(limit).toList(), total: hits.length);
   }
 
   /// The lines of document bodies matching [pattern] (a regular

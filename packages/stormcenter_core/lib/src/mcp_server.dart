@@ -227,7 +227,7 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
             'status': Schema.string(),
             'folder': Schema.string(description: 'Only inside this folder (id or title), at any depth.'),
             'sort': Schema.string(description: 'relevance (default), updated, created or title.'),
-            'limit': Schema.int(description: 'Default 20.'),
+            'limit': Schema.int(description: 'Default 20; 0 for every hit.'),
             'preview': Schema.bool(
               description: 'Under each hit without a matching passage, the first line of its text: '
                   'with a filter-only query (status:decided), a digest in one call.',
@@ -1981,7 +1981,8 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
         ].join('\n'),
       );
     }
-    final type = _optString(args, 'type');
+    // "" makes the document plain: read it raw, since _optString drops it.
+    final type = args['type'] is String ? args['type'] as String : null;
     final a = project.setFields(
       _string(args, 'id'),
       type: type == null || type.isEmpty ? null : type,
@@ -2863,12 +2864,30 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
   }
 
   CallToolResult _arrangeByLinks(Map<String, Object?> args) {
+    final boardId = _string(args, 'board'), frameId = args['frame'] as String?;
     final moved = project.arrangeByLinks(
-      _string(args, 'board'),
-      frameId: args['frame'] as String?,
+      boardId,
+      frameId: frameId,
       gap: (args['gap'] as num?)?.toDouble() ?? 40,
     );
-    return _text(moved == 0 ? 'Already arranged: nothing moved.' : 'Moved $moved node(s).');
+    final b = StringBuffer(moved == 0 ? 'Already arranged: nothing moved.' : 'Moved $moved node(s).');
+    // It orders by the connectors on the board: say so when there are none,
+    // because relations not yet drawn don't count.
+    final board = project.readBoard(boardId);
+    final scope = frameId == null
+        ? null
+        : {
+            for (final n in board.nodes)
+              if (board.framesOf(n).any((f) => f.id == frameId)) n.id,
+          };
+    final linked = board.edges.any((e) => scope == null || scope.contains(e.from) || scope.contains(e.to));
+    if (!linked) {
+      b.write(
+        '\nNo connectors ${scope == null ? 'on this board' : 'touch this frame'}, so the order is by position only: '
+        'draw_relations draws the relations among its cards, then arrange again.',
+      );
+    }
+    return _text(b.toString());
   }
 
   CallToolResult _tagArtifacts(Map<String, Object?> args) {
