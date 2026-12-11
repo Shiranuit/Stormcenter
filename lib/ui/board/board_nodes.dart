@@ -172,18 +172,17 @@ class BoardNodeView extends StatelessWidget {
         return CustomPaint(
           painter: ShapePainter(
             shape: node.shape ?? 'rect',
+            sides: node.sides,
             fill: fill,
             stroke: ink ?? scheme.onSurfaceVariant,
             width: node.strokeWidth ?? 1.6,
           ),
           child: Padding(
-            // Text stays inside the outline: a diamond's middle, a
-            // triangle's lower part.
-            padding: switch (node.shape) {
-              'diamond' => EdgeInsets.symmetric(horizontal: node.w * 0.2, vertical: node.h * 0.2),
-              'triangle' => EdgeInsets.fromLTRB(node.w * 0.24, node.h * 0.42, node.w * 0.24, 8),
-              _ => const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-            },
+            // Text stays inside the outline: a polygon's middle (a
+            // triangle's lower part).
+            padding: node.shape == 'polygon'
+                ? _polygonText(node.sides ?? BoardNode.defaultSides, node.w, node.h)
+                : const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
             child: Center(
               child: _NodeText(
                 text: node.text ?? '',
@@ -789,6 +788,26 @@ const cardTextLimit = 6000;
 /// last drawn in full at that width (see "Fit to content").
 final contentHeights = <String, ({double width, double height})>{};
 final _headerHeights = <String, double>{};
+
+/// Room for words in a polygon of [sides] in a [w] by [h] box: a box,
+/// wider than tall, inside the circle the polygon's sides touch.
+EdgeInsets _polygonText(int sides, double w, double h) {
+  final n = sides.clamp(BoardNode.minSides, BoardNode.maxSides);
+  final xs = [for (var i = 0; i < n; i++) math.cos(-math.pi / 2 + 2 * math.pi * i / n)];
+  final ys = [for (var i = 0; i < n; i++) math.sin(-math.pi / 2 + 2 * math.pi * i / n)];
+  final left = xs.reduce(math.min), right = xs.reduce(math.max);
+  final top = ys.reduce(math.min), bottom = ys.reduce(math.max);
+  // The circle the sides touch, around the polygon's centre.
+  final r = math.cos(math.pi / n);
+  final (hw, hh) = (r * 0.85, r * 0.55);
+  final (sx, sy) = (w / (right - left), h / (bottom - top));
+  return EdgeInsets.fromLTRB(
+    (-hw - left) * sx,
+    (-hh - top) * sy,
+    (right - hw) * sx,
+    math.max(4, (bottom - hh) * sy),
+  );
+}
 
 /// The height of [nodeId]'s card header as last drawn, in board units.
 double? cardHeaderHeight(String nodeId) => _headerHeights[nodeId];

@@ -1932,6 +1932,7 @@ class Project {
         artifact: n.artifact,
         text: n.text,
         shape: n.shape,
+        sides: n.sides,
         color: n.color,
         stroke: n.stroke,
         fontSize: n.fontSize,
@@ -2309,7 +2310,12 @@ class Project {
       }
       if (u.containsKey('fontSize')) node.fontSize = _size(u['fontSize'], 6, 400, 'fontSize');
       if (u.containsKey('strokeWidth')) node.strokeWidth = _size(u['strokeWidth'], 0.5, 40, 'strokeWidth');
-      if (u.containsKey('shape')) node.shape = u['shape'] as String?;
+      if (u.containsKey('shape') || u.containsKey('sides')) {
+        final shape = u.containsKey('shape') ? u['shape'] as String? : node.shape;
+        node
+          ..shape = BoardNode.shapeName(shape)
+          ..sides = BoardNode.shapeSides(shape, (u['sides'] as num?)?.toInt() ?? node.sides);
+      }
       if (u['fit'] == true) {
         final a = artifact(node.artifact ?? '');
         if (a == null || a.kind != ArtifactKind.document) {
@@ -2512,7 +2518,8 @@ class Project {
       s
         ..type = BoardNodeType.frame
         ..text = title.replaceFirst(RegExp(r'^#+\s*'), '').trim()
-        ..shape = null;
+        ..shape = null
+        ..sides = null;
       // A colour only a shape knows (a code) would paint the frame solid.
       if (s.color != null && s.color!.startsWith('#')) s.color = null;
       frames.add(s);

@@ -121,6 +121,9 @@ class Workspace extends ChangeNotifier {
   /// Last viewport of each board this session (pan offset and zoom).
   final boardViews = <String, BoardViewport>{};
 
+  /// The sides of the next polygon drawn on a board: the last chosen.
+  int polygonSides = BoardNode.defaultSides;
+
   /// Bumped on every change, so widgets can cheaply tell the data moved.
   int revision = 0;
 

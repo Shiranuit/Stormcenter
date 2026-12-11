@@ -984,8 +984,9 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
         name: 'place_on_board',
         description:
             'Adds nodes to a whiteboard. A node shows an artifact (give '
-            '"artifact"; boards nest), or is text, a shape (rect, ellipse, '
-            'diamond, triangle), a sticky note or a frame (a titled area; its text is '
+            '"artifact"; boards nest), or is text, a shape (rect, ellipse, or '
+            'polygon with sides 3 to 12: 3 a triangle, 4 a diamond; "triangle" '
+            'and "diamond" are taken too), a sticky note or a frame (a titled area; its text is '
             'the title). Without x/y, nodes are laid out to the right of the '
             'existing content. A node placed in the area of a frame, or given '
             'frame, joins that frame. Without w and h, a document card is '
@@ -1003,7 +1004,8 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
                   ),
                   'artifact': Schema.string(),
                   'text': Schema.string(),
-                  'shape': Schema.string(),
+                  'shape': Schema.string(description: 'rect, ellipse or polygon (triangle and diamond are polygons of 3 and 4 sides).'),
+                  'sides': Schema.int(description: "A polygon's sides, 3 to 12; the usual: 6."),
                   'color': Schema.string(description: 'Fill; "none" draws a shape as an outline only.'),
                   'stroke': Schema.string(description: "A shape's outline or a text's colour."),
                   'fontSize': Schema.num(),
@@ -1217,7 +1219,8 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
                   'stroke': Schema.string(description: "A shape's outline or a text's colour; null: the usual."),
                   'fontSize': Schema.num(description: 'Size of the words, in board units; null: the usual.'),
                   'strokeWidth': Schema.num(description: "A shape's outline thickness; null: the usual."),
-                  'shape': Schema.string(),
+                  'shape': Schema.string(description: 'rect, ellipse or polygon (triangle and diamond are polygons of 3 and 4 sides).'),
+                  'sides': Schema.int(description: "A polygon's sides, 3 to 12; the usual: 6."),
                   'frame': Schema.string(description: 'Frame to put the node in; null takes it out of its frame.'),
                   'fit': Schema.bool(description: 'Size a document card to its text.'),
                 },
@@ -1990,7 +1993,7 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
               ? 'missing artifact ${n.artifact}'
               : _line(a).substring(2);
         }(),
-        BoardNodeType.shape => '${n.shape ?? 'rect'} "${n.text ?? ''}"',
+        BoardNodeType.shape => '${n.shape == 'polygon' ? 'polygon (${n.sides} sides)' : n.shape ?? 'rect'} "${n.text ?? ''}"',
         BoardNodeType.frame => '"${n.text ?? ''}" holding ${(n.members ?? const []).join(', ')}',
         _ => '"${n.text ?? ''}"',
       };
@@ -2064,6 +2067,7 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
             shape: type == BoardNodeType.shape
                 ? (s['shape'] as String? ?? 'rect')
                 : null,
+            sides: (s['sides'] as num?)?.toInt(),
             color: s['color'] as String?,
             stroke: s['stroke'] as String?,
             fontSize: (s['fontSize'] as num?)?.toDouble(),

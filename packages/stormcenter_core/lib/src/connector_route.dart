@@ -5,7 +5,8 @@ import 'board.dart';
 /// The way a connector runs from box [from] to box [to], as a polyline in
 /// the boxes' units: from [from]'s border to [to]'s, through [points].
 /// [fromShape] and [toShape] name the outline drawn in each box (`ellipse`,
-/// `diamond`, `triangle`; anything else is the box itself), so the
+/// `polygon:N` for N sides, or `diamond` and `triangle`, polygons of 4 and
+/// 3; anything else is the box itself, see [Board.outlineOf]), so the
 /// connector stops where the outline is, not at the box around it.
 /// [curved]: a smooth curve (leaving and entering square to the outline
 /// it crosses, or through the points as a Catmull-Rom spline); else
@@ -121,12 +122,32 @@ BoardPoint clipToOutline(Box b, BoardPoint toward, String? shape) {
 /// The corners of polygon outline [shape] in [b], clockwise; null for a
 /// box or an ellipse.
 List<BoardPoint>? _corners(Box b, String? shape) {
-  final (cx, cy) = centreOf(b);
-  return switch (shape) {
-    'diamond' => [(cx, b.top), (b.right, cy), (cx, b.bottom), (b.left, cy)],
-    'triangle' => [(cx, b.top), (b.right, b.bottom), (b.left, b.bottom)],
+  final sides = switch (shape) {
+    'diamond' => 4,
+    'triangle' => 3,
+    final String s when s.startsWith('polygon:') => int.tryParse(s.substring(8)),
     _ => null,
   };
+  return sides == null ? null : polygonCorners(b, sides);
+}
+
+/// The corners of a polygon of [sides] sides drawn in [b], clockwise from
+/// the top middle: a regular polygon stretched to fill [b] (3, a triangle
+/// on its base; 4, a diamond).
+List<BoardPoint> polygonCorners(Box b, int sides) {
+  final n = sides.clamp(BoardNode.minSides, BoardNode.maxSides);
+  final unit = [
+    for (var i = 0; i < n; i++) (math.cos(-math.pi / 2 + 2 * math.pi * i / n), math.sin(-math.pi / 2 + 2 * math.pi * i / n)),
+  ];
+  final xs = unit.map((p) => p.$1), ys = unit.map((p) => p.$2);
+  final left = xs.reduce(math.min), right = xs.reduce(math.max);
+  final top = ys.reduce(math.min), bottom = ys.reduce(math.max);
+  // Rounded off float noise: the top corner is exactly the middle.
+  double lerp(double a, double b, double t) => ((a + (b - a) * t) * 1e9).roundToDouble() / 1e9;
+  return [
+    for (final (x, y) in unit)
+      (lerp(b.left, b.right, (x - left) / (right - left)), lerp(b.top, b.bottom, (y - top) / (bottom - top))),
+  ];
 }
 
 /// The outward direction of outline [shape] in [b] at [p], a point on it.

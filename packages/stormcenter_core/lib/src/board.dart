@@ -45,14 +45,16 @@ class BoardNode {
     this.h = 160,
     this.artifact,
     this.text,
-    this.shape,
+    String? shape,
+    int? sides,
     this.color,
     this.stroke,
     this.fontSize,
     this.strokeWidth,
     this.view,
     this.members,
-  });
+  }) : shape = shapeName(shape),
+       sides = shapeSides(shape, sides);
 
   final String id;
   BoardNodeType type;
@@ -63,8 +65,31 @@ class BoardNode {
   String? artifact;
   String? text;
 
-  /// `rect`, `ellipse`, `diamond`, `triangle` for shape nodes.
+  /// `rect`, `ellipse` or `polygon` for shape nodes.
   String? shape;
+
+  /// A polygon's number of sides ([minSides] to [maxSides]): a regular
+  /// polygon with a corner at the top middle, stretched to fill the box
+  /// (3, a triangle on its base; 4, a diamond). Null for other shapes.
+  int? sides;
+
+  static const minSides = 3;
+  static const maxSides = 12;
+  static const defaultSides = 6;
+
+  /// Shape [name] as kept: `diamond` and `triangle` (older names, still
+  /// taken) are polygons.
+  static String? shapeName(String? name) => name == 'diamond' || name == 'triangle' ? 'polygon' : name;
+
+  /// The sides a shape named [name] has: 4 for a diamond, 3 for a
+  /// triangle, [sides] for a polygon (kept to [minSides]–[maxSides];
+  /// [defaultSides] when missing), null for any other shape.
+  static int? shapeSides(String? name, int? sides) => switch (name) {
+    'diamond' => 4,
+    'triangle' => 3,
+    'polygon' => (sides ?? defaultSides).clamp(minSides, maxSides),
+    _ => null,
+  };
 
   /// The fill of a shape, sticky or card: a colour name ([boardColors]),
   /// `#rrggbb`, or [noFill] (a shape drawn as an outline only). Null: the
@@ -104,6 +129,7 @@ class BoardNode {
     artifact: json['artifact'] as String?,
     text: json['text'] as String?,
     shape: json['shape'] as String?,
+    sides: (json['sides'] as num?)?.toInt(),
     color: json['color'] as String?,
     stroke: json['stroke'] as String?,
     fontSize: (json['fontSize'] as num?)?.toDouble(),
@@ -120,6 +146,7 @@ class BoardNode {
     if (artifact != null) 'artifact': artifact,
     if (text != null) 'text': text,
     if (shape != null) 'shape': shape,
+    if (sides != null) 'sides': sides,
     if (color != null) 'color': color,
     if (stroke != null) 'stroke': stroke,
     if (fontSize != null) 'fontSize': fontSize,
@@ -451,7 +478,11 @@ class Board {
 
   /// The outline drawn in [n]'s box, for connectors to stop at: a shape's
   /// own (`ellipse`, `diamond`, `triangle`, `rect`); null for the box.
-  static String? outlineOf(BoardNode n) => n.type == BoardNodeType.shape ? n.shape ?? 'rect' : null;
+  static String? outlineOf(BoardNode n) => n.type != BoardNodeType.shape
+      ? null
+      : n.shape == 'polygon'
+      ? 'polygon:${n.sides ?? BoardNode.defaultSides}'
+      : n.shape ?? 'rect';
 
   /// Where a node counts as lying: the middle of its top (a card taller
   /// than its frame still lies in it).

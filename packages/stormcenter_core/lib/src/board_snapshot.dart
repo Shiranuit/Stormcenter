@@ -282,11 +282,10 @@ BoardSnapshot renderBoardSnapshot(
       case BoardNodeType.shape:
         final ink = n.stroke ?? n.color;
         final c = _rgb(boardStrokeColors[ink] ?? (ink != null && ink.startsWith('#') ? ink : '#6E6A63'));
-        if (n.shape == 'diamond' || n.shape == 'triangle') {
-          final (cx, cy) = ((x1 + x2) / 2, (y1 + y2) / 2);
-          final pts = n.shape == 'diamond'
-              ? [(cx, y1.toDouble()), (x2.toDouble(), cy), (cx, y2.toDouble()), (x1.toDouble(), cy), (cx, y1.toDouble())]
-              : [(cx, y1.toDouble()), (x2.toDouble(), y2.toDouble()), (x1.toDouble(), y2.toDouble()), (cx, y1.toDouble())];
+        if (n.shape == 'polygon') {
+          final box = (left: x1.toDouble(), top: y1.toDouble(), right: x2.toDouble(), bottom: y2.toDouble());
+          final corners = polygonCorners(box, n.sides ?? BoardNode.defaultSides);
+          final pts = [...corners, corners.first];
           for (var i = 1; i < pts.length; i++) {
             img.drawLine(canvas.image, x1: pts[i - 1].$1.round(), y1: pts[i - 1].$2.round(), x2: pts[i].$1.round(), y2: pts[i].$2.round(), color: c, thickness: 2);
           }

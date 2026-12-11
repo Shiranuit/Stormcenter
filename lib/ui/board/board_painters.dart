@@ -2,7 +2,7 @@ import 'dart:math' as math;
 import 'dart:ui' show PointMode;
 
 import 'package:material_ui/material_ui.dart';
-import 'package:stormcenter_core/stormcenter_core.dart' show routeMiddle;
+import 'package:stormcenter_core/stormcenter_core.dart' show BoardNode, polygonCorners, routeMiddle;
 
 /// Dotted background that moves and scales with the board.
 class GridPainter extends CustomPainter {
@@ -493,7 +493,10 @@ class OverlayPainter extends CustomPainter {
 
 /// Outline of a shape node, painted at world size.
 class ShapePainter extends CustomPainter {
-  ShapePainter({required this.shape, required this.fill, required this.stroke, this.width = 1.6});
+  ShapePainter({required this.shape, required this.fill, required this.stroke, this.width = 1.6, this.sides});
+
+  /// A polygon's sides.
+  final int? sides;
 
   /// The outline's thickness.
   final double width;
@@ -514,17 +517,14 @@ class ShapePainter extends CustomPainter {
       ..strokeWidth = width;
     final path = switch (shape) {
       'ellipse' => Path()..addOval(rect),
-      'diamond' => Path()
-        ..moveTo(rect.center.dx, rect.top)
-        ..lineTo(rect.right, rect.center.dy)
-        ..lineTo(rect.center.dx, rect.bottom)
-        ..lineTo(rect.left, rect.center.dy)
-        ..close(),
-      'triangle' => Path()
-        ..moveTo(rect.center.dx, rect.top)
-        ..lineTo(rect.right, rect.bottom)
-        ..lineTo(rect.left, rect.bottom)
-        ..close(),
+      'polygon' => Path()
+        ..addPolygon([
+          for (final (x, y) in polygonCorners(
+            (left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom),
+            sides ?? BoardNode.defaultSides,
+          ))
+            Offset(x, y),
+        ], true),
       _ => Path()..addRRect(RRect.fromRectAndRadius(rect, const Radius.circular(8))),
     };
     if (fill.a > 0) canvas.drawPath(path, fillPaint);
@@ -533,7 +533,7 @@ class ShapePainter extends CustomPainter {
 
   @override
   bool shouldRepaint(ShapePainter old) =>
-      old.shape != shape || old.fill != fill || old.stroke != stroke || old.width != width;
+      old.shape != shape || old.sides != sides || old.fill != fill || old.stroke != stroke || old.width != width;
 }
 
 /// Adds the dashes of [route] that fall within [view] to [points], as pairs

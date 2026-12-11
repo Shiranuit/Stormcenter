@@ -112,11 +112,13 @@ class _BoardScreenState extends State<BoardScreen> {
                 toolButton(BoardTool.text, Icons.title_rounded, 'Text'),
                 toolButton(BoardTool.rect, Icons.crop_square_rounded, 'Rectangle'),
                 toolButton(BoardTool.ellipse, Icons.circle_outlined, 'Ellipse'),
-                toolButton(BoardTool.diamond, Icons.diamond_outlined, 'Diamond'),
-                toolButton(BoardTool.triangle, Icons.change_history_rounded, 'Triangle'),
+                toolButton(BoardTool.polygon, Icons.hexagon_outlined, 'Polygon: pick its number of sides (3, a triangle; 4, a diamond)'),
+                if (tool == BoardTool.polygon) _SidesStepper(onChanged: () => setState(() {})),
                 const _Sep(),
                 toolButton(BoardTool.line, Icons.horizontal_rule_rounded, 'Line: drag from a shape or card to another, or anywhere'),
                 toolButton(BoardTool.arrow, Icons.arrow_right_alt_rounded, 'Arrow: drag from a shape or card to another, or anywhere'),
+                const _Sep(),
+                toolButton(BoardTool.comment, Icons.add_comment_outlined, 'Comment: click something to comment on it, or the empty board to pin one there'),
               ],
             ),
           ),
@@ -216,6 +218,46 @@ class _Sep extends StatelessWidget {
     margin: const EdgeInsets.symmetric(horizontal: 3),
     color: Theme.of(context).colorScheme.outlineVariant,
   );
+}
+
+/// The sides of the next polygon drawn: − n +.
+class _SidesStepper extends StatelessWidget {
+  const _SidesStepper({required this.onChanged});
+  final VoidCallback onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final ws = WorkspaceScope.read(context);
+    final n = ws.polygonSides;
+    void set(int v) {
+      ws.polygonSides = v.clamp(BoardNode.minSides, BoardNode.maxSides);
+      onChanged();
+    }
+
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        IconButton(
+          tooltip: 'Fewer sides',
+          iconSize: 16,
+          visualDensity: VisualDensity.compact,
+          onPressed: n > BoardNode.minSides ? () => set(n - 1) : null,
+          icon: const Icon(Icons.remove_rounded),
+        ),
+        Tooltip(
+          message: 'Sides of the next polygon',
+          child: Text('$n', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+        ),
+        IconButton(
+          tooltip: 'More sides',
+          iconSize: 16,
+          visualDensity: VisualDensity.compact,
+          onPressed: n < BoardNode.maxSides ? () => set(n + 1) : null,
+          icon: const Icon(Icons.add_rounded),
+        ),
+      ],
+    );
+  }
 }
 
 /// Read-only preview of a board, fitted to its content (used in embeds).
