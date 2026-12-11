@@ -8,6 +8,7 @@ import 'package:path/path.dart' as p;
 import '../app/theme.dart';
 import '../state/workspace.dart';
 import 'style.dart';
+import 'query_field.dart';
 import 'toast.dart';
 import 'web_page.dart' show newWebPageFlow;
 
@@ -148,7 +149,8 @@ class ArtifactSearch extends StatefulWidget {
 }
 
 class _ArtifactSearchState extends State<ArtifactSearch> {
-  late final _query = TextEditingController(
+  late final _query = QueryController(
+    () => WorkspaceScope.read(context).project,
     text: widget.initialQuery.isEmpty ? '' : '${widget.initialQuery} ',
   );
   int _index = 0;
@@ -206,14 +208,10 @@ class _ArtifactSearchState extends State<ArtifactSearch> {
             const SingleActivator(LogicalKeyboardKey.arrowUp): () =>
                 setState(() => _index = (_index - 1).clamp(0, math.max(0, count - 1))),
           },
-          child: TextField(
+          child: QueryField(
             controller: _query,
             autofocus: true,
-            decoration: InputDecoration(
-              hintText: widget.hint,
-              prefixIcon: const Icon(Icons.search_rounded, size: 18),
-              border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
-            ),
+            hint: widget.hint,
             onChanged: (_) => setState(() => _index = 0),
             onSubmitted: (_) {
               if (count > 0) pick(_index);

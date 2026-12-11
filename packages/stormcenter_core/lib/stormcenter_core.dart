@@ -16,5 +16,6 @@ export 'src/markdown.dart';
 export 'src/mermaid.dart';
 export 'src/model.dart';
 export 'src/project.dart';
+export 'src/query_assist.dart';
 export 'src/schema.dart';
 export 'src/template.dart';
