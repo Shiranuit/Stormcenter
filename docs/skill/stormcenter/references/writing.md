@@ -6,10 +6,10 @@ The examples below show the form. Their content is illustrative: take real conte
 
 | Good: the thing itself | Bad: a container or a vague word |
 |---|---|
-| Generated warlords | Villain ideas |
-| Danger grows with distance from the start village | Difficulty |
-| Does an age end with a timeskip? | Timeskip? |
-| Which model drives the long story? | Thoughts on story |
+| Guests see only the boards shared with them | Sharing ideas |
+| Enemies grow tougher the farther you go from home | Difficulty |
+| Does the narrator learn the truth before the midpoint? | Twist? |
+| Which pricing model do we launch with? | Thoughts on pricing |
 
 A card shows the title and the first lines. So the first sentence states the idea, and where it came from goes last.
 
@@ -18,15 +18,15 @@ A card shows the title and the first lines. So the first sentence states the ide
 Create it with `create_artifact`: type `idea`, parent the section folder, plus fields and tags. The type's template supplies the sections if the project has one (`list_templates`). Write the body in this order:
 
 ```
-Any leader with high intelligence and ambition founds a faction that recruits, builds and expands.
+A team can invite guests who see only the boards shared with them, and never take a seat.
 
-Why: the long story needs actors that arise from the world, not scripted villains ([[h6453zdx|The long story: balance and actors]]).
+Why: agencies work with clients who must not see the rest of the workspace ([[<id>|Who shares a workspace]]).
 
-How it plays: a goblin chief with a run of victories gains a title, recruits two tribes and pushes against the nearest seal; when she falls, her lieutenants split the faction and fight over the gap.
+How it works: an owner shares a board with an email address; the guest opens it from the link, can comment, and sees nothing else in the workspace.
 
-Costs: factions need a recruitment and territory model, and a way for players to read their intent from afar.
+Costs: every board needs per-person access checks, and search must leave out what a guest can't see.
 
-Sources: [[x1tffs3d|N: Story that builds itself]].
+Sources: [[<id>|Interviews: three agencies]].
 ```
 
 Then:
@@ -38,8 +38,8 @@ Then:
 
 ```
 ask_question
-  question: "Can a player's settlement grow into a faction, on the demons' side too?"
-  about: 2x7ptjd6                      the document it came from (about_anchor for one block)
+  question: "Can a guest become a member without losing what was shared with them?"
+  about: <idea id>                     the document it came from (about_anchor for one block)
   details: "Why it matters: ...  Options so far: A ..., B ...  What would settle it: ..."
 ```
 
@@ -50,7 +50,7 @@ ask_question
 ## An answer
 
 - `answer_question` with `answer` writes it under `## Answer` in the question and marks it answered. Use `shapes` to link the documents the answer changed or decided.
-- The answer states the answer itself in a sentence or two ("Respawn at the last village; carried loot drops where you died."), then links where it is designed. "See [[Death]]" alone makes every reader take one more hop.
+- The answer states the answer itself in a sentence or two ("Per seat, billed monthly; guests are free."), then links where it is designed. "See [[Pricing]]" alone makes every reader take one more hop.
 - The idea that was chosen becomes `decided` (only on the user's word) and gets a closing line "Shaped by: [[question id|the question]]". Its rivals become `dropped`, each with a line saying why, or `parked` when they may come back.
 - When the answer says it all, no decision document is written: the answered question is the record.
 
