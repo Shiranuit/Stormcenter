@@ -1174,6 +1174,49 @@ Text about beacons.
     expect(project.findProblems()['broken link'], hasLength(1));
   });
 
+  test('find_problems names states kept in tags', () {
+    final a = project.createArtifact(title: 'Old', body: 'x\n', tags: ['decided', 'story']);
+    final b = project.createArtifact(title: 'Done', body: 'x\n', type: 'idea', status: 'decided', tags: ['decided']);
+    final found = {for (final f in project.findProblems()['status in a tag']!) f.artifact.id: f.detail};
+    expect(found[a.id], contains('is a status of idea'));
+    expect(found[b.id], contains('repeats its status'));
+    expect(found.length, 2);
+  });
+
+  test('a shape fits its text as draw_mermaid would size it', () {
+    final board = project.createArtifact(title: 'Board', kind: ArtifactKind.board);
+    final s = project.placeOnBoard(board.id, [
+      BoardNode(
+        id: '',
+        type: BoardNodeType.shape,
+        shape: 'rect',
+        text: 'Cheapest-path search on a 16 m grid',
+        x: 0,
+        y: 0,
+        w: 120,
+        h: 40,
+      ),
+    ]).single;
+    project.updateBoardNodes(board.id, [{'id': s.id, 'fit': true}]);
+    final n = project.readBoard(board.id).node(s.id)!;
+    expect((n.w, n.h), estimateShapeSize('Cheapest-path search on a 16 m grid', 'rect'));
+    expect(n.w, greaterThan(120));
+  });
+
+  test('tidying moves frames apart that sit edge to edge', () {
+    final board = project.createArtifact(title: 'Board', kind: ArtifactKind.board);
+    final cards = project.placeOnBoard(board.id, [
+      BoardNode(id: '', type: BoardNodeType.sticky, x: 0, y: 0, w: 100, h: 100),
+      BoardNode(id: '', type: BoardNodeType.sticky, x: 400, y: 0, w: 100, h: 100),
+    ]);
+    final f1 = project.frameNodes(board.id, [cards[0].id], title: 'A');
+    final f2 = project.frameNodes(board.id, [cards[1].id], title: 'B');
+    project.updateBoardNodes(board.id, [{'id': f2.id, 'x': f1.x + f1.w}]);
+    expect(project.tidyBoard(board.id), greaterThan(0));
+    final b = project.readBoard(board.id);
+    expect(b.node(f2.id)!.x - (b.node(f1.id)!.x + b.node(f1.id)!.w), greaterThanOrEqualTo(40));
+  });
+
   test('tag_artifacts can put tags first, moving them there', () {
     final a = project.createArtifact(title: 'A', tags: ['story', 'magic']);
     expect(project.tagArtifacts([a.id], add: ['magic'], first: true), 1);

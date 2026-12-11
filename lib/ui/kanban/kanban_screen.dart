@@ -22,9 +22,22 @@ const _columnWidth = 290.0;
 /// in from the tree. A column tied to a value (a status, a field's option,
 /// a tag) fills itself with the documents carrying it; dropping a card
 /// there gives it the value.
+/// How much a Kanban's columns scale down to fit [width] (at most 1): as
+/// its preview draws it, and as it is used in place on a whiteboard card,
+/// so double-clicking a card doesn't change its size.
+double kanbanFitScale(Kanban kanban, double width) {
+  const gap = 12.0, pad = 10.0;
+  final natural = kanban.columns.length * (_columnWidth + gap) - gap + 2 * pad;
+  return natural <= 0 || !width.isFinite ? 1.0 : math.min(1.0, width / natural);
+}
+
 class KanbanScreen extends StatelessWidget {
-  const KanbanScreen({super.key, required this.kanbanId});
+  const KanbanScreen({super.key, required this.kanbanId, this.inPlace = false});
   final String kanbanId;
+
+  /// Used in place on a whiteboard card: only the columns, laid out as the
+  /// card's preview (the scope bar stays on the Kanban's own page).
+  final bool inPlace;
 
   @override
   Widget build(BuildContext context) {
@@ -42,9 +55,10 @@ class KanbanScreen extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          _ScopeBar(kanbanId: kanbanId, kanban: kanban),
+          if (!inPlace) _ScopeBar(kanbanId: kanbanId, kanban: kanban),
           Expanded(
             child: _ColumnsScroll(
+              padding: inPlace ? 10 : 14,
               children: [
                 for (final column in kanban.columns)
                   _Column(key: ValueKey(column.id), kanbanId: kanbanId, kanban: kanban, column: column),
@@ -72,8 +86,9 @@ class KanbanScreen extends StatelessWidget {
 /// own controller (a scrollbar without one looks for the primary scroll
 /// controller, which a sideways list doesn't use).
 class _ColumnsScroll extends StatefulWidget {
-  const _ColumnsScroll({required this.children});
+  const _ColumnsScroll({required this.children, this.padding = 14});
   final List<Widget> children;
+  final double padding;
 
   @override
   State<_ColumnsScroll> createState() => _ColumnsScrollState();
@@ -94,7 +109,7 @@ class _ColumnsScrollState extends State<_ColumnsScroll> {
     child: ListView(
       controller: _scroll,
       scrollDirection: Axis.horizontal,
-      padding: const EdgeInsets.all(14),
+      padding: EdgeInsets.all(widget.padding),
       children: widget.children,
     ),
   );
@@ -912,7 +927,7 @@ class KanbanPreview extends StatelessWidget {
       builder: (context, constraints) {
         final bounded = constraints.hasBoundedHeight;
         // Narrower than the page's columns: everything scales down alike.
-        final scale = constraints.hasBoundedWidth ? math.min(1.0, constraints.maxWidth / natural) : 1.0;
+        final scale = constraints.hasBoundedWidth ? kanbanFitScale(kanban, constraints.maxWidth) : 1.0;
         Widget column(KanbanColumn c) {
           final cards = [for (final id in c.cards) ?ws.project.artifact(id)];
           return Container(

@@ -590,9 +590,35 @@ class _ArtifactCard extends StatelessWidget {
           ),
         );
       case ArtifactKind.kanban:
-        // Double-clicked, worked in place (as a nested board is).
+        // Double-clicked, worked in place (as a nested board is), at the
+        // scale its preview has: zooming the board is how it gets bigger.
         body = nestedFocused
-            ? KanbanScreen(key: ValueKey('kanban-${node.id}'), kanbanId: a.id)
+            ? Padding(
+                padding: const EdgeInsets.all(4),
+                child: LayoutBuilder(
+                  builder: (context, constraints) {
+                    final screen = KanbanScreen(key: ValueKey('kanban-${node.id}'), kanbanId: a.id, inPlace: true);
+                    final Kanban kanban;
+                    try {
+                      kanban = ws.project.readKanban(a.id);
+                    } on ProjectException {
+                      return screen;
+                    }
+                    final scale = kanbanFitScale(kanban, constraints.maxWidth);
+                    if (scale >= 1) return screen;
+                    return ClipRect(
+                      child: OverflowBox(
+                        alignment: Alignment.topLeft,
+                        minWidth: constraints.maxWidth / scale,
+                        maxWidth: constraints.maxWidth / scale,
+                        minHeight: constraints.maxHeight / scale,
+                        maxHeight: constraints.maxHeight / scale,
+                        child: Transform.scale(scale: scale, alignment: Alignment.topLeft, child: screen),
+                      ),
+                    );
+                  },
+                ),
+              )
             : Padding(padding: const EdgeInsets.all(4), child: KanbanPreview(kanbanId: a.id, maxCards: 6));
       case ArtifactKind.folder:
         final inside = ws.project.children(a.id);

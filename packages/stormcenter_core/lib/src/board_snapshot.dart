@@ -119,6 +119,7 @@ BoardSnapshot renderBoardSnapshot(
   int maxHeight = 2000,
   bool ids = true,
 }) {
+  _addMissingGlyphs();
   final board = project.readBoard(boardId);
   Box? bounds(Iterable<BoardNode> nodes) {
     Box? b;
@@ -386,6 +387,39 @@ String _darken(String hex) {
 }
 
 /// [s] in the characters the bitmap font has.
+/// The bundled fonts have no "<" or ">": without them "a >= b" would read
+/// "a = b". Draws them in, once, in the style of their "=".
+void _addMissingGlyphs() {
+  const less = ['      #', '    ## ', '  ##   ', '##     ', '  ##   ', '    ## ', '      #'];
+  for (final (font, scale) in [(img.arial14, 1), (img.arial24, 2)]) {
+    final equals = font.characters['='.codeUnitAt(0)];
+    if (equals == null) continue;
+    for (final (char, mirror) in [('<', false), ('>', true)]) {
+      final code = char.codeUnitAt(0);
+      if (font.characters.containsKey(code)) continue;
+      final size = 7 * scale;
+      final glyph = img.BitmapFontCharacter(
+        code,
+        size,
+        size,
+        equals.xOffset,
+        equals.yOffset - scale,
+        equals.xAdvance,
+        0,
+        15,
+      );
+      for (var y = 0; y < size; y++) {
+        for (var x = 0; x < size; x++) {
+          final col = mirror ? 6 - x ~/ scale : x ~/ scale;
+          final on = less[y ~/ scale][col] == '#';
+          glyph.image.setPixelRgba(x, y, 255, 255, 255, on ? 255 : 0);
+        }
+      }
+      font.characters[code] = glyph;
+    }
+  }
+}
+
 String _ascii(String s) => s
     .replaceAll(RegExp('[‘’]'), "'")
     .replaceAll(RegExp('[“”]'), '"')

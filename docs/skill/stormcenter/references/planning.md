@@ -4,7 +4,7 @@ Tracking works best in **tied columns**: a column shows every document carrying 
 
 ## Setting up (once, after the user agrees)
 
-1. **Milestones.** Look for an existing field first: a phase, a release or a build-plan step (`list_fields`) is the milestone field, so don't add a second. Otherwise ask the user for the milestones and run:
+1. **Milestones.** Look for an existing field first: a phase, a release or a build-plan step (`list_fields`) is the milestone field, so don't add a second. When the milestones exist only in a document (a build plan listing phases A to H), define the field from that document's own phases, and set each document's value from what the plan links or names. Otherwise ask the user for the milestones and run:
    ```
    define_field key: milestone, kind: choice, on_cards: true, types: [idea, question]
      options: [{value: m1-prototype, description: "Walk the world, one biome"}, {value: m2-slice, description: ...}]
