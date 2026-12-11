@@ -108,10 +108,16 @@ class BoardNodeView extends StatelessWidget {
     required this.onExitNested,
     this.blockHandles = false,
     this.onBlockPointerDown,
+    this.pixels = 0,
   });
 
   /// Show a drag handle beside each block of a document card.
   final bool blockHandles;
+
+  /// Screen pixels one board unit takes (in steps, see [pixelStep]):
+  /// pictures, PDF pages and nested boards in a card are drawn that sharp.
+  /// 0: as the device draws.
+  final double pixels;
 
   /// A font size that reads on screen at the current zoom, from
   /// [readableSize].
@@ -141,7 +147,7 @@ class BoardNodeView extends StatelessWidget {
       case BoardNodeType.artifact:
         return _ArtifactCard(node: node, detail: detail, readable: readable, depth: depth, ancestors: ancestors,
             nestedFocused: nestedFocused, onNestedViewChanged: onNestedViewChanged, onExitNested: onExitNested,
-            blockHandles: blockHandles, onBlockPointerDown: onBlockPointerDown);
+            blockHandles: blockHandles, onBlockPointerDown: onBlockPointerDown, pixels: pixels);
       case BoardNodeType.sticky:
         final color = namedColor(node.color) ?? stickyColors['yellow']!;
         return Container(
@@ -380,10 +386,12 @@ class _ArtifactCard extends StatelessWidget {
     required this.onExitNested,
     this.blockHandles = false,
     this.onBlockPointerDown,
+    this.pixels = 0,
   });
 
   final BoardNode node;
   final CardDetail detail;
+  final double pixels;
   final double readable;
   final int depth;
   final Set<String> ancestors;
@@ -559,7 +567,7 @@ class _ArtifactCard extends StatelessWidget {
       case ArtifactKind.image:
         final file = a.file == null ? null : File(p.join(ws.project.root, a.file!));
         body = file != null && file.existsSync()
-            ? Image.file(file, fit: BoxFit.cover, width: double.infinity)
+            ? ScreenImage(file, fit: BoxFit.cover, width: double.infinity)
             : Center(child: Icon(Icons.broken_image_outlined, color: scheme.outline));
       case ArtifactKind.document:
         // Clipped to the card; when the text does not all fit (the card is
@@ -659,7 +667,7 @@ class _ArtifactCard extends StatelessWidget {
         children: [
           measuredHeader,
           if (a.kind != ArtifactKind.document) const Divider(height: 1),
-          Expanded(child: ClipRect(child: body)),
+          Expanded(child: ClipRect(child: pixels > 0 ? AtPixelRatio(pixels: pixels, child: body) : body)),
         ],
       ),
     );

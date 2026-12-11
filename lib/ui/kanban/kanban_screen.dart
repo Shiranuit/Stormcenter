@@ -737,7 +737,7 @@ class _Card extends StatelessWidget {
     final file = artifact.file == null ? null : p.join(ws.project.root, artifact.file!);
     final exists = file != null && File(file).existsSync();
     final Widget? view = switch (artifact.kind) {
-      ArtifactKind.image when exists => Image.file(File(file), fit: BoxFit.cover, width: double.infinity, height: 140),
+      ArtifactKind.image when exists => ScreenImage(File(file), fit: BoxFit.cover, width: double.infinity, height: 140),
       ArtifactKind.pdf when exists => SizedBox(height: 160, child: PdfThumbnail(path: file)),
       ArtifactKind.video when exists => SizedBox(height: 150, child: MediaPlayer(path: file, audioOnly: false, controls: false)),
       ArtifactKind.audio when exists => MediaPlayer(path: file, audioOnly: true),

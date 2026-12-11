@@ -226,7 +226,7 @@ class _DocumentViewState extends State<DocumentView> {
             borderRadius: BorderRadius.circular(8),
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxHeight: 560),
-              child: Image.file(file, fit: BoxFit.contain, alignment: Alignment.centerLeft),
+              child: ScreenImage(file, alignment: Alignment.centerLeft),
             ),
           ),
         );

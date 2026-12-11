@@ -1212,7 +1212,7 @@ class EmbeddedBody extends StatelessWidget {
       children.add(
         ConstrainedBox(
           constraints: const BoxConstraints(maxHeight: 320),
-          child: Image.file(File(p.join(ws.project.root, artifact.file!)), fit: BoxFit.contain),
+          child: ScreenImage(File(p.join(ws.project.root, artifact.file!))),
         ),
       );
     }

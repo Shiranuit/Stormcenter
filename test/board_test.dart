@@ -504,6 +504,34 @@ void main() {
     expect(origin, isNotNull);
   });
 
+  testWidgets('a picture on the board is decoded as big as it shows, in steps', (tester) async {
+    final file = File(p.join(dir.path, 'big.png'))..writeAsBytesSync([137, 80, 78, 71]);
+    final pic = project.importFile(file.path, parent: board.parent);
+    project.placeOnBoard(board.id, [
+      BoardNode(id: '', type: BoardNodeType.artifact, artifact: pic.id, x: 100, y: 400, w: 600, h: 400),
+    ]);
+    await pumpBoard(tester);
+    int? decoded() {
+      final image = tester.widget<Image>(
+        find.descendant(of: find.byType(BoardCanvas), matching: find.byType(Image)).first,
+      );
+      return (image.image as ResizeImage).width;
+    }
+
+    // 600 units at 100%, a pixel each: decoded 1024 across (the step up).
+    expect(decoded(), 1024);
+    final canvas = tester.state<BoardCanvasState>(find.byType(BoardCanvas).first);
+    canvas.zoomBy(0.25);
+    await tester.pump();
+    expect(decoded(), 256, reason: 'a quarter as wide on screen');
+    // A sharper screen takes more pixels.
+    tester.view
+      ..devicePixelRatio = 2
+      ..physicalSize = const Size(3200, 2000);
+    await tester.pump();
+    expect(decoded(), 512);
+  });
+
   test('pictures are told apart by their first bytes', () {
     expect(pictureExtension(Uint8List.fromList([0xFF, 0xD8, 0xFF, 0xE0])), '.jpg');
     expect(pictureExtension(Uint8List.fromList([0x47, 0x49, 0x46, 0x38])), '.gif');
