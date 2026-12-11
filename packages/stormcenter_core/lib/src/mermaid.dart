@@ -11,7 +11,7 @@ class MermaidNode {
   /// Its words; null: its id.
   String? label;
 
-  /// A board shape: `rect`, `ellipse`, `diamond` or `triangle`.
+  /// A board shape: `rect`, `ellipse`, `diamond`, `triangle` or `hexagon`.
   String shape;
 
   /// Drawn as a circle (width and height alike).
@@ -314,12 +314,12 @@ class MermaidChart {
   static const _shapes = [
     ('(((', ')))', 'circle'),
     ('((', '))', 'circle'),
-    ('([', '])', 'rect'),
+    ('([', '])', 'ellipse'),
     ('[[', ']]', 'rect'),
     ('[(', ')]', 'rect'),
     ('[/', null, 'rect'),
     ('[\\', null, 'rect'),
-    ('{{', '}}', 'rect'),
+    ('{{', '}}', 'hexagon'),
     ('[', ']', 'rect'),
     ('(', ')', 'rect'),
     ('{', '}', 'diamond'),
@@ -381,7 +381,8 @@ class MermaidChart {
     'circle' || 'circ' || 'dbl-circ' || 'double-circle' || 'sm-circ' || 'small-circle' || 'fr-circ' => 'circle',
     'diam' || 'diamond' || 'decision' || 'question' => 'diamond',
     'tri' || 'triangle' || 'extract' => 'triangle',
-    'stadium' || 'pill' || 'terminal' => 'rect',
+    'stadium' || 'pill' || 'terminal' => 'ellipse',
+    'hex' || 'hexagon' || 'prepare' => 'hexagon',
     _ => 'rect',
   };
 
@@ -568,6 +569,8 @@ class MermaidChart {
       case 'ellipse':
         w *= 1.2;
         h *= 1.25;
+      case 'hexagon':
+        w *= 1.25;
     }
     if (n.round) w = h = math.max(w, h);
     return (w.roundToDouble(), h.roundToDouble());
@@ -670,7 +673,9 @@ class MermaidChart {
         BoardNode(
           id: 'n:${n.id}',
           type: BoardNodeType.shape,
-          shape: n.shape,
+          // A hexagon is the board's polygon of six sides.
+          shape: n.shape == 'hexagon' ? 'polygon' : n.shape,
+          sides: n.shape == 'hexagon' ? 6 : null,
           text: n.text,
           color: n.fill,
           stroke: n.stroke,
