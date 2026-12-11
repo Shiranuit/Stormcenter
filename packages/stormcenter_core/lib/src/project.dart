@@ -1821,6 +1821,9 @@ class Project {
         text: n.text,
         shape: n.shape,
         color: n.color,
+        stroke: n.stroke,
+        fontSize: n.fontSize,
+        strokeWidth: n.strokeWidth,
         view: n.view,
         members: n.type == BoardNodeType.frame ? [...?n.members] : null,
       );
@@ -1848,6 +1851,76 @@ class Project {
     board.regroup([for (final n in placed) n.id]);
     writeBoard(boardId, board);
     return placed;
+  }
+
+  /// Pastes [nodes] and [edges] (copied from a board, this one or another,
+  /// as [BoardClip] holds them) onto board [boardId], moved by [dx], [dy]:
+  /// each gets a new id, frames keep what they held, connectors keep their
+  /// ends. A card whose artifact this project lacks is left out, with what
+  /// joins it. A connector keeps its relation when the relation joins the
+  /// two cards and isn't drawn on this board yet; else it stays a plain
+  /// connector. What lands on a frame joins it. Returns what was added.
+  ({List<BoardNode> nodes, List<BoardEdge> edges}) pasteOnBoard(
+    String boardId,
+    List<BoardNode> nodes,
+    List<BoardEdge> edges, {
+    double dx = 0,
+    double dy = 0,
+  }) {
+    final board = readBoard(boardId);
+    final taken = {for (final n in board.nodes) n.id};
+    final ids = <String, String>{};
+    final added = <BoardNode>[];
+    for (final n in nodes) {
+      if (n.type == BoardNodeType.artifact && (n.artifact == null || n.artifact == boardId || artifact(n.artifact!) == null)) {
+        continue;
+      }
+      final copy = BoardNode.fromJson(n.toJson())
+        ..x = n.x + dx
+        ..y = n.y + dy;
+      final id = _freshKey(taken, 'n');
+      taken.add(id);
+      ids[n.id] = id;
+      added.add(BoardNode.fromJson({...copy.toJson(), 'id': id}));
+    }
+    for (final n in added) {
+      if (n.type == BoardNodeType.frame) n.members = [for (final m in n.members ?? const <String>[]) ?ids[m]];
+    }
+    final drawn = {for (final e in board.edges) ?e.relation};
+    final edgeIds = {for (final e in board.edges) e.id};
+    final addedEdges = <BoardEdge>[];
+    BoardPoint? shift(BoardPoint? p) => p == null ? null : (p.$1 + dx, p.$2 + dy);
+    for (final e in edges) {
+      final from = e.from.isEmpty ? '' : ids[e.from];
+      final to = e.to.isEmpty ? '' : ids[e.to];
+      if (from == null || to == null) continue;
+      if ((from.isEmpty && e.fromAt == null) || (to.isEmpty && e.toAt == null)) continue;
+      final copy = BoardEdge.fromJson(e.toJson())
+        ..from = from
+        ..to = to
+        ..fromAt = shift(e.fromAt)
+        ..toAt = shift(e.toAt)
+        ..points = [for (final p in e.points) shift(p)!];
+      final r = e.relation == null ? null : relation(e.relation!);
+      final a = added.where((n) => n.id == from).firstOrNull?.artifact;
+      final b = added.where((n) => n.id == to).firstOrNull?.artifact;
+      final joins = r != null && {r.from.artifact, r.to.artifact}.containsAll({a, b});
+      if (!joins || drawn.contains(r.id)) copy.relation = null;
+      if (copy.relation != null) drawn.add(copy.relation!);
+      final id = _freshKey(edgeIds, 'e');
+      edgeIds.add(id);
+      addedEdges.add(BoardEdge.fromJson({...copy.toJson(), 'id': id}));
+    }
+    // Frames go under the rest.
+    board.nodes
+      ..insertAll(0, added.where((n) => n.type == BoardNodeType.frame))
+      ..addAll(added.where((n) => n.type != BoardNodeType.frame));
+    board.edges.addAll(addedEdges);
+    // What lands on a frame joins it (what a pasted frame holds stays in it).
+    final held = {for (final n in added) ...?n.members};
+    board.regroup([for (final n in added) if (!held.contains(n.id)) n.id]);
+    writeBoard(boardId, board);
+    return (nodes: added, edges: addedEdges);
   }
 
   /// Draws a connector. Between two artifact nodes it also creates a relation

@@ -1741,6 +1741,51 @@ Intro to places.
       }
     });
 
+    test('a copied part of a board pastes onto another, with new ids', () {
+      final shape = project.placeOnBoard(board.id, [
+        BoardNode(id: '', type: BoardNodeType.shape, shape: 'ellipse', stroke: 'blue', x: 0, y: 400, w: 200, h: 100),
+      ]).single;
+      final line = project.drawLine(board.id, from: shape.id, toAt: (500, 600));
+      final frame = project.frameNodes(board.id, [ids[0], shape.id], title: 'Pair');
+      final b = project.readBoard(board.id);
+      // The frame brings what it holds and the connectors among them.
+      final clip = BoardClip.decode(BoardClip.of(b, [frame.id]).encode())!;
+      expect({for (final n in clip.nodes) n.id}, {frame.id, ids[0], shape.id});
+      expect({for (final e in clip.edges) e.id}, {line.id}, reason: 'the A-B connector leaves the clip');
+      expect(clip.bounds, isNotNull);
+
+      final other = project.createArtifact(title: 'Other', kind: ArtifactKind.board);
+      final pasted = project.pasteOnBoard(other.id, clip.nodes, clip.edges, dx: 1000, dy: 0);
+      final o = project.readBoard(other.id);
+      expect(o.nodes, hasLength(3));
+      final f = o.nodes.firstWhere((n) => n.type == BoardNodeType.frame);
+      expect(f.members!.toSet(), {for (final n in pasted.nodes) if (n.type != BoardNodeType.frame) n.id});
+      expect(o.nodes.firstWhere((n) => n.type == BoardNodeType.shape).stroke, 'blue');
+      final l = o.edges.single;
+      expect(l.isLine, isTrue);
+      expect(l.toAt, (1500.0, 600.0));
+      expect(o.nodes.map((n) => n.id).toSet().intersection(b.nodes.map((n) => n.id).toSet()), isEmpty);
+    });
+
+    test('a pasted connector keeps its relation once per board', () {
+      final b = project.readBoard(board.id);
+      final clip = BoardClip.of(b, ids);
+      expect(clip.edges.single.relation, isNotNull);
+      // On another board, the relation is drawn there.
+      final other = project.createArtifact(title: 'Other', kind: ArtifactKind.board);
+      final there = project.pasteOnBoard(other.id, clip.nodes, clip.edges);
+      expect(there.edges.single.relation, clip.edges.single.relation);
+      // On the same board it already is: the copy is a plain connector.
+      final here = project.pasteOnBoard(board.id, clip.nodes, clip.edges, dx: 0, dy: 400);
+      expect(here.edges.single.relation, isNull);
+      // A card whose document this project lacks is left out, with its connectors.
+      final stray = BoardNode(id: 'x', type: BoardNodeType.artifact, artifact: 'nope0000', x: 0, y: 0);
+      final none = project.pasteOnBoard(other.id, [stray], [BoardEdge(id: 'y', from: 'x', to: clip.nodes.first.id)]);
+      expect(none.nodes, isEmpty);
+      expect(none.edges, isEmpty);
+      expect(BoardClip.decode('just some text'), isNull);
+    });
+
     test('take a colour, a style and bends, checked', () {
       project.updateBoardEdges(board.id, [
         {

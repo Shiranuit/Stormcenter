@@ -256,6 +256,39 @@ void main() {
     expect(saved().edges.singleWhere((e) => e.id == line.id).isLine, isTrue);
   });
 
+  testWidgets('Ctrl+C and Ctrl+V copy a card where the mouse is; Ctrl+D duplicates', (tester) async {
+    final origin = await pumpBoard(tester);
+    await tester.tapAt(origin + const Offset(200, 150));
+    await tester.pumpAndSettle();
+    Future<void> ctrl(LogicalKeyboardKey key) async {
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(key);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      // Reading the clipboard takes a real moment.
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+      await tester.pumpAndSettle();
+    }
+
+    await ctrl(LogicalKeyboardKey.keyC);
+    expect(ws.boardClip, isNotNull, reason: 'copied');
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    addTearDown(mouse.removePointer);
+    await mouse.addPointer(location: origin + const Offset(800, 600));
+    await mouse.moveTo(origin + const Offset(800, 601));
+    await tester.pump();
+    await ctrl(LogicalKeyboardKey.keyV);
+    final cards = saved().nodes.where((n) => n.artifact == a.id).toList();
+    expect(cards, hasLength(2));
+    expect((cards.last.x + cards.last.w / 2, cards.last.y + cards.last.h / 2), (800.0, 601.0));
+    expect(ws.undoLabel, 'Paste');
+
+    // The pasted card is selected: Ctrl+D puts a copy beside it.
+    await ctrl(LogicalKeyboardKey.keyD);
+    final three = saved().nodes.where((n) => n.artifact == a.id).toList();
+    expect(three, hasLength(3));
+    expect((three.last.x - cards.last.x, three.last.y - cards.last.y), (40.0, 40.0));
+  });
+
   testWidgets('dragging a node moves it', (tester) async {
     final origin = await pumpBoard(tester);
     await tester.dragFrom(origin + const Offset(200, 150), const Offset(60, 40));
