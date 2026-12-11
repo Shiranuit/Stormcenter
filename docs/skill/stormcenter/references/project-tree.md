@@ -34,7 +34,7 @@ Sections are the areas of the subject, so they depend on the project:
 - **Sections are folders one level under the root**, each named with a topic noun. Write in each folder's body what belongs in it (`update_artifact` with body), since that text helps decide where new documents go.
 - **Use a subfolder only when a section passes about 25 documents** and splits cleanly in two or three. Keep the tree three levels deep at most. A deep tree hides things; search and boards find them better.
 - **These are never folder names:** a status ("Done", "Decided", "Ideas", "To sort"), a priority, a person, a date, or "Misc". Each of those is a status, a field, a tag or a Kanban column.
-- **Questions live beside what they are about.** `ask_question` with `about` files them there, so there is no "Questions" folder. The Questions Kanban gathers them all. If the project already keeps a Questions folder in each section, follow it: `parent: "Questions"` with `about` files each question in the Questions folder nearest its document.
+- **Questions live beside what they are about.** `create_artifact` with `about` files them there, so there is no "Questions" folder. The Questions Kanban gathers them all. If the project already keeps a Questions folder in each section, follow it: `parent: "Questions"` with `about` files each question in the Questions folder nearest its document (a path such as `Combat/Questions` works too).
 - **Boards and Kanbans live in the folder of their scope:** the map and the project Kanbans at the root, a section tracker and its topic boards in the section.
 - **Raw sources stay raw, in a "Sources" folder**, with their own type: interviews, research notes, meeting transcripts, reports, notes the user pasted. Once their ideas have been drawn out into documents, the work goes on in those documents and on the boards, and the sources aren't updated again: they are the record of where the ideas came from. So they stay off every whiteboard (no Sources board, no Sources frame on the map) and out of other documents' bodies (no embeds). Documents cite them in a closing "Sources:" line, as links. Put a source on a board or in a document only when the user asks for it.
 - **Keep sources; don't call one processed until it is.** A source often holds more ideas than ever became documents, and once it is gone nobody can tell what was left behind. So never delete a source, and before treating one as done, check its named ideas against the project (`search` or `grep` each). Write a document for each idea worth keeping, and list the rest in the source's own body under "Not taken up", so the gap is visible.
@@ -46,6 +46,26 @@ Sections are the areas of the subject, so they depend on the project:
 3. Move with `move_artifact`: relations, comments and board placements follow the document.
 4. When a document mixes several ideas, `promote` each section into its own document instead of copying text. It leaves an embed behind, and comments on the moved blocks follow.
 5. Update the section trackers' scope and the map's frames to match, and any overview document the project has.
+
+## Templates and workflows
+
+A project's schema can carry what would otherwise be repeated in every document: a template gives a kind of document its sections, and a type's transitions say how its status may move. Set both up once, when a project starts or after an import, and agree them with the user first.
+
+**Templates.** When documents of one type share sections, make them a template rather than retyping them:
+
+1. Read a few good documents of the type and list the sections they share (for an idea: **Why:**, **How it works:**, **Costs:**, **Sources:**; for a question: why it matters, the options so far, what would settle it).
+2. `define_template` with that type, the sections as its body (each with a line saying what goes there), and `default: true`. From then on `create_artifact` starts every document of the type from it, questions included, and so does the app's New for the user.
+3. `apply_template` brings older documents in line: it appends the sections they lack and changes nothing they have. Moving existing text into the new sections is a separate `edit_body`.
+4. When writing a document from a template, fill its sections in place. Don't add a second set of sections in other words, and delete a section's placeholder line once it is written.
+
+Keep a template to the sections every document of its kind needs. A section that is usually empty doesn't belong in it.
+
+**Workflows.** A type without transitions shows "any move" in the app: its status can jump anywhere, so a tentative idea can become decided without anyone deciding it. Give each type the moves it really has:
+
+1. `list_fields` shows each type's statuses and moves.
+2. Propose the moves to the user, each with when it applies. For example, for an idea: proposal → favoured → decided, any status → parked or dropped, parked → proposal. For a source: to process → partly processed → processed.
+3. `define_type` with the same statuses (each with a `description` of when it applies) and `transitions`: each with `from`, `to` and a `label` naming the action ("Favour", "Decide", "Park"). Keep `requires: answer` where a move needs a written answer.
+4. From then on, change a status only with `set_fields` (or by moving a card on a tied Kanban column). A move the type doesn't allow is refused, with the moves that are open. Take one of them, or ask the user whether the workflow should change. Never retype a document to get around a move.
 
 ## Statuses held in tags
 

@@ -58,7 +58,7 @@ A good Stormcenter project is one you can think with: distinct ideas, each in it
   2. Why: the goal or problem it serves, linked to the document that states it.
   3. How it works or plays: a concrete example or scenario, with numbers when they matter.
   4. Consequences and costs: what it changes elsewhere, what it makes harder.
-  5. Open points: each becomes a question with ask_question, not a bullet left in the text.
+  5. Open points: each becomes a question (create_artifact with about), not a bullet left in the text.
 - Where it came from (the sources, who decided it) goes in closing lines at the end, never in the first sentence: cards show the first lines.
 - When the project has a template for the type (list_templates), the document follows it: create_artifact applies the type's default, and apply_template brings an older one in line.
 - Put it in the folder of its topic. If the user's document already holds the idea in a section, promote that section rather than copying it.
@@ -69,7 +69,7 @@ A good Stormcenter project is one you can think with: distinct ideas, each in it
 - When an idea conflicts with an existing document, link it contradicts and ask a question about the conflict.
 
 ## 5. Converge through a question
-- A choice between alternatives is a question: ask it ("Which parry model fits the stamina economy?") about the source idea, and put the comparison in its details: what each alternative is best at, what it costs, what it depends on, linking each one. The comparison then lives in one place, not inside one of the rivals.
+- A choice between alternatives is a question: ask it ("Which parry model fits the stamina economy?") about the source idea, and put the comparison in its body: what each alternative is best at, what it costs, what it depends on, linking each one. The comparison then lives in one place, not inside one of the rivals.
 - The choice is recorded by answering that question, with shapes linking the chosen idea, and setting that idea's status to decided and the others' to dropped (or parked), with set_fields. The decided idea ends with a "Shaped by:" line linking the question.
 - When the decision would only repeat the answer, no decision document is written: the answered question is the record.
 
@@ -123,7 +123,7 @@ Every document can say what it is (its type), where it stands (its status) and a
 
 ## Types and statuses
 - Built-in types:
-  - question: open, leaning (a tentative answer, written under ## Leaning; still open), answered (the answer is written under ## Answer). Made by ask_question; answered by answer_question.
+  - question: open, leaning (a tentative answer, written under ## Leaning; still open), answered (the answer is written under ## Answer). Made by create_artifact with about; answered by writing the answer, then set_fields status answered.
   - idea: proposal, favoured (preferred so far), decided (settled by the user), parked (deferred on purpose), dropped (rejected, kept as history; its title is struck through, and a line in it says why).
 - A document without a type is a plain note. Give ideas the type idea; a document that only lists candidates or holds source material suits a type the project defines for it.
 - A status changes only by its type's transitions: set_fields with status. The reply lists the moves open next. A question can't become answered before its answer is written (or it is linked to what it shaped).
@@ -142,7 +142,7 @@ const _templates = '''
 A template is the skeleton of a kind of document: its type and starting status, its tags and field values, and its body, usually the ## sections every such document should have. Documents of one kind that share sections are easy to read, compare and keep complete.
 
 - list_templates shows them with their sections; read_template one in full.
-- create_artifact with template starts a document from it: everything not given comes from the template (a body given replaces the template's). A type's default template applies when no template is named, ask_question included.
+- create_artifact with template starts a document from it: everything not given comes from the template (a body given replaces the template's). A type's default template applies when no template is named, questions included.
 - define_template adds or replaces one. Its body holds the ## sections, each with a line saying what goes there, which the writer replaces. Keep a template to the sections every document of its kind needs: a section that is often left empty doesn't belong in it.
 - apply_template brings an existing document in line: type if it has none, tags, unset fields, and the missing sections appended at the end, each with the template's line under it. It never changes or removes what the document has, so moving existing text into the new sections is a separate edit (edit_body).
 - When a template changes, documents made from it don't: apply_template brings them in line.''';
@@ -170,8 +170,8 @@ Three kinds of connection, each for its own purpose.
   - A alternative-to B: A and B are rival answers to the same need.
   - A example-of B: A is a concrete instance of the general idea B.
   - A highlights B: A draws attention to something in B (often a block).
-  - A questions B: A is a question about B. Created by ask_question; do not create it by hand.
-  - A shapes B: the answer of question A shaped document B (the decision it led to, or the idea it changed). Created by answer_question with shapes.
+  - A questions B: A is a question about B. Made by create_artifact with about; do not create it by hand.
+  - A shapes B: the answer of question A shaped document B (the decision it led to, or the idea it changed). Made with link, type shapes, when the question is answered.
   - A related B: a connection with no more precise meaning. Use it last.
 - Add a note when the reason for the relation is not obvious.''';
 
@@ -181,20 +181,21 @@ const _questions = '''
 Open points are first-class: never leave a question buried in prose or a "TODO" bullet. Each becomes its own document so it can be listed, answered, placed on boards and tracked.
 
 ## Asking
-- Use ask_question, always:
-  - question: the title, phrased as a real question ending with "?". Make it specific and decision-shaped: "Should a perfect parry refund stamina?", not "Stamina?" or "Thoughts on parrying".
+- Use create_artifact with about, always (the type is question then):
+  - title: the question, phrased as a real question ending with "?". Make it specific and decision-shaped: "Should a perfect parry refund stamina?", not "Stamina?" or "Thoughts on parrying".
   - about: the id of the document the question was raised from or is about, and about_anchor when it concerns one block. This is essential: the question is linked to its origin (relation question --questions--> document), shows on that document's page under QUESTIONS, and is filed in that document's folder. A question without about is only right when it truly concerns nothing in particular.
-  - details: why it matters, the options considered so far, and what would settle it. This is the start of the question's own document.
-- Never create a question by giving an ordinary document the type question, or by writing a document titled with a question: it would have no link to its origin.
+  - body: why it matters, the options considered so far, and what would settle it. This is the start of the question's own document. The question type's default template, if the project has one, fills in what isn't given, like for any document.
+  - parent: by default the folder of the document it is about. A project that keeps a Questions folder per section: parent "Questions" files it in the one nearest that document. A path of titles works too (Combat/Questions).
+- Never create a question without about (type question alone), or by writing a document titled with a question: it would have no link to its origin.
 - One question per document. If a question has parts, ask them separately and link them depends-on where one needs the other.
 
 ## Answering
 - The answer belongs in the question's own document, below its details. The question document is the record of the discussion and its outcome; do not create a separate "answer" document.
-- answer_question with answer writes the answer into the question document (under ## Answer) and moves it to status answered. If you already wrote the answer into its body with edit_body, call answer_question without answer to mark it.
-- When the answer leads to a decision, or changes an idea, that document holds the design and the question holds the answer that led there. answer_question with shapes links them (question shapes document); shapes takes a list when the answer shaped several. Several answers can shape one decision. When the decision would only repeat the answer, there is no decision document: the answered question is the record.
+- To answer: write the answer under ## Answer in the question (edit_body with append), then set_fields status answered. The move is checked like any status change: the question type's "Mark answered" requires an answer, so it is refused until the ## Answer section has text or the question shapes a document. The reply lists the moves open next.
+- When the answer leads to a decision, or changes an idea, that document holds the design and the question holds the answer that led there. link them with type shapes (question to document; links for several) before moving the status. Several answers can shape one decision. When the decision would only repeat the answer, there is no decision document: the answered question is the record.
 - A tentative answer goes in the question's document under ## Leaning, and the question moves to status leaning (set_fields): it stays open, and lists show it apart from questions with no answer at all. A passing suggestion fits in a comment instead.
 - When an answer changes another document, that document is updated and linked from the question with shapes, so the reason for the change can be traced.
-- reopen_question puts an answered question back to open.
+- set_fields status open puts an answered question back to open; what it shaped stays linked.
 - On a Kanban with status columns, moving a card follows the same transitions: a question can't move to Answered before its answer is written.
 
 ## Parked, decided, dropped
@@ -270,7 +271,7 @@ A Kanban is for order: what comes first. Columns left to right, cards top to bot
 - Scope (set_kanban_scope): a folder, a tag and/or a type, so tied columns only pull in matching documents.
 - set_kanban_columns takes titles left to right; end a title with #tie to tie it ("Open #status:open", "P1 #priority:P1"). Existing titles keep their cards; nothing is lost when columns change.
 - create_artifact with kind kanban takes columns and scope, so a tracker is one call. place_on_kanban adds or moves a card (column and position) and answers with that column only; remove_from_kanban takes it off. read_kanban shows the columns and their cards.
-- For questions, answer with answer_question rather than by moving cards: a move doesn't write the answer.
+- Moving a question's card to Answered is refused until its answer is written: write it first, then move the card or set the status.
 - A Kanban can sit on a whiteboard as a card (place_on_board with its id), shown live there.
 - See guide planning for tracking a whole project with Kanbans.''';
 
@@ -351,5 +352,5 @@ const _code = '''
 
 When Stormcenter holds the design of a codebase (for example, a game):
 - The design of a feature is found by searching for it, then reading its documents with their relations, open questions and decided ideas. Decided ideas are the settled design.
-- A gap or a conflict between the code and the design is a question about the design document (or block) concerned, made with ask_question, stating what the code does or needs and what the design says. It then shows on that document and in the Questions list until it is answered.
+- A gap or a conflict between the code and the design is a question about the design document (or block) concerned, made with create_artifact and about, stating what the code does or needs and what the design says. It then shows on that document and in the Questions list until it is answered.
 - What was built for a decided idea fits in a comment on its document, linking the design to its implementation without mixing code details into the design text.''';

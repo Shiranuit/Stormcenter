@@ -722,7 +722,7 @@ class Project {
         if (!hasAnswer(a)) {
           throw ProjectException(
             '${move.label}: "${a.title}" has no answer yet. Write it under "## Answer" in the question, '
-            'or link what its answer shaped.',
+            'or link it to what its answer shaped (relation shapes, question to document), then move it.',
           );
         }
       default:
@@ -1545,7 +1545,7 @@ class Project {
       // A question is about what it questions, or what its answer shaped.
       if (a.type == 'question' &&
           !relations.any((r) => (r.type == 'questions' || r.type == 'shapes') && r.from.artifact == a.id)) {
-        add('question about nothing', a, 'questions no document and shaped none (ask_question with about links one)');
+        add('question about nothing', a, 'questions no document and shaped none (create_artifact with about links one)');
       }
       if (a.body.trim().isEmpty) add('empty', a, 'has no text');
     }
@@ -2698,14 +2698,24 @@ class Project {
     Endpoint? about,
     String details = '',
     String? parent,
+    String? template,
+    List<String>? tags,
+    Map<String, Object?> fields = const {},
+    String? status,
   }) {
     if (about != null) _checkEndpoint(about);
     final text = details.trim();
+    // A document like any other: the question type's default template (or
+    // [template]) fills in what isn't given.
     final q = createArtifact(
       title: question,
       parent: parent,
       type: ProjectSchema.question,
       body: text.isEmpty ? '' : '$text\n',
+      template: template,
+      tags: tags,
+      fields: fields,
+      status: status,
     );
     if (about != null) link(Endpoint(q.id), about, type: questionsRelation);
     return q;

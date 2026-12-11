@@ -47,19 +47,21 @@ Then:
 ## A question
 
 ```
-ask_question
-  question: "Can a guest become a member without losing what was shared with them?"
+create_artifact
+  title: "Can a guest become a member without losing what was shared with them?"
   about: <idea id>                     the document it came from (about_anchor for one block)
-  details: "Why it matters: ...  Options so far: A ..., B ...  What would settle it: ..."
+  body: "Why it matters: ...  Options so far: A ..., B ...  What would settle it: ..."
 ```
 
+`about` makes it a question (type question), linked to that document and filed beside it. If the project has a question template, write into its sections instead of the line above.
+
 - Make it decision-shaped and specific. One question per document; split a question with parts, and link the parts `depends-on`.
-- A choice between rival ideas is a single question about the source idea. Its details compare the rivals: what each is best at, what it costs, what it needs, with a link to each.
+- A choice between rival ideas is a single question about the source idea. Its body compares the rivals: what each is best at, what it costs, what it needs, with a link to each.
 - A tentative answer goes under `## Leaning` in the question's document, with `set_fields` status `leaning`. It stays open.
 
 ## An answer
 
-- `answer_question` with `answer` writes it under `## Answer` in the question and marks it answered. Use `shapes` to link the documents the answer changed or decided.
+- Write it under `## Answer` in the question (`edit_body` with `append`), `link` the documents the answer changed or decided with type `shapes` (question to document), then `set_fields` status `answered`. The move is refused while the answer is missing.
 - The answer states the answer itself in a sentence or two ("Per seat, billed monthly; guests are free."), then links where it is designed. "See [[<id>|Pricing]]" alone makes every reader take one more hop.
 - The idea that was chosen becomes `decided` (only on the user's word) and gets a closing line "Shaped by: [[question id|the question]]". Its rivals become `dropped`, each with a line saying why, or `parked` when they may come back.
 - When the answer says it all, no decision document is written: the answered question is the record.
@@ -76,7 +78,7 @@ ask_question
 | highlights | A points at something in B, often a block |
 | related | nothing more precise is true |
 
-`questions` and `shapes` are made by `ask_question` and `answer_question`, never by hand. Add a note to a relation when its reason isn't obvious.
+`questions` and `shapes` are made by `create_artifact` with `about` and when answering, never otherwise. Add a note to a relation when its reason isn't obvious.
 
 ## Tags, fields, types
 
