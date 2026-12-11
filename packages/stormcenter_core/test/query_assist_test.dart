@@ -59,4 +59,35 @@ void main() {
     final s = project.suggestQuery('type:idea sta #combat', 13).single;
     expect((s.start, s.end, s.text), (10, 13, 'status:'), reason: 'the term at the caret');
   });
+
+  test('a filter reads as rules and back, when rules can say it', () {
+    project.defineField(
+      const FieldDef(key: 'milestone', kind: FieldKind.choice, options: [FieldOption('M1 Readable world'), FieldOption('M2')]),
+    );
+    String round(String q) => project.queryRules(q)!.toQuery();
+    for (final q in [
+      'status:open,leaning priority:P1',
+      '-status:dropped #biomes -#combat',
+      'priority:none priority:any',
+      'created:>=2026-06-01 in:"Voxel engine" title:"sky islands"',
+      'milestone:"M1 Readable world",M2',
+      'type:idea OR #biomes OR priority:P1',
+      'status:open (priority:P1 OR #biomes)',
+      '(type:idea #biomes) OR (type:question status:open)',
+      'dragon "fire breath" -ice',
+    ]) {
+      expect(round(q), q);
+    }
+    final g = project.queryRules('status:open (priority:P1 OR #biomes)')!;
+    expect((g.any, g.items.length, g.simple), (false, 2, false));
+    expect(project.queryRules('status:open priority:P1')!.simple, isTrue);
+    expect(project.queryRules('a b OR c'), isNull, reason: 'AND and OR mixed at one level');
+    expect(project.queryRules('((a OR b) c) OR d'), isNull, reason: 'groups within groups');
+    expect(project.queryRules('-(a OR b)'), isNull, reason: 'an excluded group');
+    expect(project.find(project.parseQuery('milestone:"M1 Readable world",M2'), limit: 0).total, 0);
+
+    final rules = QueryGroup(items: [QueryRule('status', RuleOp.isAnyOf), QueryRule('milestone', RuleOp.isAnyOf, ['M1 Readable world'])]);
+    expect(rules.toQuery(), 'milestone:"M1 Readable world"', reason: 'a rule without its values says nothing yet');
+    expect(project.ruleOps('created'), [RuleOp.gt, RuleOp.gte, RuleOp.lt, RuleOp.lte]);
+  });
 }
