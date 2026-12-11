@@ -333,7 +333,7 @@ The app is a Linux desktop build that runs under WSLg. Its layout:
   - Blocks show a badge for relations and one for open comment threads.
   - *Source* edits the whole body as raw markdown.
 - **Whiteboard** (board artifacts):
-  - **View:** wheel zooms around the cursor; the middle or right button pans, as does a left drag with Space held. A left drag on the background draws a selection box (Shift adds to the selection). Read-only previews pan with a left drag.
+  - **View:** wheel zooms around the cursor; the middle or right button pans, as does a left drag with Space held. A left drag on the background draws a selection box (Shift adds to the selection): it takes the nodes it touches and the drawn lines that pass through it. Shift-click adds or removes a drawn line. Selected lines move with the selection (their free ends and bends; an end on a node stays on it), and copy, duplicate and delete with it. Read-only previews pan with a left drag.
   - **Select:** shift-drag draws a selection rectangle, and Ctrl+A selects everything.
   - **Edit:** drag to move, drag any of the four corner handles to resize (the opposite corner stays; Shift keeps the proportions), and Del to remove from the board (the artifact itself stays).
   - **Right-click** a card for Open, *Ask a question about it* (the question lands beside it, connected by its `questions` relation), *Comment on it…* (a thread on that document), its comments, tags and *Remove*. Right-click a sticky, shape or text, or an empty spot, for *Comment here* (a thread pinned there), new document or sticky.

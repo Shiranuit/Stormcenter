@@ -593,8 +593,8 @@ class BoardClip {
   /// What [ids] are on [board], with what frames among them hold, and the
   /// connectors whose ends all lie among them (a drawn line's free end
   /// counts as among them); plus connector [edge], when given, with its
-  /// ends.
-  static BoardClip of(Board board, Iterable<String> ids, {String? edge}) {
+  /// ends; and drawn lines [lines], with what they end on.
+  static BoardClip of(Board board, Iterable<String> ids, {String? edge, Iterable<String> lines = const []}) {
     final take = <String>{};
     void add(String id) {
       final n = board.node(id);
@@ -605,16 +605,17 @@ class BoardClip {
     }
 
     ids.forEach(add);
-    final e = edge == null ? null : board.edges.where((x) => x.id == edge).firstOrNull;
-    if (e != null) {
+    final asked = {?edge, ...lines};
+    for (final e in board.edges) {
+      if (!asked.contains(e.id)) continue;
       for (final end in [e.from, e.to]) {
         if (end.isNotEmpty) add(end);
       }
     }
     // A connector comes along when it touches what is taken and nothing
-    // else (a free end touches nothing); the one asked for always does.
+    // else (a free end touches nothing); those asked for always do.
     bool comes(BoardEdge x) {
-      if (x == e) return true;
+      if (asked.contains(x.id)) return true;
       final ends = [x.from, x.to].where((end) => end.isNotEmpty);
       return ends.isNotEmpty && ends.every(take.contains);
     }
