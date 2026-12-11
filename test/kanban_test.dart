@@ -8,6 +8,7 @@ import 'package:stormcenter/ui/document/document_view.dart';
 import 'package:stormcenter/ui/kanban/kanban_screen.dart';
 import 'package:stormcenter/ui/workspace_screen.dart';
 import 'package:stormcenter_core/stormcenter_core.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
@@ -92,6 +93,22 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(Dialog), findsNothing);
     expect(ws.selected, q.id);
+  });
+
+  testWidgets('hovering the scrollbar of the columns does not throw', variant: TargetPlatformVariant.only(TargetPlatform.linux), (
+    tester,
+  ) async {
+    final k = project.createArtifact(title: 'Priorities', kind: ArtifactKind.kanban);
+    await pumpApp(tester, k.id);
+    // The sideways list's own controller drives its scrollbar.
+    final list = find.descendant(of: find.byType(KanbanScreen), matching: find.byType(ListView)).first;
+    final bottom = tester.getBottomLeft(list) + const Offset(200, -4);
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    addTearDown(mouse.removePointer);
+    await mouse.addPointer(location: bottom - const Offset(0, 200));
+    await mouse.moveTo(bottom);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('dragging into a status column moves the status', (tester) async {
