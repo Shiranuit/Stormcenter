@@ -1269,6 +1269,42 @@ Text about beacons.
     expect(box(f[2].id), c);
   });
 
+  test('a board hides the cards its hide query matches, and brings them back to their frame', () {
+    final board = project.createArtifact(title: 'Board', kind: ArtifactKind.board);
+    final ideas = [for (var i = 0; i < 3; i++) project.createArtifact(title: 'Idea $i', type: ProjectSchema.idea)];
+    final cards = project.placeOnBoard(board.id, [
+      for (final (i, a) in ideas.indexed)
+        BoardNode(id: '', type: BoardNodeType.artifact, artifact: a.id, x: i * 240.0, y: 0, w: 200, h: 200),
+    ]);
+    final frame = project.frameNodes(board.id, [for (final c in cards) c.id], title: 'Section');
+    final r = project.link(Endpoint(ideas[1].id), Endpoint(ideas[0].id), type: 'expands');
+    project.connectOnBoard(board.id, cards[1].id, cards[0].id, relationId: r.id);
+    expect(project.setBoardHide(board.id, 'status:dropped,parked'), (hidden: 0, shown: 0));
+
+    project.setStatus(ideas[1].id, ProjectSchema.dropped);
+    var b = project.readBoard(board.id);
+    expect(b.node(cards[1].id), isNull, reason: 'dropped: off the board');
+    expect(b.edges, isEmpty);
+    expect(b.node(cards[2].id)!.x, 240, reason: 'its gap closed');
+    expect(b.hidden.single['frame'], frame.id);
+    expect(project.relation(r.id), isNotNull, reason: 'the relation stays');
+
+    project.setStatus(ideas[1].id, ProjectSchema.proposal);
+    b = project.readBoard(board.id);
+    final back = b.node(cards[1].id)!;
+    expect(b.frameOf(back.id)?.id, frame.id, reason: 'back in its frame');
+    expect(back.y, greaterThan(b.node(cards[0].id)!.y + 199), reason: 'under what the frame holds');
+    expect(b.edges.single.relation, r.id, reason: 'with its connector');
+    expect(b.hidden, isEmpty);
+
+    // Clearing the query brings back what it hid; tags count too.
+    project.setBoardHide(board.id, '#old');
+    project.updateArtifact(ideas[2].id, tags: ['old']);
+    expect(project.readBoard(board.id).node(cards[2].id), isNull);
+    expect(project.setBoardHide(board.id, null), (hidden: 0, shown: 1));
+    expect(project.readBoard(board.id).node(cards[2].id), isNotNull);
+  });
+
   test('a card taken out of a frame closes its row, and an empty row closes up', () {
     final board = project.createArtifact(title: 'Board', kind: ArtifactKind.board);
     final docs = [for (var i = 0; i < 5; i++) project.createArtifact(title: 'Doc $i')];

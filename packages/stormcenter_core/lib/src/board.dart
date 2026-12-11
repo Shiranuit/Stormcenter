@@ -329,9 +329,12 @@ class Board {
     List<BoardEdge>? edges,
     this.foldAnswered = false,
     this.edgeStyle = BoardEdge.curved,
+    this.hide,
+    List<Map<String, Object?>>? hidden,
   }) : viewport = viewport ?? const BoardViewport(),
        nodes = nodes ?? [],
-       edges = edges ?? [];
+       edges = edges ?? [],
+       hidden = hidden ?? [];
 
   static const formatVersion = 1;
 
@@ -343,6 +346,16 @@ class Board {
 
   /// How connectors without a style of their own run ([BoardEdge.styles]).
   String edgeStyle;
+
+  /// The cards this board hides, as the search syntax: those of the
+  /// documents it matches (`status:dropped,parked`) are taken off and kept
+  /// in [hidden] (see [Project.setBoardHide]).
+  String? hide;
+
+  /// Cards taken off by [hide], each as `node` (its JSON), `frame` (the
+  /// frame that held it) and `edges` (the connectors it had), to come back
+  /// when their document no longer matches.
+  final List<Map<String, Object?>> hidden;
 
   final List<BoardNode> nodes;
   final List<BoardEdge> edges;
@@ -720,6 +733,11 @@ class Board {
       ],
       foldAnswered: json['foldAnswered'] == true,
       edgeStyle: BoardEdge.styles.contains(json['edgeStyle']) ? json['edgeStyle'] as String : BoardEdge.curved,
+      hide: json['hide'] is String && (json['hide'] as String).trim().isNotEmpty ? json['hide'] as String : null,
+      hidden: [
+        for (final h in (json['hidden'] as List? ?? const []))
+          if (h is Map && h['node'] is Map) h.cast<String, Object?>(),
+      ],
     );
     // Frames saved before they recorded their members hold what lies in
     // them.
@@ -744,6 +762,8 @@ class Board {
     'viewport': viewport.toJson(),
     if (foldAnswered) 'foldAnswered': true,
     if (edgeStyle != BoardEdge.curved) 'edgeStyle': edgeStyle,
+    'hide': ?hide,
+    if (hidden.isNotEmpty) 'hidden': hidden,
     'nodes': [for (final n in nodes) n.toJson()],
     'edges': [for (final e in edges) e.toJson()],
   };

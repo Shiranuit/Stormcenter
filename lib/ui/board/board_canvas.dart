@@ -11,6 +11,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../state/workspace.dart';
 import '../comments_panel.dart';
 import '../dialogs.dart';
+import '../filter_editor.dart';
 import '../media.dart' show pixelStep;
 import '../media_import.dart';
 import '../style.dart';
@@ -1739,6 +1740,7 @@ class BoardCanvasState extends State<BoardCanvas> {
           item('links', Icons.hub_outlined, 'Arrange by connections: linked cards side by side'),
           item('fitAll', Icons.height_rounded, 'Fit every card to its text'),
           item('scaleAll', Icons.open_in_full_rounded, 'Scale everything, keeping the layout...'),
+          item('hide', Icons.visibility_off_outlined, 'Hide cards…'),
           if (_board?.foldAnswered ?? false)
             item('unfold', Icons.unfold_more_rounded, 'Show answered questions as cards')
           else
@@ -1815,6 +1817,8 @@ class BoardCanvasState extends State<BoardCanvas> {
             duration: const Duration(seconds: 5),
           );
         }
+      case 'hide':
+        await _editHide();
       case 'linksFrame':
         arrangeByLinks(node!.id);
       case 'fitAll':
@@ -3044,12 +3048,71 @@ class BoardCanvasState extends State<BoardCanvas> {
                 ..._selectionBar(scheme),
                 ?_inspector(),
                 if (widget.depth > 0) Positioned(right: 8, top: 8, child: _NestedBadge(onExit: widget.onExit)),
+                if (widget.depth == 0 && widget.interactive && board.hide != null)
+                  Positioned(left: 12, bottom: 40, child: _HidingChip(board: board, onTap: _editHide)),
               ],
             ),
           ),
           ),
         );
       },
+    );
+  }
+
+  /// Edits which cards the board hides, as rules (or the search syntax),
+  /// each change applied at once.
+  Future<void> _editHide() async {
+    final ws = _ws;
+    await showDialog<void>(
+      context: context,
+      builder: (context) => WorkspaceScope(
+        workspace: ws,
+        child: ListenableBuilder(
+          listenable: ws,
+          builder: (context, _) {
+            final board = ws.project.readBoard(widget.boardId);
+            final scheme = Theme.of(context).colorScheme;
+            return AlertDialog(
+              title: const Text('Hide cards'),
+              content: SizedBox(
+                width: 560,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Cards whose document matches leave this board, now and whenever a document comes to match, '
+                      'and their gaps close. When one no longer matches, its card comes back into its frame. '
+                      'The documents stay in the project.',
+                      style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant),
+                    ),
+                    const SizedBox(height: 14),
+                    FilterBar(
+                      filter: board.hide ?? '',
+                      onChange: (q) => ws.mutate(label: 'Hide cards', (p) => p.setBoardHide(widget.boardId, q)),
+                    ),
+                    const SizedBox(height: 12),
+                    Text(
+                      board.hidden.isEmpty
+                          ? 'No card is hidden.'
+                          : '${board.hidden.length} card${board.hidden.length == 1 ? '' : 's'} off the board.',
+                      style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant),
+                    ),
+                  ],
+                ),
+              ),
+              actions: [
+                if (board.hide != null)
+                  TextButton(
+                    onPressed: () => ws.mutate(label: 'Show every card', (p) => p.setBoardHide(widget.boardId, null)),
+                    child: const Text('Show every card'),
+                  ),
+                FilledButton(onPressed: () => Navigator.pop(context), child: const Text('Done')),
+              ],
+            );
+          },
+        ),
+      ),
     );
   }
 
@@ -3473,4 +3536,55 @@ class _BesideDelegate extends SingleChildLayoutDelegate {
 
   @override
   bool shouldRelayout(_BesideDelegate old) => old.at != at;
+}
+
+/// Says what a board hides, and how many cards; a click edits it.
+class _HidingChip extends StatelessWidget {
+  const _HidingChip({required this.board, required this.onTap});
+  final Board board;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final n = board.hidden.length;
+    final project = WorkspaceScope.of(context).project;
+    final rules = project.queryRules(board.hide!);
+    final what = rules == null || !rules.simple
+        ? board.hide!
+        : rules.items.whereType<QueryRule>().map((r) => ruleLabel(project, r)).join(' · ');
+    return Tooltip(
+      message: 'Cards whose document matches "${board.hide}" are off this board. Click to change.',
+      child: Material(
+        color: scheme.surfaceContainerHigh,
+        elevation: 2,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(8),
+          side: BorderSide(color: scheme.outlineVariant),
+        ),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(8),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.visibility_off_outlined, size: 15, color: scheme.onSurfaceVariant),
+                const SizedBox(width: 6),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 320),
+                  child: Text(
+                    'Hiding $what · $n card${n == 1 ? '' : 's'}',
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }

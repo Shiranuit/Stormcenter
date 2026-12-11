@@ -75,4 +75,5 @@ Make one in the section folder (`create_artifact` with kind `board`), then put i
 - Run `find_problems`: it lists cards over cards, cut cards, nodes lying on a frame that doesn't hold them, frames touching, and connectors running across a frame. Fix what it reports for this board.
 - Run `view_board` for what a list can't judge. Of the whole map, it is an overview (cards as blocks, each section with its counts): are sections balanced, related ones near each other, connectors short? Around a frame or a diagram, it shows the cards: does it read well, do arrows tangle?
 - Run `read_board` and check each frame's members. A node moved into a frame's area joins it.
-- Fold answered questions (`fold_answered_questions`) on boards about the current design. Keep them shown on boards about how decisions were reached.
+- Fold answered questions (`set_board_options` with `fold_answered`) on boards about the current design. Keep them shown on boards about how decisions were reached.
+- When the project has a rule like "dropped ideas stay in the tree, not on the map", set it once with `set_board_options` and `hide` (`status:dropped,parked`) instead of removing cards by hand: cards leave as their documents come to match, and come back to their frame if one is reopened.

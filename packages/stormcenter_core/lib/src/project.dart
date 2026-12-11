@@ -719,6 +719,7 @@ class Project {
     }
     _saveArtifact(a);
     if (changedStatus && a.isQuestion && a.status == ProjectSchema.answered) _foldEverywhere();
+    _hideEverywhere();
     return a;
   }
 
@@ -1993,6 +1994,7 @@ class Project {
       }
     }
     _saveArtifact(a);
+    if (tags != null) _hideEverywhere();
     return a;
   }
 
@@ -2787,6 +2789,107 @@ class Project {
     }
     _saveArtifact(q);
     return q.status == ProjectSchema.answered ? q : setStatus(q.id, ProjectSchema.answered);
+  }
+
+  /// Sets the cards board [boardId] hides: those of the documents [query]
+  /// (the search syntax; null or empty: none) matches leave it, now and
+  /// whenever a document comes to match, closing their gaps, and come back
+  /// when it no longer does (or the query changes): into the frame that
+  /// held them, under what it holds, or loose where they were, with their
+  /// connectors. Returns how many cards left and came back.
+  ({int hidden, int shown}) setBoardHide(String boardId, String? query) {
+    final board = readBoard(boardId);
+    final q = query == null || query.trim().isEmpty ? null : query.trim();
+    board.hide = q;
+    writeBoard(boardId, board);
+    return _syncHidden(boardId);
+  }
+
+  /// Boards that hide cards take off those that now match and bring back
+  /// those that no longer do.
+  void _hideEverywhere() {
+    for (final b in artifacts.where((a) => a.kind == ArtifactKind.board && a.file != null).toList()) {
+      final board = _tryReadBoard(b);
+      if (board != null && (board.hide != null || board.hidden.isNotEmpty)) _syncHidden(b.id);
+    }
+  }
+
+  ({int hidden, int shown}) _syncHidden(String boardId) {
+    final board = readBoard(boardId);
+    final match = board.hide == null
+        ? const <String>{}
+        : {for (final h in find(parseQuery(board.hide!), limit: 0).hits) h.artifact.id};
+    String? cardOf(Map<String, Object?> h) => (h['node'] as Map)['artifact'] as String?;
+    final back = [
+      for (final h in board.hidden)
+        if (artifact(cardOf(h) ?? '') != null && !match.contains(cardOf(h))) h,
+    ];
+    final gone = [for (final h in board.hidden) if (artifact(cardOf(h) ?? '') == null) h];
+    final leave = [
+      for (final n in board.nodes)
+        if (n.type == BoardNodeType.artifact && match.contains(n.artifact)) n,
+    ];
+    if (back.isEmpty && gone.isEmpty && leave.isEmpty) return (hidden: 0, shown: 0);
+    board.hidden
+      ..removeWhere((h) => back.contains(h) || gone.contains(h))
+      ..addAll([
+        for (final n in leave)
+          {
+            'node': n.toJson(),
+            'frame': ?board.frameOf(n.id)?.id,
+            'edges': [
+              for (final e in board.edges)
+                if (e.from == n.id || e.to == n.id) e.toJson(),
+            ],
+          },
+      ]);
+    // Back: with their own ids when free, into their frame or where they were.
+    final ids = {for (final n in board.nodes) n.id, for (final e in board.edges) e.id};
+    final into = <String, List<String>>{};
+    final restored = <String, String>{};
+    for (final h in back) {
+      final n = BoardNode.fromJson((h['node'] as Map).cast());
+      final id = ids.contains(n.id) ? _freshKey(ids, 'n') : n.id;
+      ids.add(id);
+      restored[n.id] = id;
+      final frame = h['frame'] as String?;
+      final node = BoardNode.fromJson({...n.toJson(), 'id': id});
+      if (frame != null && board.node(frame)?.type == BoardNodeType.frame) {
+        // Aside for now; addToFrame puts it under what the frame holds.
+        node
+          ..x = board.nodes.map((m) => m.x + m.w).fold(0.0, math.max) + 400
+          ..y = board.nodes.map((m) => m.y).fold(0.0, math.min);
+        (into[frame] ??= []).add(id);
+      }
+      board.nodes.add(node);
+    }
+    for (final h in back) {
+      for (final raw in (h['edges'] as List? ?? const [])) {
+        final e = BoardEdge.fromJson((raw as Map).cast());
+        final from = restored[e.from] ?? e.from, to = restored[e.to] ?? e.to;
+        if ((from.isNotEmpty && board.node(from) == null) || (to.isNotEmpty && board.node(to) == null)) continue;
+        if (e.relation != null && relation(e.relation!) == null) continue;
+        if (e.relation != null && board.edges.any((x) => x.relation == e.relation)) continue;
+        final id = ids.contains(e.id) ? _freshKey(ids, 'e') : e.id;
+        ids.add(id);
+        board.edges.add(BoardEdge.fromJson({...e.toJson(), 'id': id, 'from': from, 'to': to}));
+      }
+    }
+    writeBoard(boardId, board);
+    // Lines and plain connectors go with the card (they come back with it);
+    // a relation's connector goes on its own, keeping the relation.
+    if (leave.isNotEmpty) {
+      final out = {for (final n in leave) n.id};
+      removeFromBoard(boardId, [
+        ...out,
+        for (final e in board.edges)
+          if (e.relation == null && (out.contains(e.from) || out.contains(e.to))) e.id,
+      ], closeGaps: true);
+    }
+    for (final MapEntry(key: frame, value: nodes) in into.entries) {
+      addToFrame(boardId, frame, nodes, below: true);
+    }
+    return (hidden: leave.length, shown: back.length);
   }
 
   /// Boards that fold answered questions take the cards of answered ones off.
