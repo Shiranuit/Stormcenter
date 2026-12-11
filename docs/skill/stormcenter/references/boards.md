@@ -17,7 +17,7 @@ A whiteboard per section would only repeat the folders, and relations between se
 
 ```
 +- Start here -------------------+   +- <Section A> ----------------------------------------+
-| Overview         Glossary      |   | +- <Subtopic 1> ---------+ +- <Subtopic 2> --------+ |
+| Glossary                       |   | +- <Subtopic 1> ---------+ +- <Subtopic 2> --------+ |
 | [Roadmap Kanban]               |   | | Decided idea           | | Idea      Rival idea  | |
 | Main plan                      |   | | Open question?         | | Which of the two...?  | |
 +--------------------------------+   | +------------------------+ +----------------------+ |
@@ -31,7 +31,7 @@ A whiteboard per section would only repeat the folders, and relations between se
 +---------------------------------------------------------------------------------+
 ```
 
-- **Start here:** the Overview, the Glossary, the Roadmap Kanban, and the project's main plan. Put it top left.
+- **Start here:** the Glossary, the Roadmap Kanban, the project's main plan, and any overview document it has. Put it top left.
 - **One frame per section**, titled like its folder. Lay out sections that relate most next to each other.
 - **Subframes by subtopic,** three to six per section, each named for what its cards share ("Pricing tiers", "The villain's arc", "Sampling method"). Don't make subframes by status ("Decided", "Open"): the badges and the tracker already show status.
 - **Inside a subframe:** the source or decided core first, the ideas that expand it beside it, rivals side by side, and each question right below the card it is about.
