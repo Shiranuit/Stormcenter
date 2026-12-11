@@ -32,6 +32,7 @@ void main() {
 
     final reopened = Project.open(project.root);
     final b = reopened.require(a.id);
+    expect(File(p.join(project.root, '.gitattributes')).readAsStringSync(), contains('* -text'));
     expect(b.title, 'Renamed');
     expect(b.body, 'Body\n');
     expect(b.tags, ['x']);
@@ -1130,7 +1131,9 @@ Text about beacons.
     expect(() => project.replaceLines(a.id, 40, 40, 'x'), throwsA(isA<ProjectException>()));
 
     project.appendBody(a.id, 'The end.');
-    expect(project.require(a.id).body, endsWith('BETA\n\nThe end.'));
+    expect(project.require(a.id).body, endsWith('BETA\n\nThe end.\n'));
+    project.appendBody(a.id, '\n\n\n## More\n\nText.\n\n');
+    expect(project.require(a.id).body, endsWith('The end.\n\n## More\n\nText.\n'), reason: 'one blank line, however it starts');
 
     final stamp = project.require(a.id).updated;
     project.editBodyMany(a.id, [('first', '1st', false)], ifUpdated: stamp);
@@ -1251,7 +1254,7 @@ Text about beacons.
     project.updateBoardNodes(board.id, [{'id': card.id, 'fit': true, 'lead': true}]);
     final compact = project.readBoard(board.id).node(card.id)!;
     expect((compact.w, compact.h), (320, lead));
-    expect(project.findProblems()['cut card'], isNotNull, reason: 'compact on purpose, but it hides text');
+    expect(project.findProblems()['cut card'], isNull, reason: 'compact on purpose (lead): not cut');
     project.updateBoardNodes(board.id, [{'id': card.id, 'fit': true}]);
     final whole = project.readBoard(board.id).node(card.id)!;
     expect((whole.w, whole.h), (320, estimateCardHeight(project.require(a.id), width: 320, max: documentCardMaxHeight)));

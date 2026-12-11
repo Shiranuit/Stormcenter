@@ -286,8 +286,25 @@ class Project {
     final yaml = loadYaml(file.readAsStringSync());
     final name = yaml is Map ? yaml['name']?.toString() : null;
     _migrateStateDir(root);
+    _keepLineEndings(root);
     return Project._(p.normalize(p.absolute(root)), name ?? p.basename(root))
       ..refresh();
+  }
+
+  /// `.gitattributes` of a project: git keeps its files as written. With
+  /// autocrlf (Windows' default), git would otherwise rewrite their line
+  /// endings on checkout.
+  static const gitAttributes = '.gitattributes';
+
+  /// Writes [gitAttributes] into a project that has none. Best effort.
+  static void _keepLineEndings(String root) {
+    final file = File(p.join(root, gitAttributes));
+    if (file.existsSync()) return;
+    try {
+      _atomicWrite(file.path, '# Stormcenter writes these files itself: git keeps them as they are.\n* -text\n');
+    } on FileSystemException {
+      // A read-only folder: the project works without it.
+    }
   }
 
   /// Renames a project's [legacyStateDir] to [stateDir], keeping its trash
@@ -1323,7 +1340,9 @@ class Project {
     final related = {for (final r in relations) ...[r.from.artifact, r.to.artifact]};
     final titles = <String, Artifact>{};
     for (final a in artifacts) {
-      final key = '${a.kind.name}:${a.title.trim().toLowerCase()}';
+      // Folders of one name under different parents are a structure
+      // (Ideas/ in every section), not a double.
+      final key = '${a.kind.name}:${a.kind == ArtifactKind.folder ? '${a.parent}:' : ''}${a.title.trim().toLowerCase()}';
       if (titles[key] case final first?) {
         add('same title', a, 'has the same title as [${first.id}]');
       } else {
@@ -1382,7 +1401,7 @@ class Project {
         final a = n.artifact == null ? null : artifact(n.artifact!);
         if (n.artifact != null && a == null) {
           add('missing card', b, 'node ${n.id} shows ${n.artifact}, which no longer exists');
-        } else if (a != null && a.kind == ArtifactKind.document && cutCardNeeds(a, n.w, n.h) != null) {
+        } else if (a != null && a.kind == ArtifactKind.document && !n.compact && cutCardNeeds(a, n.w, n.h) != null) {
           cut.add(n.id);
         }
       }
@@ -1890,11 +1909,13 @@ class Project {
     return a;
   }
 
-  /// Adds [text] at the end of the body of [id], after a blank line.
+  /// Adds [text] at the end of the body of [id], after one blank line
+  /// (blank lines it starts with don't add more), ending with a newline.
   Artifact appendBody(String id, String text) {
     final a = require(id);
     final body = a.body.trimRight();
-    a.body = body.isEmpty ? text : '$body\n\n$text';
+    final add = text.replaceFirst(RegExp(r'^([ \t]*\r?\n)+'), '').trimRight();
+    a.body = body.isEmpty ? '$add\n' : '$body\n\n$add\n';
     _saveArtifact(a);
     return a;
   }
@@ -3130,7 +3151,8 @@ class Project {
             : (node.w, estimateCardHeight(a, width: node.w, max: documentCardMaxHeight));
         node
           ..w = w
-          ..h = h;
+          ..h = h
+          ..compact = a.kind == ArtifactKind.document && u['lead'] == true;
       }
       if (u.containsKey('frame')) {
         _setFrame(board, node, u['frame'] as String?);

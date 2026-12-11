@@ -55,6 +55,7 @@ class BoardNode {
     this.view,
     this.members,
     this.group,
+    this.compact = false,
   }) : shape = shapeName(shape),
        sides = shapeSides(shape, sides);
 
@@ -130,6 +131,10 @@ class BoardNode {
   /// draws nothing and holds no place of its own. Null: in no group.
   String? group;
 
+  /// A document card sized on purpose to its title and opening only (fit
+  /// with lead): not reported as cut.
+  bool compact;
+
   factory BoardNode.fromJson(Map<String, Object?> json) => BoardNode(
     id: json['id'] as String,
     type: BoardNodeType.parse(json['type']),
@@ -151,6 +156,7 @@ class BoardNode {
         : BoardViewport.fromJson((json['view'] as Map).cast()),
     members: (json['members'] as List?)?.cast<String>().toList(),
     group: json['group'] as String?,
+    compact: json['compact'] == true,
   );
 
   Map<String, Object?> toJson() => {
@@ -172,6 +178,7 @@ class BoardNode {
     if (view != null) 'view': view!.toJson(),
     if (type == BoardNodeType.frame) 'members': members ?? const <String>[],
     if (group != null) 'group': group,
+    if (compact) 'compact': true,
   };
 }
 
