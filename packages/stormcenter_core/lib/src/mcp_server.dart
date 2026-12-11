@@ -410,7 +410,9 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
         description:
             'Sets a document\'s type, status and field values, checked '
             'against the project\'s schema (list_fields): a status changes '
-            'only by one of its type\'s transitions (moving a question to '
+            'by its type\'s transitions, through the statuses between in one '
+            'go when there is no direct move (proposal to decided through '
+            'favoured), each move\'s requirement checked (moving a question to '
             'answered needs its answer written first), and each value must '
             'suit its field. A new type starts at its first status unless '
             'status is given. A field set to null is removed. ids sets the '
@@ -2036,9 +2038,11 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
       status: _optString(args, 'status'),
       values: _optMap(args, 'fields'),
     );
-    final moves = project.schema.type(a.type)?.movesFrom(a.status) ?? const [];
     return _text(
-      'Updated ${_line(a)}${moves.isEmpty ? '' : '\nnext: ${moves.map((m) => '${m.label} (${m.to})').join(', ')}'}',
+      'Updated ${_line(a)}${switch (_nextMoves(a)) {
+        '' => '',
+        final next => '\n$next',
+      }}',
     );
   }
 
@@ -2210,6 +2214,21 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
     return broken.isEmpty
         ? ''
         : '\nWarning: links to what does not exist: ${broken.join(', ')}. Search for the right id and fix them.';
+  }
+
+  /// The moves open from [a]'s status ("next: Favour (favoured), ..."),
+  /// and the statuses further on, reached through them in one go.
+  String _nextMoves(Artifact a) {
+    final type = project.schema.type(a.type);
+    if (type == null) return '';
+    final next = type.movesFrom(a.status);
+    if (next.isEmpty) return '';
+    final further = [
+      for (final r in type.reachableFrom(a.status))
+        if (r.path.length > 1) '${r.to} (via ${r.path.take(r.path.length - 1).map((t) => t.to).join(', ')})',
+    ];
+    return 'next: ${next.map((m) => '${m.label} (${m.to})').join(', ')}'
+        '${further.isEmpty ? '' : '; further in one go: ${further.join(', ')}'}';
   }
 
   /// The lines of [after] that differ from [before], numbered, with a
@@ -3231,9 +3250,7 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
         '${a.status == null ? '' : ' | status: ${a.status}'}'
         '${a.tags.isEmpty ? '' : ' | tags: ${a.tags.join(', ')}'}',
       );
-    if (project.schema.type(a.type)?.movesFrom(a.status) case final moves? when moves.isNotEmpty) {
-      b.writeln('next: ${moves.map((m) => '${m.label} (${m.to})').join(', ')}');
-    }
+    if (_nextMoves(a) case final next when next.isNotEmpty) b.writeln(next);
     for (final e in a.fields.entries) {
       final f = project.schema.fields[e.key];
       b.writeln('${f?.name ?? e.key}: ${e.value is List ? (e.value as List).join(', ') : e.value}${f == null ? ' (field no longer defined)' : ''}');

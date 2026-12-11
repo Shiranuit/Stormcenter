@@ -126,7 +126,7 @@ Every document can say what it is (its type), where it stands (its status) and a
   - question: open, leaning (a tentative answer, written under ## Leaning; still open), answered (the answer is written under ## Answer). Made by create_artifact with about; answered by writing the answer, then set_fields status answered.
   - idea: proposal, favoured (preferred so far), decided (settled by the user), parked (deferred on purpose), dropped (rejected, kept as history; its title is struck through, and a line in it says why).
 - A document without a type is a plain note. Give ideas the type idea; a document that only lists candidates or holds source material suits a type the project defines for it.
-- A status changes only by its type's transitions: set_fields with status. The reply lists the moves open next. A question can't become answered before its answer is written (or it is linked to what it shaped).
+- A status changes only by its type's transitions: set_fields with status. A status further on is reached in one call through the statuses between (the shortest chain of allowed moves, each requirement checked). The reply lists the moves open next and the statuses further on. A question can't become answered before its answer is written (or it is linked to what it shaped).
 - define_type adds a type (lore-page, catalogue, source...) with its own statuses and transitions, or changes a built-in one for this project. Keep statuses few, each with a description saying when it applies.
 
 ## Fields

@@ -201,6 +201,46 @@ class TypeDef {
             if (t.leaves(status)) t,
         ];
 
+  /// The shortest chain of moves from [from] to [to], each one [allowed]
+  /// (all by default): a status can be reached through others in one go
+  /// (proposal → decided through favoured). Null when there is none; empty
+  /// when [from] is [to].
+  List<Transition>? pathTo(String? from, String to, {bool Function(Transition move)? allowed}) {
+    if (from == to) return const [];
+    final via = <String?, List<Transition>>{from: const []};
+    final queue = <String?>[from];
+    while (queue.isNotEmpty) {
+      final at = queue.removeAt(0);
+      for (final t in movesFrom(at)) {
+        if (via.containsKey(t.to) || !(allowed?.call(t) ?? true)) continue;
+        final path = [...via[at]!, t];
+        if (t.to == to) return path;
+        via[t.to] = path;
+        queue.add(t.to);
+      }
+    }
+    return null;
+  }
+
+  /// Every status reachable from [status], nearest first, each with the
+  /// chain of moves that reaches it.
+  List<({String to, List<Transition> path})> reachableFrom(String? status) {
+    final out = <({String to, List<Transition> path})>[];
+    final via = <String?, List<Transition>>{status: const []};
+    final queue = <String?>[status];
+    while (queue.isNotEmpty) {
+      final at = queue.removeAt(0);
+      for (final t in movesFrom(at)) {
+        if (via.containsKey(t.to)) continue;
+        final path = [...via[at]!, t];
+        via[t.to] = path;
+        out.add((to: t.to, path: path));
+        queue.add(t.to);
+      }
+    }
+    return out;
+  }
+
   factory TypeDef.fromJson(String key, Map<String, Object?> m) => TypeDef(
     key: key,
     label: m['label'] as String?,
