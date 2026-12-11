@@ -1237,6 +1237,76 @@ Text about beacons.
     expect(b.node(f2.id)!.x - (b.node(f1.id)!.x + b.node(f1.id)!.w), greaterThanOrEqualTo(40));
   });
 
+  test('a frame that grows pushes what lies below and beside it, and the rows under that', () {
+    final board = project.createArtifact(title: 'Board', kind: ArtifactKind.board);
+    BoardNode sticky(double x, double y) => BoardNode(id: '', type: BoardNodeType.sticky, x: x, y: y, w: 100, h: 100);
+    // Two rows of frames: A B over C D, then E under C; a label grouped
+    // with nothing, and a loose sticky far below.
+    final s = project.placeOnBoard(board.id, [sticky(0, 0), sticky(400, 0), sticky(0, 400), sticky(400, 400), sticky(0, 800)]);
+    final f = [
+      for (final (i, n) in s.indexed) project.frameNodes(board.id, [n.id], title: 'F$i'),
+    ];
+    final far = project.placeOnBoard(board.id, [sticky(0, 3000)]).single;
+    Box box(String id) => Board.boxOf(project.readBoard(board.id).node(id)!);
+    final before = {for (final x in [...f, far]) x.id: box(x.id)};
+    // A card 600 tall joins A: A grows by 500.
+    final tall = project.placeOnBoard(board.id, [BoardNode(id: '', type: BoardNodeType.sticky, x: double.nan, y: double.nan, w: 100, h: 600)]).single;
+    project.addToFrame(board.id, f[0].id, [tall.id], below: true);
+    expect(box(f[0].id).bottom - before[f[0].id]!.bottom, greaterThan(500));
+    // C under A moves down, 80 under it (they were 140 apart), E under C
+    // too; B and D, beside, stay.
+    expect(box(f[2].id).top - box(f[0].id).bottom, 80);
+    expect(box(f[4].id).top - box(f[2].id).bottom, 80);
+    expect(box(f[1].id), before[f[1].id]);
+    expect(box(f[3].id), before[f[3].id]);
+    // What it holds moves with it; far below, with room to spare, stays.
+    final moved = box(f[2].id).top - before[f[2].id]!.top;
+    expect(project.readBoard(board.id).node(s[2].id)!.y, 400 + moved);
+    expect(box(far.id), before[far.id]);
+    // Moving a frame (not growing) pushes nothing.
+    final c = box(f[2].id);
+    project.updateBoardNodes(board.id, [{'id': f[0].id, 'y': box(f[0].id).top + 20}]);
+    expect(box(f[2].id), c);
+  });
+
+  test('a card taken out of a frame closes its row, and an empty row closes up', () {
+    final board = project.createArtifact(title: 'Board', kind: ArtifactKind.board);
+    final docs = [for (var i = 0; i < 5; i++) project.createArtifact(title: 'Doc $i')];
+    // Row one: 0 1 2; row two: 3; row three: 4.
+    final at = [(0.0, 0.0), (240.0, 0.0), (480.0, 0.0), (0.0, 240.0), (0.0, 480.0)];
+    final cards = project.placeOnBoard(board.id, [
+      for (final (i, d) in docs.indexed)
+        BoardNode(id: '', type: BoardNodeType.artifact, artifact: d.id, x: at[i].$1, y: at[i].$2, w: 200, h: 200),
+    ]);
+    project.frameNodes(board.id, [for (final c in cards) c.id], title: 'Section');
+    (double, double) pos(int i) => (project.readBoard(board.id).node(cards[i].id)!.x, project.readBoard(board.id).node(cards[i].id)!.y);
+    project.removeFromBoard(board.id, [cards[1].id, cards[3].id], closeGaps: true);
+    expect(pos(0), (0, 0));
+    expect(pos(2), (240, 0), reason: 'moved left into the hole');
+    expect(pos(4), (0, 240), reason: 'row two emptied: row three moved up');
+    // Without closeGaps, nothing moves.
+    project.removeFromBoard(board.id, [cards[0].id]);
+    expect(pos(2), (240, 0));
+  });
+
+  test('a card put in a frame lands inside its padding; fill makes it as wide as the inside', () {
+    final board = project.createArtifact(title: 'Board', kind: ArtifactKind.board);
+    final frame = project.placeOnBoard(board.id, [
+      BoardNode(id: '', type: BoardNodeType.frame, text: 'Section', x: 0, y: 0, w: 1000, h: 600),
+    ]).single;
+    final doc = project.createArtifact(title: 'Tracker', body: 'Short.\n');
+    final card = project.placeOnBoard(board.id, [
+      BoardNode(id: '', type: BoardNodeType.artifact, artifact: doc.id, x: 3000, y: 3000, w: 1526, h: 400),
+    ]).single;
+    project.updateBoardNodes(board.id, [{'id': card.id, 'frame': frame.id, 'fill': true}]);
+    final b = project.readBoard(board.id);
+    final n = b.node(card.id)!;
+    expect((n.x, n.w), (Board.framePadding, 1000 - 2 * Board.framePadding));
+    expect(n.y, Board.frameTitleBand + Board.framePadding);
+    expect(b.frameOf(card.id)?.id, frame.id);
+    expect(b.node(frame.id)!.w, 1000, reason: 'the frame keeps its width');
+  });
+
   test('a card hiding its text is reported cut; fit shows it all, fit with lead its opening', () {
     final long = List.filled(6, 'More text that a card on a map need not show at first.').join(' ');
     final a = project.createArtifact(

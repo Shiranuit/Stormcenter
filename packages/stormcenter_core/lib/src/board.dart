@@ -430,6 +430,131 @@ class Board {
     }
   }
 
+  /// Moves aside what frames grew into since [before]. A frame that holds
+  /// something and grew taller (wider) pushes down (right) what lay below
+  /// (to the right of) it at its level, in the same frame or loose with
+  /// it, as far as it takes to keep the gap they had (80 at most). What
+  /// moves pushes in turn, a group as one, a frame with all it holds, and
+  /// the frames around then fit, which may push at their level.
+  void makeRoom(Board before) {
+    final handled = <String, Box>{};
+    for (var round = 0; round < 12; round++) {
+      var changed = false;
+      final frames = [
+        for (final f in nodes)
+          if (f.type == BoardNodeType.frame && (f.members?.isNotEmpty ?? false)) f,
+      ]..sort((a, b) => framesOf(b).length.compareTo(framesOf(a).length));
+      for (final f in frames) {
+        final old = before.node(f.id);
+        final was = handled[f.id] ?? (old == null ? null : boxOf(old));
+        if (was == null) continue;
+        final now = boxOf(f);
+        handled[f.id] = now;
+        final down = math.min(now.bottom - was.bottom, (now.bottom - now.top) - (was.bottom - was.top));
+        final right = math.min(now.right - was.right, (now.right - now.left) - (was.right - was.left));
+        if (down <= 0.5 && right <= 0.5) continue;
+        _pushFrom(f, was);
+        changed = true;
+      }
+      if (!changed) break;
+      fitFrames();
+    }
+  }
+
+  void _pushFrom(BoardNode grown, Box was) {
+    const keep = 80.0;
+    final level = frameOf(grown.id);
+    final peers = [
+      for (final n in nodes)
+        if (n != grown && frameOf(n.id) == level) n,
+    ];
+    bool across(double a0, double a1, double b0, double b1) => a0 < b1 - 0.5 && b0 < a1 - 0.5;
+    final queue = [(grown, was)];
+    var budget = peers.length * 4 + 4;
+    while (queue.isNotEmpty && budget-- > 0) {
+      final (n, old) = queue.removeAt(0);
+      final now = boxOf(n);
+      final span = (
+        left: math.min(now.left, old.left),
+        top: math.min(now.top, old.top),
+        right: math.max(now.right, old.right),
+        bottom: math.max(now.bottom, old.bottom),
+      );
+      for (final p in peers) {
+        if (p == n || (n.group != null && p.group == n.group)) continue;
+        final b = boxOf(p);
+        var dx = 0.0, dy = 0.0;
+        if (now.bottom > old.bottom + 0.5 && b.top >= old.bottom - 0.5 && across(b.left, b.right, span.left, span.right)) {
+          dy = now.bottom + math.min(b.top - old.bottom, keep) - b.top;
+        } else if (now.right > old.right + 0.5 && b.left >= old.right - 0.5 && across(b.top, b.bottom, span.top, span.bottom)) {
+          dx = now.right + math.min(b.left - old.right, keep) - b.left;
+        }
+        if (dx <= 0.5 && dy <= 0.5) continue;
+        dx = math.max(dx, 0);
+        dy = math.max(dy, 0);
+        // A group moves as one, a frame with all it holds.
+        final unit = [
+          p,
+          if (p.group != null)
+            for (final m in peers)
+              if (m != p && m.group == p.group) m,
+        ];
+        for (final u in unit) {
+          final before = boxOf(u);
+          for (final m in [u, if (u.type == BoardNodeType.frame) ...inside(u)]) {
+            m
+              ..x = (m.x + dx).roundToDouble()
+              ..y = (m.y + dy).roundToDouble();
+          }
+          queue.add((u, before));
+        }
+      }
+    }
+  }
+
+  /// Closes the holes [holes] (the places of cards just taken out of frame
+  /// [frame]) leave: what stood after a hole in its row moves left into it,
+  /// keeping the gaps between them, and a row left empty closes up, what
+  /// lay below moving up. Frames still need fitting.
+  void closeGaps(BoardNode frame, List<Box> holes) {
+    final members = [
+      for (final id in frame.members ?? const <String>[])
+        ?node(id),
+    ];
+    void move(BoardNode n, double dx, double dy) {
+      for (final m in [n, if (n.type == BoardNodeType.frame) ...inside(n)]) {
+        m
+          ..x = (m.x + dx).roundToDouble()
+          ..y = (m.y + dy).roundToDouble();
+      }
+    }
+
+    bool sameRow(BoardNode n, Box h) => (n.y - h.top).abs() <= 60;
+    // Right to left within a row, so each shift sees the ones after it done.
+    final byRow = [...holes]..sort((a, b) => a.top != b.top ? a.top.compareTo(b.top) : b.left.compareTo(a.left));
+    for (final h in byRow) {
+      final after = [for (final n in members) if (sameRow(n, h) && n.x >= h.right - 0.5) n];
+      if (after.isEmpty) continue;
+      final shift = after.map((n) => n.x).reduce(math.min) - h.left;
+      if (shift <= 0) continue;
+      for (final n in after) {
+        move(n, -shift, 0);
+      }
+    }
+    // Bottom up, so a row closing up doesn't move a hole still to close.
+    final byHeight = [...holes]..sort((a, b) => b.top.compareTo(a.top));
+    for (final h in byHeight) {
+      if (members.any((n) => n.y < h.bottom - 0.5 && n.y + n.h > h.top + 0.5)) continue;
+      final below = [for (final n in members) if (n.y >= h.bottom - 0.5) n];
+      if (below.isEmpty) continue;
+      final shift = below.map((n) => n.y).reduce(math.min) - h.top;
+      if (shift <= 0) continue;
+      for (final n in below) {
+        move(n, 0, -shift);
+      }
+    }
+  }
+
   /// Drops members that are gone, and any node held twice beyond the first
   /// frame that holds it.
   void pruneFrames() {
