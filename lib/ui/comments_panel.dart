@@ -307,9 +307,12 @@ class _ComposerState extends State<_Composer> {
 }
 
 class _ThreadCard extends StatefulWidget {
-  const _ThreadCard({super.key, required this.thread, required this.artifact, this.focused = false});
+  const _ThreadCard({super.key, required this.thread, required this.artifact, this.focused = false, this.subject = true});
   final CommentThread thread;
   final Artifact artifact;
+
+  /// Says what it is on (a card on a whiteboard says so itself).
+  final bool subject;
 
   /// Scrolled into view and outlined (from a pin on a whiteboard).
   final bool focused;
@@ -366,7 +369,9 @@ class _ThreadCardState extends State<_ThreadCard> {
           Row(
             children: [
               Expanded(
-                child: snippet == null
+                child: !widget.subject
+                    ? const SizedBox()
+                    : snippet == null
                     ? Text(widget.artifact.kind == ArtifactKind.board ? 'On the whole board' : 'On the whole page', style: TextStyle(fontSize: 11.5, color: scheme.onSurfaceVariant))
                     : InkWell(
                         onTap: t.pin != null ? null : () => ws.open(widget.artifact.id, anchor: t.anchor),
@@ -493,4 +498,157 @@ String _ago(String iso) {
   if (d.inDays < 7) return '${d.inDays} d ago';
   final l = t.toLocal();
   return '${l.year}-${l.month.toString().padLeft(2, '0')}-${l.day.toString().padLeft(2, '0')}';
+}
+
+/// A comment on a whiteboard, written and read where it is pinned: a new
+/// one at [pin] (no [threadId]), or thread [threadId] with its replies.
+/// Esc or × closes it; posting a new one shows its thread.
+class BoardCommentCard extends StatefulWidget {
+  const BoardCommentCard({super.key, required this.board, this.pin, this.threadId, required this.onClose, required this.onPosted});
+  final Artifact board;
+  final BoardPin? pin;
+  final String? threadId;
+  final VoidCallback onClose;
+
+  /// A new thread was posted: its id.
+  final void Function(String threadId) onPosted;
+
+  @override
+  State<BoardCommentCard> createState() => _BoardCommentCardState();
+}
+
+class _BoardCommentCardState extends State<BoardCommentCard> {
+  final _text = TextEditingController();
+  final _field = FocusNode();
+
+  @override
+  void initState() {
+    super.initState();
+    // The board holds the keyboard, so autofocus would not take it.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && widget.threadId == null) _field.requestFocus();
+    });
+  }
+
+  @override
+  void dispose() {
+    _text.dispose();
+    _field.dispose();
+    super.dispose();
+  }
+
+  void _post() {
+    final body = _text.text.trim();
+    if (body.isEmpty) return;
+    final t = postComment(WorkspaceScope.read(context), artifact: widget.board, pin: widget.pin, body: body);
+    if (t != null) widget.onPosted(t.id);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final ws = WorkspaceScope.of(context);
+    final scheme = Theme.of(context).colorScheme;
+    final thread = widget.threadId == null
+        ? null
+        : ws.project.threadsFor(widget.board.id).where((t) => t.id == widget.threadId).firstOrNull;
+    final label = _pinLabel(ws.project, widget.board, thread?.pin ?? widget.pin);
+    return CallbackShortcuts(
+      bindings: {const SingleActivator(LogicalKeyboardKey.escape): widget.onClose},
+      child: Material(
+        elevation: 6,
+        color: scheme.surfaceContainerHigh,
+        borderRadius: BorderRadius.circular(12),
+        clipBehavior: Clip.antiAlias,
+        child: SizedBox(
+          width: 320,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 4, 4, 0),
+                child: Row(
+                  children: [
+                    Icon(Icons.mode_comment_outlined, size: 15, color: scheme.onSurfaceVariant),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        label ?? 'Comment',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+                      ),
+                    ),
+                    if (thread != null)
+                      IconButton(
+                        tooltip: 'Show in the comments panel',
+                        iconSize: 16,
+                        visualDensity: VisualDensity.compact,
+                        onPressed: () {
+                          ws.showComments(thread: thread.id);
+                          widget.onClose();
+                        },
+                        icon: const Icon(Icons.open_in_new_rounded),
+                      ),
+                    IconButton(
+                      tooltip: 'Close (Esc)',
+                      iconSize: 16,
+                      visualDensity: VisualDensity.compact,
+                      onPressed: widget.onClose,
+                      icon: const Icon(Icons.close_rounded),
+                    ),
+                  ],
+                ),
+              ),
+              if (thread != null)
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxHeight: 420),
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.fromLTRB(8, 0, 8, 0),
+                    child: _ThreadCard(thread: thread, artifact: widget.board, subject: false),
+                  ),
+                )
+              else
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(10, 2, 10, 10),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      CallbackShortcuts(
+                        bindings: {const SingleActivator(LogicalKeyboardKey.enter, control: true): _post},
+                        child: TextField(
+                          controller: _text,
+                          focusNode: _field,
+                          minLines: 2,
+                          maxLines: 8,
+                          style: const TextStyle(fontSize: 13.5),
+                          decoration: InputDecoration(
+                            hintText: 'Comment here… (@claude to ask Claude)',
+                            filled: true,
+                            fillColor: scheme.surfaceContainerLowest,
+                            border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.end,
+                        children: [
+                          TextButton(onPressed: widget.onClose, child: const Text('Cancel')),
+                          const SizedBox(width: 4),
+                          Tooltip(
+                            message: 'Ctrl+Enter',
+                            child: FilledButton.tonal(onPressed: _post, child: const Text('Comment')),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }

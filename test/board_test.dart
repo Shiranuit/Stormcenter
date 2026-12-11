@@ -7,9 +7,11 @@ import 'package:stormcenter/app/theme.dart';
 import 'package:stormcenter/state/workspace.dart';
 import 'package:stormcenter/ui/board/board_canvas.dart';
 import 'package:stormcenter/ui/board/board_inspector.dart';
+import 'package:stormcenter/ui/comments_panel.dart';
 import 'package:stormcenter/ui/document/document_view.dart';
 import 'package:stormcenter/ui/media_import.dart';
 import 'package:stormcenter/ui/style.dart';
+import 'package:stormcenter/ui/web_page.dart';
 import 'package:stormcenter/ui/workspace_screen.dart';
 import 'package:stormcenter_core/stormcenter_core.dart';
 import 'package:flutter/gestures.dart';
@@ -301,6 +303,9 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Bold'));
     await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Dashed'));
+    await tester.pumpAndSettle();
+    expect(saved().nodes.singleWhere((n) => n.type == BoardNodeType.shape).dash, 'dashed');
     await tester.tap(find.byTooltip('Large: 24'));
     await tester.pumpAndSettle();
     final shape = saved().nodes.singleWhere((n) => n.type == BoardNodeType.shape);
@@ -414,6 +419,21 @@ void main() {
     expect(ws.undoLabel, 'Add web page');
     // No live browser under test: the card offers the browser.
     expect(find.text('Open in browser'), findsOneWidget);
+
+    // Double-clicked, the page is used in place, as a nested board is.
+    bool live() => tester.widget<WebPageView>(find.byType(WebPageView)).interactive;
+    expect(live(), isFalse);
+    final origin = tester.getTopLeft(find.byType(BoardCanvas).first);
+    final at = origin + Offset(card.x + card.w / 2, card.y + card.h * 0.7);
+    await tester.tapAt(at);
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.tapAt(at);
+    await tester.pumpAndSettle();
+    expect(live(), isTrue);
+    expect(find.byTooltip('Open as the page'), findsNothing, reason: 'not opened over the board');
+    await tester.tapAt(origin + const Offset(300, 600));
+    await tester.pumpAndSettle();
+    expect(live(), isFalse, reason: 'a click outside leaves it');
   });
 
   testWidgets('a picture dropped on the board is a document in its folder, its card its shape', (tester) async {
@@ -836,17 +856,28 @@ void main() {
     await tester.tap(find.text('Comment here'));
     await tester.pumpAndSettle();
     expect(find.text('On a spot on the board'), findsOneWidget);
-    await tester.enterText(find.widgetWithText(TextField, 'Comment here…'), 'Put the boss here');
-    await tester.tap(find.widgetWithText(FilledButton, 'Comment'));
+    final card = find.byType(BoardCommentCard);
+    await tester.enterText(find.descendant(of: card, matching: find.byType(TextField)), 'Put the boss here');
+    // Backspace is the field's, not the board's (which deletes the selection).
+    await tester.sendKeyEvent(LogicalKeyboardKey.backspace);
+    await tester.tap(find.descendant(of: card, matching: find.widgetWithText(FilledButton, 'Comment')));
     await tester.pumpAndSettle();
 
     final t = project.threadsFor(board.id).single;
     expect((t.pin!.x, t.pin!.y), (300, 600));
-    final bubble = find.byTooltip('Put the boss here');
+    expect(t.comments.single.body, 'Put the boss her');
+    // Posted, the card shows the thread, with a reply field.
+    expect(find.descendant(of: card, matching: find.text('Reply…')), findsOneWidget);
+    await tester.tap(find.byTooltip('Close (Esc)'));
+    await tester.pumpAndSettle();
+    expect(card, findsNothing);
+
+    final bubble = find.byTooltip('Put the boss her');
     expect(bubble, findsOneWidget);
     await tester.tap(bubble);
     await tester.pumpAndSettle();
-    expect(ws.focusedThread, t.id);
+    expect(find.descendant(of: card, matching: find.text('Put the boss her', findRichText: true)), findsOneWidget);
+    expect(saved().nodes, hasLength(2), reason: 'nothing deleted');
   });
 
   testWidgets('the comment tool pins to what is clicked, or to the empty spot', (tester) async {
@@ -856,21 +887,26 @@ void main() {
     await tester.pump();
     await tester.tapAt(origin + const Offset(600, 200));
     await tester.pumpAndSettle();
-    final card = saved().nodes.singleWhere((n) => n.artifact == b.id);
-    expect(ws.commentPin?.node, card.id);
-    await tester.enterText(find.widgetWithText(TextField, 'Comment here…'), 'On Beta');
-    await tester.tap(find.widgetWithText(FilledButton, 'Comment'));
+    final beta = saved().nodes.singleWhere((n) => n.artifact == b.id);
+    final card = find.byType(BoardCommentCard);
+    expect(find.descendant(of: card, matching: find.text('On the card “Beta”')), findsOneWidget);
+    await tester.enterText(find.descendant(of: card, matching: find.byType(TextField)), 'On Beta');
+    await tester.tap(find.descendant(of: card, matching: find.widgetWithText(FilledButton, 'Comment')));
     await tester.pumpAndSettle();
-    expect(project.threadsFor(board.id).single.pin!.node, card.id);
+    expect(project.threadsFor(board.id).single.pin!.node, beta.id);
+    await tester.tap(find.byTooltip('Close (Esc)'));
+    await tester.pumpAndSettle();
 
     await tester.tap(tool);
     await tester.pump();
     await tester.tapAt(origin + const Offset(400, 650));
     await tester.pumpAndSettle();
-    expect((ws.commentPin?.x, ws.commentPin?.y), (400, 650));
-    await tester.enterText(find.widgetWithText(TextField, 'Comment here…'), 'Out here');
-    await tester.tap(find.widgetWithText(FilledButton, 'Comment'));
+    expect(find.descendant(of: card, matching: find.text('On a spot on the board')), findsOneWidget);
+    await tester.enterText(find.descendant(of: card, matching: find.byType(TextField)), 'Out here');
+    await tester.tap(find.descendant(of: card, matching: find.widgetWithText(FilledButton, 'Comment')));
     await tester.pumpAndSettle();
+    final out = project.threadsFor(board.id).singleWhere((t) => t.pin?.node == null);
+    expect((out.pin!.x, out.pin!.y), (400, 650));
     expect(project.threadsFor(board.id).map((t) => t.comments.single.body), containsAll(['On Beta', 'Out here']));
   });
 

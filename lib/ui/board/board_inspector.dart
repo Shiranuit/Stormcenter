@@ -186,6 +186,17 @@ class BoardInspector extends StatelessWidget {
           ],
           onPick: (v) => set('Outline width', (n) => n.strokeWidth = v),
         ),
+        const _Label('Outline line'),
+        _Choices<String?>(
+          value: same((n) => n.dash),
+          nullable: true,
+          options: const [
+            (null, _LineSample(width: 2), 'Solid'),
+            ('dashed', _LineSample(width: 2, dash: 'dashed'), 'Dashed'),
+            ('dotted', _LineSample(width: 2.4, dash: 'dotted'), 'Dotted'),
+          ],
+          onPick: (v) => set('Outline line', (n) => n.dash = v),
+        ),
       ],
       if (stickies || cards || frames) ...[
         const _Label('Colour'),

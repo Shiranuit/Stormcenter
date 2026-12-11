@@ -493,7 +493,10 @@ class OverlayPainter extends CustomPainter {
 
 /// Outline of a shape node, painted at world size.
 class ShapePainter extends CustomPainter {
-  ShapePainter({required this.shape, required this.fill, required this.stroke, this.width = 1.6, this.sides});
+  ShapePainter({required this.shape, required this.fill, required this.stroke, this.width = 1.6, this.sides, this.dash});
+
+  /// How the outline is drawn: `dashed`, `dotted`, or solid.
+  final String? dash;
 
   /// A polygon's sides.
   final int? sides;
@@ -528,12 +531,42 @@ class ShapePainter extends CustomPainter {
       _ => Path()..addRRect(RRect.fromRectAndRadius(rect, const Radius.circular(8))),
     };
     if (fill.a > 0) canvas.drawPath(path, fillPaint);
-    canvas.drawPath(path, strokePaint);
+    switch (dash) {
+      case 'dashed':
+        canvas.drawPath(_dashedPath(path, math.max(6, width * 4), math.max(4, width * 2.5)), strokePaint);
+      case 'dotted':
+        // Round caps turn very short dashes into dots.
+        strokePaint.strokeCap = StrokeCap.round;
+        canvas.drawPath(_dashedPath(path, 0.01, math.max(4, width * 2.4)), strokePaint);
+      default:
+        canvas.drawPath(path, strokePaint);
+    }
+  }
+
+  /// [path] as dashes [dash] long with [gap] between them, the pattern
+  /// spread evenly round each closed outline.
+  static Path _dashedPath(Path path, double dash, double gap) {
+    final out = Path();
+    for (final metric in path.computeMetrics()) {
+      final cycles = math.max(1, (metric.length / (dash + gap)).round());
+      final step = metric.length / cycles;
+      final on = step * dash / (dash + gap);
+      for (var i = 0; i < cycles; i++) {
+        final start = i * step;
+        out.addPath(metric.extractPath(start, start + math.max(on, 0.01)), Offset.zero);
+      }
+    }
+    return out;
   }
 
   @override
   bool shouldRepaint(ShapePainter old) =>
-      old.shape != shape || old.sides != sides || old.fill != fill || old.stroke != stroke || old.width != width;
+      old.shape != shape ||
+      old.sides != sides ||
+      old.dash != dash ||
+      old.fill != fill ||
+      old.stroke != stroke ||
+      old.width != width;
 }
 
 /// Adds the dashes of [route] that fall within [view] to [points], as pairs

@@ -44,28 +44,31 @@ class PdfThumbnail extends StatelessWidget {
   );
 }
 
-/// Video or audio player with play/pause, seek and time. Audio files show
-/// just the controls.
+/// Video or audio player with play/pause, seek, time and volume. Audio
+/// files show just the controls.
 class MediaPlayer extends StatefulWidget {
-  const MediaPlayer({super.key, required this.path, required this.audioOnly, this.controls = true, this.playKey});
+  const MediaPlayer({
+    super.key,
+    required this.path,
+    required this.audioOnly,
+    this.controls = true,
+    this.fill = false,
+    this.wrapBar,
+  });
 
   final String path;
   final bool audioOnly;
+
+  /// The control bar under the picture; without, a play button over it
+  /// and a thin bar for how far it has played.
   final bool controls;
 
-  /// Played and paused from outside through [toggle] (a whiteboard, which
-  /// takes the clicks on its cards itself); its button then only shows.
-  final String? playKey;
+  /// Fills the box it is given (a whiteboard card): the picture takes what
+  /// the control bar leaves.
+  final bool fill;
 
-  static final _byKey = <String, _MediaPlayerState>{};
-
-  /// Plays or pauses the player with [playKey] [key]; false when there is none.
-  static bool toggle(String key) {
-    final s = _byKey[key];
-    if (s == null || !s.mounted) return false;
-    s._toggle();
-    return true;
-  }
+  /// Wraps the control bar (a whiteboard lets presses through to it).
+  final Widget Function(Widget bar)? wrapBar;
 
   @override
   State<MediaPlayer> createState() => _MediaPlayerState();
@@ -74,6 +77,18 @@ class MediaPlayer extends StatefulWidget {
 class _MediaPlayerState extends State<MediaPlayer> {
   late final VideoPlayerController _controller = VideoPlayerController.file(File(widget.path));
   Object? _error;
+
+  /// The volume set (0 to 1), and whether it is muted.
+  double _volume = 1;
+  bool _muted = false;
+
+  void _setVolume(double volume, {required bool muted}) {
+    setState(() {
+      _volume = volume;
+      _muted = muted;
+    });
+    _controller.setVolume(muted ? 0 : volume);
+  }
 
   @override
   void initState() {
@@ -86,7 +101,6 @@ class _MediaPlayerState extends State<MediaPlayer> {
       if (mounted) setState(() => _error = e);
     });
     _controller.addListener(_tick);
-    if (widget.playKey case final key?) MediaPlayer._byKey[key] = this;
   }
 
   void _toggle() {
@@ -106,7 +120,6 @@ class _MediaPlayerState extends State<MediaPlayer> {
 
   @override
   void dispose() {
-    if (widget.playKey case final key? when identical(MediaPlayer._byKey[key], this)) MediaPlayer._byKey.remove(key);
     _controller.removeListener(_tick);
     _controller.dispose();
     super.dispose();
@@ -126,30 +139,59 @@ class _MediaPlayerState extends State<MediaPlayer> {
 
     final toggle = _toggle;
 
-    final controls = Row(
-      children: [
-        IconButton(
-          tooltip: value.isPlaying ? 'Pause' : 'Play',
-          onPressed: !ready ? null : toggle,
-          icon: Icon(value.isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded),
-        ),
-        Text(_fmt(value.position), style: const TextStyle(fontSize: 12, fontFeatures: [FontFeature.tabularFigures()])),
-        Expanded(
-          child: Slider(
-            value: ready && value.duration.inMilliseconds > 0
-                ? (value.position.inMilliseconds / value.duration.inMilliseconds).clamp(0.0, 1.0)
-                : 0,
-            onChanged: !ready
-                ? null
-                : (v) => _controller.seekTo(
-                    Duration(milliseconds: (v * value.duration.inMilliseconds).round()),
-                  ),
-          ),
-        ),
-        Text(_fmt(value.duration), style: const TextStyle(fontSize: 12, fontFeatures: [FontFeature.tabularFigures()])),
-        const SizedBox(width: 8),
-      ],
+    final silent = _muted || _volume == 0;
+    final mute = IconButton(
+      tooltip: silent ? 'Unmute' : 'Mute',
+      onPressed: () => _setVolume(_volume == 0 ? 1 : _volume, muted: !silent),
+      icon: Icon(
+        silent
+            ? Icons.volume_off_rounded
+            : _volume < 0.5
+            ? Icons.volume_down_rounded
+            : Icons.volume_up_rounded,
+      ),
     );
+    final Widget controls = LayoutBuilder(
+      builder: (context, box) => Row(
+        children: [
+          IconButton(
+            tooltip: value.isPlaying ? 'Pause' : 'Play',
+            onPressed: !ready ? null : toggle,
+            icon: Icon(value.isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded),
+          ),
+          Text(_fmt(value.position), style: const TextStyle(fontSize: 12, fontFeatures: [FontFeature.tabularFigures()])),
+          Expanded(
+            child: Slider(
+              value: ready && value.duration.inMilliseconds > 0
+                  ? (value.position.inMilliseconds / value.duration.inMilliseconds).clamp(0.0, 1.0)
+                  : 0,
+              onChanged: !ready
+                  ? null
+                  : (v) => _controller.seekTo(
+                      Duration(milliseconds: (v * value.duration.inMilliseconds).round()),
+                    ),
+            ),
+          ),
+          Text(_fmt(value.duration), style: const TextStyle(fontSize: 12, fontFeatures: [FontFeature.tabularFigures()])),
+          const SizedBox(width: 4),
+          mute,
+          // The volume, when there is room for it.
+          if (box.maxWidth >= 380)
+            SizedBox(
+              width: 90,
+              child: Tooltip(
+                message: 'Volume',
+                child: Slider(
+                  value: silent ? 0 : _volume,
+                  onChanged: (v) => _setVolume(v, muted: false),
+                ),
+              ),
+            ),
+          const SizedBox(width: 4),
+        ],
+      ),
+    );
+    final bar = widget.wrapBar?.call(controls) ?? controls;
 
     if (widget.audioOnly) {
       return Container(
@@ -162,7 +204,7 @@ class _MediaPlayerState extends State<MediaPlayer> {
           children: [
             const SizedBox(width: 12),
             Icon(Icons.graphic_eq_rounded, color: scheme.primary),
-            Expanded(child: controls),
+            Expanded(child: bar),
           ],
         ),
       );
@@ -187,15 +229,12 @@ class _MediaPlayerState extends State<MediaPlayer> {
           children: [
             Center(child: video),
             Center(
-              child: IgnorePointer(
-                ignoring: widget.playKey != null,
-                child: IconButton(
-                  tooltip: value.isPlaying ? 'Pause' : 'Play',
-                  iconSize: 48,
-                  color: Colors.white.withValues(alpha: value.isPlaying ? 0.3 : 0.85),
-                  onPressed: ready ? toggle : null,
-                  icon: Icon(value.isPlaying ? Icons.pause_circle_outline_rounded : Icons.play_circle_outline_rounded),
-                ),
+              child: IconButton(
+                tooltip: value.isPlaying ? 'Pause' : 'Play',
+                iconSize: 48,
+                color: Colors.white.withValues(alpha: value.isPlaying ? 0.3 : 0.85),
+                onPressed: ready ? toggle : null,
+                icon: Icon(value.isPlaying ? Icons.pause_circle_outline_rounded : Icons.play_circle_outline_rounded),
               ),
             ),
             if (played > 0)
@@ -209,6 +248,19 @@ class _MediaPlayerState extends State<MediaPlayer> {
         ),
       );
     }
+    if (widget.fill) {
+      return ColoredBox(
+        color: scheme.surfaceContainerLow,
+        child: Column(
+          children: [
+            Expanded(
+              child: ColoredBox(color: Colors.black, child: Center(child: video)),
+            ),
+            bar,
+          ],
+        ),
+      );
+    }
     return ClipRRect(
       borderRadius: BorderRadius.circular(10),
       child: ColoredBox(
@@ -217,7 +269,7 @@ class _MediaPlayerState extends State<MediaPlayer> {
           mainAxisSize: MainAxisSize.min,
           children: [
             ColoredBox(color: Colors.black, child: Center(child: video)),
-            controls,
+            bar,
           ],
         ),
       ),

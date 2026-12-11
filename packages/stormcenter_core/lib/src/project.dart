@@ -1906,6 +1906,9 @@ class Project {
         }
         require(n.artifact!);
       }
+      if (n.dash != null && !BoardEdge.dashKinds.contains(n.dash)) {
+        throw ProjectException('No outline "${n.dash}": ${BoardEdge.dashKinds.join(', ')}');
+      }
     }
     var right = 0.0;
     var top = 0.0;
@@ -1937,6 +1940,7 @@ class Project {
         stroke: n.stroke,
         fontSize: n.fontSize,
         strokeWidth: n.strokeWidth,
+        dash: n.dash,
         view: n.view,
         members: n.type == BoardNodeType.frame ? [...?n.members] : null,
       );
@@ -2310,6 +2314,13 @@ class Project {
       }
       if (u.containsKey('fontSize')) node.fontSize = _size(u['fontSize'], 6, 400, 'fontSize');
       if (u.containsKey('strokeWidth')) node.strokeWidth = _size(u['strokeWidth'], 0.5, 40, 'strokeWidth');
+      if (u.containsKey('dash')) {
+        final d = u['dash'] is String && (u['dash'] as String).trim().isNotEmpty ? (u['dash'] as String).trim() : null;
+        if (d != null && !BoardEdge.dashKinds.contains(d)) {
+          throw ProjectException('No outline "$d": ${BoardEdge.dashKinds.join(', ')}');
+        }
+        node.dash = d;
+      }
       if (u.containsKey('shape') || u.containsKey('sides')) {
         final shape = u.containsKey('shape') ? u['shape'] as String? : node.shape;
         node
@@ -2519,7 +2530,8 @@ class Project {
         ..type = BoardNodeType.frame
         ..text = title.replaceFirst(RegExp(r'^#+\s*'), '').trim()
         ..shape = null
-        ..sides = null;
+        ..sides = null
+        ..dash = null;
       // A colour only a shape knows (a code) would paint the frame solid.
       if (s.color != null && s.color!.startsWith('#')) s.color = null;
       frames.add(s);
