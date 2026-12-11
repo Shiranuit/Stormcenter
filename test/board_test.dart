@@ -275,6 +275,43 @@ void main() {
     expect(saved().edges.single.points, [(420.0, 500.0)]);
   });
 
+  testWidgets('the spotlight dims what the selected card is not connected to', (tester) async {
+    final c = project.createArtifact(title: 'Gamma', body: 'gamma body\n');
+    project.placeOnBoard(board.id, [
+      BoardNode(id: '', type: BoardNodeType.artifact, artifact: c.id, x: 100, y: 400, w: 240, h: 160),
+    ]);
+    final ids = [for (final n in saved().nodes) n.id];
+    project.connectOnBoard(board.id, ids[0], ids[1], relationType: 'expands');
+    final origin = await pumpBoard(tester);
+    double opacity(String title) => tester
+        .widget<AnimatedOpacity>(
+          find
+              .ancestor(
+                of: find.descendant(of: find.byType(BoardCanvas), matching: find.text(title)).first,
+                matching: find.byType(AnimatedOpacity),
+              )
+              .first,
+        )
+        .opacity;
+
+    await tester.tapAt(origin + const Offset(200, 150));
+    await tester.pumpAndSettle();
+    expect(opacity('Gamma'), 1, reason: 'off until asked for');
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyL);
+    await tester.pumpAndSettle();
+    expect(ws.spotlight, isTrue);
+    expect([opacity('Alpha'), opacity('Beta'), opacity('Gamma')], [1, 1, lessThan(0.5)]);
+
+    // With nothing selected, nothing is dimmed.
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(opacity('Gamma'), 1);
+
+    await tester.tap(find.byTooltip("Spotlight on: what the selection isn't connected to is dimmed (L)"));
+    await tester.pumpAndSettle();
+    expect(ws.spotlight, isFalse);
+  });
+
   testWidgets('double-clicking a card opens it in a window over the board', (tester) async {
     final origin = await pumpBoard(tester);
     await tester.tapAt(origin + const Offset(200, 150));

@@ -16,6 +16,7 @@ import '../../state/workspace.dart';
 import '../dialogs.dart';
 import '../style.dart';
 import 'markdown_view.dart';
+import '../toast.dart';
 
 final _anchorOnly = RegExp(r'^\s*\^([A-Za-z0-9-]+)\s*$');
 final _trailingAnchor = RegExp(r'[ \t]+\^[A-Za-z0-9-]+[ \t]*$');
@@ -359,9 +360,7 @@ class _DocumentBodyState extends State<DocumentBody> {
     }
   }
 
-  void _snack(String message) => ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-    SnackBar(content: Text(message), duration: const Duration(seconds: 2)),
-  );
+  void _snack(String message) => showToast(context, message);
 
   // ---------------------------------------------------------------- focus
 
@@ -679,7 +678,8 @@ class _BlockTileState extends State<_BlockTile> {
                   : AnimatedOpacity(
                       opacity: _hover || _menuOpen ? 1 : 0,
                       duration: const Duration(milliseconds: 120),
-                      child: _menu(isEmbed),
+                      // Centred on the block's first line.
+                      child: SizedBox(height: _firstLine(context), child: Center(child: _menu(isEmbed))),
                     ),
             ),
             Expanded(child: content),
@@ -740,12 +740,29 @@ class _BlockTileState extends State<_BlockTile> {
     );
   }
 
+  /// The height of the block's first line of text, as MarkdownView sets it.
+  double _firstLine(BuildContext context) {
+    final block = widget.block;
+    if (block.type == BlockType.heading) {
+      const sizes = [26.0, 21.0, 17.5, 15.5, 14.5, 14.0];
+      return sizes[(block.level - 1).clamp(0, 5)] * 1.3;
+    }
+    final body = Theme.of(context).textTheme.bodyMedium;
+    return (body?.fontSize ?? 14) * (body?.height ?? 1.55);
+  }
+
   Widget _menu(bool isEmbed) {
     final canPromote = !isEmbed && widget.block.type != BlockType.rule;
     return PopupMenuButton<String>(
       tooltip: 'Block actions',
       padding: EdgeInsets.zero,
       iconSize: 16,
+      style: IconButton.styleFrom(
+        fixedSize: const Size(24, 24),
+        minimumSize: const Size(24, 24),
+        padding: EdgeInsets.zero,
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      ),
       icon: const Icon(Icons.drag_indicator_rounded),
       onOpened: () => setState(() => _menuOpen = true),
       onCanceled: () => setState(() => _menuOpen = false),

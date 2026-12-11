@@ -274,9 +274,12 @@ class TagChip extends StatelessWidget {
     final fg = dark ? Color.lerp(color, Colors.white, 0.35)! : Color.lerp(color, Colors.black, 0.25)!;
     return TagTooltip(tag: tag, child: Material(
       color: color.withValues(alpha: dark ? 0.22 : 0.14),
-      shape: StadiumBorder(side: BorderSide(color: color.withValues(alpha: 0.45))),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(5),
+        side: BorderSide(color: color.withValues(alpha: 0.45)),
+      ),
       child: InkWell(
-        customBorder: const StadiumBorder(),
+        customBorder: RoundedRectangleBorder(borderRadius: BorderRadius.circular(5)),
         onTap: onTap,
         child: Padding(
           padding: EdgeInsets.fromLTRB(dense ? 6 : 8, dense ? 1 : 3, onDeleted == null ? (dense ? 6 : 8) : 2, dense ? 1 : 3),

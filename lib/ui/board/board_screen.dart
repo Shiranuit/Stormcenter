@@ -48,6 +48,7 @@ class _BoardScreenState extends State<BoardScreen> {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final tool = _c?.tool ?? BoardTool.select;
+    final spotlight = WorkspaceScope.of(context).spotlight;
 
     Widget toolButton(BoardTool t, IconData icon, String tip) => IconButton(
       tooltip: tip,
@@ -106,6 +107,18 @@ class _BoardScreenState extends State<BoardScreen> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 IconButton(
+                  tooltip: spotlight
+                      ? "Spotlight on: what the selection isn't connected to is dimmed (L)"
+                      : "Spotlight: dim what the selected cards aren't connected to (L)",
+                  iconSize: 18,
+                  visualDensity: VisualDensity.compact,
+                  isSelected: spotlight,
+                  onPressed: () => _c?.toggleSpotlight(),
+                  icon: const Icon(Icons.highlight_outlined),
+                  selectedIcon: const Icon(Icons.highlight),
+                ),
+                const _Sep(),
+                IconButton(
                   tooltip: 'Zoom out',
                   iconSize: 18,
                   visualDensity: VisualDensity.compact,
@@ -145,7 +158,8 @@ class _BoardScreenState extends State<BoardScreen> {
           child: Text(
             _c?.edgeSelected ?? false
                 ? 'F: go to the card it points to · Shift+F: the card it comes from · Delete: remove it'
-                : 'Wheel: zoom · Drag: pan · Shift-drag: select · Double-click: edit / enter · Drag the ⊕ handle to connect',
+                : 'Wheel: zoom · Drag: pan · Shift-drag: select · Double-click: edit / enter · Drag the ⊕ handle to connect'
+                      ' · L: spotlight the selection',
             style: TextStyle(fontSize: 11.5, color: scheme.onSurfaceVariant),
           ),
         ),

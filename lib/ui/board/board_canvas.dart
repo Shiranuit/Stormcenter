@@ -13,6 +13,7 @@ import '../style.dart';
 import '../document/document_view.dart';
 import 'board_nodes.dart';
 import 'board_painters.dart';
+import '../toast.dart';
 
 enum BoardTool { select, note, frame, sticky, text, rect, ellipse, diamond }
 
@@ -268,13 +269,44 @@ class BoardCanvasState extends State<BoardCanvas> {
     };
   }
 
+  /// With the spotlight on and something selected, what stays lit: the
+  /// selected cards (with what selected frames hold, or the two ends of a
+  /// selected connector), the cards connected to them, and the frames
+  /// around any of those. Null when nothing is dimmed.
+  Set<String>? _lit(Board board) {
+    if (!_ws.spotlight) return null;
+    final focus = _withContents(board.nodes.where((n) => _selected.contains(n.id)));
+    if (board.edges.where((e) => e.id == _selectedEdge).firstOrNull case final e?) focus.addAll([e.from, e.to]);
+    if (focus.isEmpty) return null;
+    final lit = {...focus};
+    for (final e in board.edges) {
+      if (focus.contains(e.from)) lit.add(e.to);
+      if (focus.contains(e.to)) lit.add(e.from);
+    }
+    for (final f in board.nodes) {
+      if (f.type == BoardNodeType.frame && board.inside(f).any((c) => lit.contains(c.id))) lit.add(f.id);
+    }
+    return lit;
+  }
+
+  /// Turns the spotlight on or off (see [_lit]).
+  void toggleSpotlight() => _ws.spotlight = !_ws.spotlight;
+
   List<EdgeGeometry> _edgeGeometry() {
     final board = _board;
     if (board == null) return const [];
     // With a selection, its connectors stand out and the rest fade; without
     // one, connectors between frames fade so each frame's own read.
     final hovered = _hovered == null ? null : board.node(_hovered!);
-    final focus = hovered != null ? {hovered.id} : _withContents(board.nodes.where((n) => _selected.contains(n.id)));
+    final selection = _withContents(board.nodes.where((n) => _selected.contains(n.id)));
+    // In the spotlight, the selection's connectors stay in focus while
+    // hovering others.
+    final spotlight = _ws.spotlight && selection.isNotEmpty;
+    final focus = spotlight
+        ? {...selection, ?hovered?.id}
+        : hovered != null
+        ? {hovered.id}
+        : selection;
     // Zoomed far out, every connector is faint until a card is in focus.
     final far = _zoom < 0.3;
     final frameOf = <String, BoardNode>{};
@@ -888,9 +920,7 @@ class BoardCanvasState extends State<BoardCanvas> {
   void tidy() {
     final moved = _ws.mutate(label: 'Tidy up', (p) => p.tidyBoard(widget.boardId));
     if (!mounted) return;
-    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-      SnackBar(content: Text(moved == null || moved == 0 ? 'Nothing overlaps.' : 'Moved $moved items apart.')),
-    );
+    showToast(context, moved == null || moved == 0 ? 'Nothing overlaps.' : 'Moved $moved items apart.');
   }
 
   /// Lays the board, or frame [frameId] alone, out by its connectors.
@@ -900,11 +930,7 @@ class BoardCanvasState extends State<BoardCanvas> {
       (p) => p.arrangeByLinks(widget.boardId, frameId: frameId),
     );
     if (!mounted) return;
-    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-      SnackBar(
-        content: Text(moved == null || moved == 0 ? 'Already arranged.' : 'Moved $moved items. Ctrl+Z puts them back.'),
-      ),
-    );
+    showToast(context, moved == null || moved == 0 ? 'Already arranged.' : 'Moved $moved items. Ctrl+Z puts them back.');
   }
 
   void deleteSelection() {
@@ -1122,14 +1148,12 @@ class BoardCanvasState extends State<BoardCanvas> {
           (p) => p.foldAnswered(widget.boardId, fold),
         );
         if (mounted) {
-          ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-            SnackBar(
-              content: Text(
-                fold
-                    ? 'Answered questions now fold into the decision they shaped${n == 0 ? '' : ' ($n left the board)'}. They stay in the project.'
-                    : 'Answered questions show as cards${n == 0 ? '' : ' ($n came back)'}.',
-              ),
-            ),
+          showToast(
+            context,
+            fold
+                ? 'Answered questions now fold into the decision they shaped${n == 0 ? '' : ' ($n left the board)'}. They stay in the project.'
+                : 'Answered questions show as cards${n == 0 ? '' : ' ($n came back)'}.',
+            duration: const Duration(seconds: 5),
           );
         }
       case 'linksFrame':
@@ -1681,6 +1705,10 @@ class BoardCanvasState extends State<BoardCanvas> {
         followLink(back: HardwareKeyboard.instance.isShiftPressed)) {
       return KeyEventResult.handled;
     }
+    if (key == LogicalKeyboardKey.keyL && !HardwareKeyboard.instance.isControlPressed) {
+      toggleSpotlight();
+      return KeyEventResult.handled;
+    }
     if (key == LogicalKeyboardKey.keyA && HardwareKeyboard.instance.isControlPressed) {
       setState(() => _selected.addAll(_board?.nodes.map((n) => n.id) ?? const []));
       return KeyEventResult.handled;
@@ -1710,10 +1738,17 @@ class BoardCanvasState extends State<BoardCanvas> {
         _computeTiles(board);
         final single = _selected.length == 1 ? board.node(_selected.first) : null;
         final ancestors = {...widget.ancestors, widget.boardId};
+        final lit = _lit(board);
+        // In the spotlight, what the selection isn't connected to recedes.
+        Widget dim(String id, Widget child) => AnimatedOpacity(
+          opacity: lit == null || lit.contains(id) ? 1 : 0.2,
+          duration: const Duration(milliseconds: 160),
+          child: child,
+        );
         Widget node(BoardNode n) => Positioned.fromRect(
           key: ValueKey(n.id),
           rect: _screenRect(n),
-          child: FittedBox(fit: BoxFit.fill, child: _nodeView(n, single, ws, ancestors)),
+          child: dim(n.id, FittedBox(fit: BoxFit.fill, child: _nodeView(n, single, ws, ancestors))),
         );
         final edges = _edgeGeometry();
         EdgePainter edgePainter({bool over = false}) => EdgePainter(
@@ -1725,6 +1760,7 @@ class BoardCanvasState extends State<BoardCanvas> {
           labelBackground: scheme.surface,
           labelStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500),
           over: over,
+          fadedAlpha: lit == null ? 0.3 : 0.1,
         );
 
         final canvas = Stack(
@@ -1743,7 +1779,7 @@ class BoardCanvasState extends State<BoardCanvas> {
                     ? Positioned.fromRect(
                         key: ValueKey('tile-${n.id}'),
                         rect: _screenRect(n),
-                        child: IgnorePointer(child: _tile(board, n, ws, text: false)),
+                        child: IgnorePointer(child: dim(n.id, _tile(board, n, ws, text: false))),
                       )
                     : node(n),
             Positioned.fill(child: CustomPaint(painter: edgePainter())),
@@ -1762,7 +1798,7 @@ class BoardCanvasState extends State<BoardCanvas> {
                     key: ValueKey('label-${n.id}'),
                     rect: label.rect,
                     child: IgnorePointer(
-                      child: FrameLabel(node: n, size: label.size, tint: _frameTint(board, n)),
+                      child: dim(n.id, FrameLabel(node: n, size: label.size, tint: _frameTint(board, n))),
                     ),
                   );
                 }(),
@@ -1771,7 +1807,7 @@ class BoardCanvasState extends State<BoardCanvas> {
                 Positioned.fromRect(
                   key: ValueKey('tile-text-$id'),
                   rect: _screenRect(n),
-                  child: IgnorePointer(child: _tile(board, n, ws, text: true)),
+                  child: IgnorePointer(child: dim(id, _tile(board, n, ws, text: true))),
                 ),
             ?_hoverTip(board, ws),
             // Cards measured unseen, in full (see fitCards).

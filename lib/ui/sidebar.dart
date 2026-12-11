@@ -6,6 +6,7 @@ import '../state/workspace.dart';
 import 'dialogs.dart';
 import 'fields.dart';
 import 'style.dart';
+import 'toast.dart';
 
 class Sidebar extends StatelessWidget {
   const Sidebar({super.key});
@@ -38,13 +39,8 @@ class Sidebar extends StatelessWidget {
                   label: 'Parked',
                   count: count(ProjectSchema.parked),
                 ),
-                const _TabButton(tab: SidebarTab.tags, icon: Icons.sell_outlined, label: 'Tags', iconOnly: true),
-                const _TabButton(
-                  tab: SidebarTab.templates,
-                  icon: Icons.file_copy_outlined,
-                  label: 'Templates',
-                  iconOnly: true,
-                ),
+                const _TabButton(tab: SidebarTab.tags, icon: Icons.sell_outlined, label: 'Tags'),
+                const _TabButton(tab: SidebarTab.templates, icon: Icons.file_copy_outlined, label: 'Templates'),
               ],
             ),
           ),
@@ -64,86 +60,66 @@ class Sidebar extends StatelessWidget {
   }
 }
 
+/// A sidebar tab. The open one shows its name; the others are icons, with
+/// their count as a badge and their name on hover.
 class _TabButton extends StatelessWidget {
-  const _TabButton({required this.tab, required this.icon, required this.label, this.count, this.iconOnly = false});
+  const _TabButton({required this.tab, required this.icon, required this.label, this.count});
 
   final SidebarTab tab;
   final IconData icon;
   final String label;
   final int? count;
-  final bool iconOnly;
 
   @override
   Widget build(BuildContext context) {
     final ws = WorkspaceScope.of(context);
     final scheme = Theme.of(context).colorScheme;
     final selected = ws.tab == tab;
-    if (iconOnly) {
-      return Tooltip(
-        message: label,
-        child: Material(
-          color: selected ? scheme.secondaryContainer : Colors.transparent,
+    final shown = count != null && count! > 0;
+    final foreground = selected ? scheme.onSecondaryContainer : scheme.onSurfaceVariant;
+    final questions = tab == SidebarTab.questions;
+    final icon = Badge(
+      isLabelVisible: shown,
+      label: Text('$count'),
+      backgroundColor: questions ? questionColor : scheme.onSurfaceVariant,
+      textColor: questions ? Colors.black : scheme.surface,
+      textStyle: const TextStyle(fontSize: 9.5, fontWeight: FontWeight.w700),
+      padding: const EdgeInsets.symmetric(horizontal: 4),
+      offset: const Offset(9, -6),
+      child: Icon(this.icon, size: 17, color: foreground),
+    );
+    final button = Tooltip(
+      message: label,
+      child: Material(
+        color: selected ? scheme.secondaryContainer : Colors.transparent,
+        borderRadius: BorderRadius.circular(6),
+        child: InkWell(
           borderRadius: BorderRadius.circular(6),
-          child: InkWell(
-            borderRadius: BorderRadius.circular(6),
-            onTap: () => ws.tab = tab,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 9),
-              child: Icon(icon, size: 16, color: selected ? scheme.onSecondaryContainer : scheme.onSurfaceVariant),
-            ),
-          ),
-        ),
-      );
-    }
-    return Expanded(
-      child: Tooltip(
-        message: label,
-        child: Material(
-          color: selected ? scheme.secondaryContainer : Colors.transparent,
-          borderRadius: BorderRadius.circular(6),
-          child: InkWell(
-            borderRadius: BorderRadius.circular(6),
-            onTap: () => ws.tab = tab,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 6),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  if (tab == SidebarTab.tree) ...[
-                    Icon(icon, size: 15, color: selected ? scheme.onSecondaryContainer : scheme.onSurfaceVariant),
-                    const SizedBox(width: 5),
-                  ],
-                  Flexible(
-                    child: Text(
-                      label,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
-                        color: selected ? scheme.onSecondaryContainer : scheme.onSurfaceVariant,
+          onTap: () => ws.tab = tab,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 9),
+            child: selected
+                ? Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      icon,
+                      SizedBox(width: shown ? 12 : 6),
+                      Flexible(
+                        child: Text(
+                          label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: foreground),
+                        ),
                       ),
-                    ),
-                  ),
-                  if (count != null && count! > 0) ...[
-                    const SizedBox(width: 5),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 5),
-                      decoration: BoxDecoration(
-                        color: tab == SidebarTab.questions
-                            ? questionColor.withValues(alpha: 0.18)
-                            : scheme.surfaceContainerHigh,
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: Text('$count', style: TextStyle(fontSize: 11, color: scheme.onSurface)),
-                    ),
-                  ],
-                ],
-              ),
-            ),
+                    ],
+                  )
+                : icon,
           ),
         ),
       ),
     );
+    return selected ? Expanded(child: button) : Padding(padding: const EdgeInsets.symmetric(horizontal: 1), child: button);
   }
 }
 
@@ -538,9 +514,7 @@ class _ArtifactTreeState extends State<ArtifactTree> {
         if (!ok) return;
         final result = ws.mutate(label: 'Delete', (p) => p.deleteArtifact(a.id, recursive: true));
         if (result != null && result.danglingIn.isNotEmpty && context.mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('Still linked from ${result.danglingIn.length} artifact(s); those links now show in red.')),
-          );
+          showToast(context, 'Still linked from ${result.danglingIn.length} artifact(s); those links now show in red.');
         }
       default:
         if (choice.startsWith('new:')) {

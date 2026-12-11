@@ -6,14 +6,13 @@ import 'package:path/path.dart' as p;
 import '../state/workspace.dart';
 import '../ui/dialogs.dart';
 import 'settings.dart';
+import '../ui/toast.dart';
 
 final messengerKey = GlobalKey<ScaffoldMessengerState>();
 final navigatorKey = GlobalKey<NavigatorState>();
 
 void showMessage(String message) {
-  messengerKey.currentState
-    ?..hideCurrentSnackBar()
-    ..showSnackBar(SnackBar(content: Text(message)));
+  if (navigatorKey.currentState?.overlay case final overlay?) showToastOn(overlay, message);
 }
 
 /// Which project is open, plus app-wide preferences.

@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../state/workspace.dart';
 import 'dialogs.dart';
 import 'style.dart';
+import 'toast.dart';
 
 // ------------------------------------------------------------------ values
 
@@ -173,15 +174,12 @@ class _TemplateActions extends StatelessWidget {
                 if (key == null) return;
                 final r = ws.mutate(label: 'Apply template', (p) => p.applyTemplate(a.id, key));
                 if (r != null && button.mounted) {
-                  ScaffoldMessenger.maybeOf(button)?.showSnackBar(
-                    SnackBar(
-                      duration: const Duration(seconds: 4),
-                      content: Text(
-                        r.added.isEmpty
-                            ? 'It already follows ${ws.project.template(key)?.title ?? key}.'
-                            : 'Added ${r.added.join(', ')}.',
-                      ),
-                    ),
+                  showToast(
+                    button,
+                    r.added.isEmpty
+                        ? 'It already follows ${ws.project.template(key)?.title ?? key}.'
+                        : 'Added ${r.added.join(', ')}.',
+                    duration: const Duration(seconds: 4),
                   );
                 }
               },
@@ -273,6 +271,8 @@ class _Cell extends StatelessWidget {
 Future<String?> _menuAt(BuildContext context, Offset at, List<PopupMenuEntry<String>> items) => showMenu<String>(
   context: context,
   position: RelativeRect.fromLTRB(at.dx, at.dy, at.dx, at.dy),
+  // Wide enough for the options' descriptions.
+  constraints: const BoxConstraints(minWidth: 200, maxWidth: 400),
   items: items,
 );
 
@@ -280,31 +280,79 @@ PopupMenuItem<String> _optionItem(String value, String name, {Color? color, Stri
     PopupMenuItem(
       value: value,
       height: description == null ? 34 : 44,
+      child: _OptionLabel(name: name, color: color, description: description, icon: icon),
+    );
+
+/// An option of a field that takes several: ticked when set.
+PopupMenuItem<String> _checkedOptionItem(String value, String name, {required bool checked, Color? color, String? description}) =>
+    PopupMenuItem(
+      value: value,
+      height: description == null ? 34 : 44,
       child: Row(
         children: [
-          if (icon != null)
-            Icon(icon, size: 16, color: color)
-          else
-            Container(
-              width: 10,
-              height: 10,
-              decoration: BoxDecoration(color: color ?? Colors.transparent, shape: BoxShape.circle, border: Border.all(color: color ?? Colors.grey)),
-            ),
-          const SizedBox(width: 10),
-          Flexible(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(name),
-                if (description != null)
-                  Text(description, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11.5, color: Colors.grey)),
-              ],
-            ),
-          ),
+          SizedBox(width: 22, child: checked ? const Icon(Icons.check_rounded, size: 17) : null),
+          const SizedBox(width: 4),
+          Flexible(child: _OptionLabel(name: name, color: color, description: description)),
         ],
       ),
     );
+
+/// An option in a menu: its colour or icon, its name and the first line of
+/// its description; hovering it shows the whole description.
+class _OptionLabel extends StatelessWidget {
+  const _OptionLabel({required this.name, this.color, this.description, this.icon});
+  final String name;
+  final Color? color;
+  final String? description;
+  final IconData? icon;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final row = Row(
+      children: [
+        if (icon != null)
+          Icon(icon, size: 16, color: color)
+        else
+          Container(
+            width: 10,
+            height: 10,
+            decoration: BoxDecoration(
+              color: color ?? Colors.transparent,
+              shape: BoxShape.circle,
+              border: Border.all(color: color ?? scheme.outline),
+            ),
+          ),
+        const SizedBox(width: 10),
+        Flexible(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(name),
+              if (description != null)
+                Text(
+                  description!,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 11.5, color: scheme.onSurfaceVariant),
+                ),
+            ],
+          ),
+        ),
+      ],
+    );
+    final padded = description == null ? row : Padding(padding: const EdgeInsets.symmetric(vertical: 5), child: row);
+    // Two lines show most descriptions whole; a longer one shows on hover.
+    if (description == null || description!.length < 110) return padded;
+    return Tooltip(
+      message: description,
+      waitDuration: const Duration(milliseconds: 350),
+      constraints: const BoxConstraints(maxWidth: 360),
+      child: padded,
+    );
+  }
+}
 
 const _none = '\u0000none';
 const _otherValue = '\u0000other';
@@ -395,11 +443,17 @@ class FieldEditor extends StatelessWidget {
             final choice = await _menuAt(context, d.globalPosition, [
               for (final o in f.options)
                 if (many)
-                  CheckedPopupMenuItem(value: o.value, checked: current.contains(o.value), height: 34, child: Text(o.name))
+                  _checkedOptionItem(
+                    o.value,
+                    o.name,
+                    checked: current.contains(o.value),
+                    color: hexColor(o.color),
+                    description: o.description,
+                  )
                 else
                   _optionItem(o.value, o.name, color: hexColor(o.color), description: o.description),
               for (final v in current.where((v) => f.option(v) == null))
-                if (many) CheckedPopupMenuItem(value: v, checked: true, height: 34, child: Text(v)),
+                if (many) _checkedOptionItem(v, v, checked: true),
               if (f.open) ...[const PopupMenuDivider(), _optionItem(_otherValue, 'Other value…', icon: Icons.add_rounded)],
             ]);
             if (choice == null || !context.mounted) return;
