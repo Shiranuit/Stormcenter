@@ -25,7 +25,7 @@ final screenshotKey = GlobalKey();
 /// `{"palette": true}`, `{"link": true}`, `{"pop": true}`,
 /// `{"mutate": "status:question"}`, `{"panel": "links|comments|claude"}`,
 /// `{"comment": "text", "on": "block snippet"}`, `{"chat": "message"}`,
-/// `{"tap": "visible text", "index": 0}`, `{"dragAt": [x1, y1, x2, y2]}`, `{"waitAgent": ms}`, `{"wait": ms}`, `{"shot": "out.png"}`,
+/// `{"tap": "visible text", "index": 0}`, `{"dragAt": [x1, y1, x2, y2]}`, `{"type": "text"}` (into the focused field), `{"waitAgent": ms}`, `{"wait": ms}`, `{"shot": "out.png"}`,
 /// `{"profileOpen": 40}` (opens that many artifacts and prints timings), `{"exit": true}`.
 Future<void> runDriver(String scriptPath, AppState app) async {
   final steps = (jsonDecode(File(scriptPath).readAsStringSync()) as List).cast<Map>();
@@ -234,6 +234,14 @@ Future<void> _run(Map<String, Object?> step, AppState app) async {
       await _profileOpen(_ws(app), count);
     case {'undo': true}:
       _ws(app).undo();
+    case {'type': final String text}:
+      // Into the field that has the keyboard, as if typed.
+      final field = FocusManager.instance.primaryFocus?.context?.findAncestorStateOfType<EditableTextState>();
+      if (field == null) throw StateError('no text field has the keyboard');
+      field.userUpdateTextEditingValue(
+        TextEditingValue(text: text, selection: TextSelection.collapsed(offset: text.length)),
+        SelectionChangedCause.keyboard,
+      );
     case {'wait': final int ms}:
       await Future<void>.delayed(Duration(milliseconds: ms));
     case {'shot': final String path}:

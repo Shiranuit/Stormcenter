@@ -11,7 +11,6 @@ import 'package:material_ui/material_ui.dart';
 import '../../state/workspace.dart';
 import '../comments_panel.dart';
 import '../dialogs.dart';
-import '../media.dart';
 import '../media_import.dart';
 import '../style.dart';
 import '../document/document_view.dart';
@@ -150,6 +149,15 @@ class BoardCanvasState extends State<BoardCanvas> {
 
   String? _editing;
   String? _focusedNested;
+
+  /// The comment card open on the board: a new comment at its pin, or a
+  /// thread (from its bubble).
+  ({BoardPin pin, String? thread})? _commentCard;
+
+  void _openComment(BoardPin pin, {String? thread}) {
+    setState(() => _commentCard = (pin: pin, thread: thread));
+    widget.onStateChanged?.call();
+  }
 
   /// The card under the mouse: its connectors stand out, and its title
   /// shows when the card is too small to read.
@@ -698,6 +706,7 @@ class BoardCanvasState extends State<BoardCanvas> {
           ..strokeWidth = from.strokeWidth
           ..shape = from.shape
           ..sides = from.sides
+          ..dash = from.dash
           ..view = _pendingViews.remove(id) ?? to.view;
       }
       for (final id in edges) {
@@ -1243,7 +1252,10 @@ class BoardCanvasState extends State<BoardCanvas> {
     }
     final a = _ws.project.artifact(node.artifact ?? '');
     if (a == null) return;
-    if (a.kind == ArtifactKind.board && widget.depth < 3 && !widget.ancestors.contains(a.id)) {
+    // A nested board, or a web page, is used in place until a click
+    // outside it.
+    if ((a.kind == ArtifactKind.board && widget.depth < 3 && !widget.ancestors.contains(a.id)) ||
+        (a.kind == ArtifactKind.web && a.url != null)) {
       setState(() {
         _focusedNested = node.id;
         _selected.clear();
@@ -1398,11 +1410,11 @@ class BoardCanvasState extends State<BoardCanvas> {
       case 'paste':
         await paste(world: world);
       case 'pin':
-        _ws.showComments(pin: BoardPin.node(node!.id));
+        _openComment(BoardPin.node(node!.id));
       case 'edit':
         _activate(node!);
       case 'pinPoint':
-        _ws.showComments(pin: BoardPin.at(world.dx.roundToDouble(), world.dy.roundToDouble()));
+        _openComment(BoardPin.at(world.dx.roundToDouble(), world.dy.roundToDouble()));
       case 'document':
         _tool = BoardTool.note;
         await _createWithTool(world);
@@ -1525,6 +1537,43 @@ class BoardCanvasState extends State<BoardCanvas> {
     widget.onStateChanged?.call();
   }
 
+  /// Where the bubble of a comment at [pin] goes on screen (null when what
+  /// it is pinned to is gone).
+  Offset? _pinScreen(BoardPin pin, Board board) {
+    if (pin.node case final id?) {
+      final n = board.node(id);
+      return n == null ? null : _screenRect(n).topRight + const Offset(-12, -14);
+    }
+    return Offset(pin.x! * _zoom + _pan.dx, pin.y! * _zoom + _pan.dy) + const Offset(-2, -26);
+  }
+
+  /// The open comment card, beside its pin and kept in view (drawn over
+  /// the canvas, so presses on it are its own).
+  Widget? _commentCardView(Board board) {
+    final card = _commentCard;
+    if (card == null || widget.depth > 0) return null;
+    final at = _pinScreen(card.pin, board);
+    final artifact = _ws.project.artifact(widget.boardId);
+    if (at == null || artifact == null) return null;
+    if (card.thread case final id? when !_ws.project.threadsFor(widget.boardId).any((t) => t.id == id)) return null;
+    return Positioned.fill(
+      child: CustomSingleChildLayout(
+        delegate: _BesideDelegate(at),
+        child: BoardCommentCard(
+          key: ValueKey('comment-${card.thread ?? card.pin.toJson()}'),
+          board: artifact,
+          pin: card.pin,
+          threadId: card.thread,
+          onClose: () {
+            setState(() => _commentCard = null);
+            _focus.requestFocus();
+          },
+          onPosted: (id) => setState(() => _commentCard = (pin: card.pin, thread: id)),
+        ),
+      ),
+    );
+  }
+
   /// Bubbles for the open threads pinned on this board, in screen space.
   List<Widget> _pins(Board board, ColorScheme scheme) {
     final out = <Widget>[];
@@ -1532,14 +1581,8 @@ class BoardCanvasState extends State<BoardCanvas> {
     for (final t in _ws.project.threadsFor(widget.boardId)) {
       final pin = t.pin;
       if (pin == null) continue;
-      final Offset at;
-      if (pin.node case final id?) {
-        final n = board.node(id);
-        if (n == null) continue;
-        at = _screenRect(n).topRight + const Offset(-12, -14);
-      } else {
-        at = Offset(pin.x! * _zoom + _pan.dx, pin.y! * _zoom + _pan.dy) + const Offset(-2, -26);
-      }
+      final at = _pinScreen(pin, board);
+      if (at == null) continue;
       if (!view.inflate(20).contains(at)) continue;
       final first = t.comments.isEmpty ? '' : t.comments.first.body;
       out.add(
@@ -1560,7 +1603,7 @@ class BoardCanvasState extends State<BoardCanvas> {
               ),
               elevation: 2,
               child: InkWell(
-                onTap: () => _ws.showComments(thread: t.id),
+                onTap: () => _openComment(pin, thread: t.id),
                 child: Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
                   child: Row(
@@ -1601,6 +1644,7 @@ class BoardCanvasState extends State<BoardCanvas> {
     final local = e.localPosition;
     final world = _toWorld(local);
     if (_insideInteractiveChild(world)) return;
+    if (_commentCard != null) setState(() => _commentCard = null);
     _focus.requestFocus();
     if (_editing != null) {
       FocusManager.instance.primaryFocus?.unfocus();
@@ -1662,9 +1706,7 @@ class BoardCanvasState extends State<BoardCanvas> {
         _lines.clear();
         _selectedEdge = null;
       });
-      _ws.showComments(
-        pin: node != null ? BoardPin.node(node.id) : BoardPin.at(world.dx.roundToDouble(), world.dy.roundToDouble()),
-      );
+      _openComment(node != null ? BoardPin.node(node.id) : BoardPin.at(world.dx.roundToDouble(), world.dy.roundToDouble()));
       return;
     }
     if (_tool != BoardTool.select) {
@@ -1731,9 +1773,6 @@ class BoardCanvasState extends State<BoardCanvas> {
     }
 
     final node = _hitNode(world);
-    // A video card's play button plays or pauses it (and is no click on
-    // the card, so two in a row don't open it).
-    if (node != null && _onPlayButton(node, world) && MediaPlayer.toggle(node.id)) return;
     if (node != null) {
       if (isDouble) {
         if (_tiles.contains(node.id)) {
@@ -1826,16 +1865,6 @@ class BoardCanvasState extends State<BoardCanvas> {
     _marqueeLines = keptLines;
     _marqueeStart = local;
     _marquee = Rect.fromPoints(local, local);
-  }
-
-  /// Whether [world] falls on video card [n]'s play button: the middle of
-  /// the picture under its header.
-  bool _onPlayButton(BoardNode n, Offset world) {
-    if (n.type != BoardNodeType.artifact) return false;
-    if (_ws.project.artifact(n.artifact ?? '')?.kind != ArtifactKind.video) return false;
-    final head = cardHeaderHeight(n.id) ?? 44;
-    final centre = Offset(n.x + n.w / 2, n.y + head + (n.h - head) / 2);
-    return (world - centre).distance <= 34;
   }
 
   /// Starts moving the selection (with what its frames hold, and its
@@ -2237,6 +2266,10 @@ class BoardCanvasState extends State<BoardCanvas> {
 
   KeyEventResult _onKey(FocusNode node, KeyEvent e) {
     if (e is! KeyDownEvent || _editing != null) return KeyEventResult.ignored;
+    // Typing in a field on the board (a comment) is the field's.
+    if (FocusManager.instance.primaryFocus?.context?.findAncestorWidgetOfExactType<EditableText>() != null) {
+      return KeyEventResult.ignored;
+    }
     final key = e.logicalKey;
     if (key == LogicalKeyboardKey.delete || key == LogicalKeyboardKey.backspace) {
       deleteSelection();
@@ -2536,6 +2569,7 @@ class BoardCanvasState extends State<BoardCanvas> {
                     ),
                   ),
                 if (widget.depth == 0) ..._pins(board, scheme),
+                ?_commentCardView(board),
                 ..._selectionBar(scheme),
                 ?_inspector(),
                 if (widget.depth > 0) Positioned(right: 8, top: 8, child: _NestedBadge(onExit: widget.onExit)),
@@ -2788,7 +2822,7 @@ class BoardCanvasState extends State<BoardCanvas> {
           _BarButton(
             icon: Icons.add_comment_outlined,
             tooltip: 'Comment here',
-            onPressed: () => _ws.showComments(pin: BoardPin.node(nodes.first.id)),
+            onPressed: () => _openComment(BoardPin.node(nodes.first.id)),
           ),
         );
       }
@@ -2891,4 +2925,28 @@ Rect resizedBox(Rect box, int corner, Offset delta, {bool keepRatio = false, dou
   w = math.max(minW, w);
   h = math.max(minH, h);
   return Rect.fromLTWH(left ? box.right - w : box.left, top ? box.bottom - h : box.top, w, h);
+}
+
+/// Lays a card out beside [at] (to its right, else its left), kept inside
+/// the box.
+class _BesideDelegate extends SingleChildLayoutDelegate {
+  _BesideDelegate(this.at);
+  final Offset at;
+
+  @override
+  BoxConstraints getConstraintsForChild(BoxConstraints constraints) => constraints.loosen();
+
+  @override
+  Offset getPositionForChild(Size size, Size child) {
+    var left = at.dx + 28;
+    if (left + child.width > size.width - 8) left = at.dx - child.width - 8;
+    return Offset(
+      left.clamp(8.0, math.max(8.0, size.width - child.width - 8)),
+      // Clear of the hint line along the bottom.
+      at.dy.clamp(8.0, math.max(8.0, size.height - child.height - 36)),
+    );
+  }
+
+  @override
+  bool shouldRelayout(_BesideDelegate old) => old.at != at;
 }

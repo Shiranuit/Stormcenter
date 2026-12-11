@@ -1898,6 +1898,19 @@ Intro to places.
       ]);
       final round = project.readBoard(board.id).node(shape.id)!;
       expect((round.shape, round.sides), ('ellipse', null));
+
+      // Its outline can be dashed or dotted.
+      project.updateBoardNodes(board.id, [
+        {'id': shape.id, 'dash': 'dotted'},
+      ]);
+      expect(project.readBoard(board.id).node(shape.id)!.dash, 'dotted');
+      expect(() => project.updateBoardNodes(board.id, [
+        {'id': shape.id, 'dash': 'wavy'},
+      ]), throwsA(isA<ProjectException>()));
+      expect(
+        () => project.placeOnBoard(board.id, [BoardNode(id: '', type: BoardNodeType.shape, dash: 'wavy')]),
+        throwsA(isA<ProjectException>()),
+      );
     });
 
     test('routes stop at the outline of a shape, not the box around it', () {

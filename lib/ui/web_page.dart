@@ -116,7 +116,9 @@ class _WebPageViewState extends State<WebPageView> {
       );
     }
     final view = Webview(c);
-    return widget.interactive ? view : IgnorePointer(child: view);
+    // The same tree either way, so the page stays as it is when it starts
+    // or stops taking the mouse.
+    return IgnorePointer(ignoring: !widget.interactive, child: view);
   }
 }
 

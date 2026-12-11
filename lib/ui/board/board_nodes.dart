@@ -173,6 +173,7 @@ class BoardNodeView extends StatelessWidget {
           painter: ShapePainter(
             shape: node.shape ?? 'rect',
             sides: node.sides,
+            dash: node.dash,
             fill: fill,
             stroke: ink ?? scheme.onSurfaceVariant,
             width: node.strokeWidth ?? 1.6,
@@ -607,14 +608,26 @@ class _ArtifactCard extends StatelessWidget {
                 ),
         );
       case ArtifactKind.web when a.url != null:
-        // Shown, not used: double-click opens it to browse.
-        body = WebPageView(key: ValueKey('web-${node.id}'), url: a.url!, title: a.title, interactive: false);
+        // Shown; double-clicked, used in place (as a nested board is).
+        body = WebPageView(key: ValueKey('web-${node.id}'), url: a.url!, title: a.title, interactive: nestedFocused);
       case ArtifactKind.pdf when a.file != null:
         body = PdfThumbnail(path: p.join(ws.project.root, a.file!));
       case ArtifactKind.video when a.file != null:
-        body = MediaPlayer(path: p.join(ws.project.root, a.file!), audioOnly: false, controls: false, playKey: node.id);
+        // Its control bar takes presses; the picture moves the card.
+        body = MediaPlayer(
+          path: p.join(ws.project.root, a.file!),
+          audioOnly: false,
+          fill: true,
+          wrapBar: (bar) => PressThrough(onDown: onBlockPointerDown, child: bar),
+        );
       case ArtifactKind.audio when a.file != null:
-        body = Center(child: MediaPlayer(path: p.join(ws.project.root, a.file!), audioOnly: true));
+        body = Center(
+          child: MediaPlayer(
+            path: p.join(ws.project.root, a.file!),
+            audioOnly: true,
+            wrapBar: (bar) => PressThrough(onDown: onBlockPointerDown, child: bar),
+          ),
+        );
       default:
         body = Center(
           child: Column(
@@ -809,9 +822,6 @@ EdgeInsets _polygonText(int sides, double w, double h) {
   );
 }
 
-/// The height of [nodeId]'s card header as last drawn, in board units.
-double? cardHeaderHeight(String nodeId) => _headerHeights[nodeId];
-
 /// Lays its child out at its natural height and clips it to its own;
 /// when the child is taller, or [truncated], the child fades out above a
 /// one-line [note]. Decided at layout, so it is right on the first frame.
@@ -1001,6 +1011,29 @@ class CardTitleTip extends StatelessWidget {
   }
 }
 
+/// A part of a whiteboard card that takes presses even while the card
+/// only hovers (see [HoverOnly]), such as a player's controls: [onDown]
+/// tells the board to leave the press alone.
+class PressThrough extends StatelessWidget {
+  const PressThrough({super.key, required this.onDown, required this.child});
+  final VoidCallback? onDown;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => _PressThroughMarker(
+    child: Listener(onPointerDown: (_) => onDown?.call(), child: child),
+  );
+}
+
+class _PressThroughMarker extends SingleChildRenderObjectWidget {
+  const _PressThroughMarker({super.child});
+
+  @override
+  RenderObject createRenderObject(BuildContext context) => _RenderPressThrough();
+}
+
+class _RenderPressThrough extends RenderProxyBox {}
+
 /// When [enabled], [child] receives hover (tooltips, mouse regions) and
 /// nothing else: presses, taps and drags go to what lies around it, as
 /// with [IgnorePointer]. Otherwise [child] behaves normally.
@@ -1028,6 +1061,8 @@ class RenderHoverOnly extends RenderProxyBox {
     // them do nothing. Links and buttons would set their own cursor.
     final inner = BoxHitTestResult();
     child!.hitTest(inner, position: position);
+    // A press-through region (a player's controls) is hit as usual.
+    if (inner.path.any((e) => e.target is _RenderPressThrough)) return super.hitTest(result, position: position);
     for (final entry in inner.path) {
       if (entry.target case final RenderMouseRegion region when region.cursor == MouseCursor.defer) {
         result.add(HitTestEntry(region));

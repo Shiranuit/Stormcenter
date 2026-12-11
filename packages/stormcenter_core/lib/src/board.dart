@@ -51,6 +51,7 @@ class BoardNode {
     this.stroke,
     this.fontSize,
     this.strokeWidth,
+    this.dash,
     this.view,
     this.members,
   }) : shape = shapeName(shape),
@@ -104,6 +105,10 @@ class BoardNode {
   /// Null: the usual size for the node.
   double? fontSize;
 
+  /// How a shape's outline is drawn: one of [BoardEdge.dashKinds]. Null:
+  /// solid.
+  String? dash;
+
   /// How thick a shape's outline is, in board units. Null: 1.6.
   double? strokeWidth;
 
@@ -134,6 +139,7 @@ class BoardNode {
     stroke: json['stroke'] as String?,
     fontSize: (json['fontSize'] as num?)?.toDouble(),
     strokeWidth: (json['strokeWidth'] as num?)?.toDouble(),
+    dash: json['dash'] as String?,
     view: json['view'] == null
         ? null
         : BoardViewport.fromJson((json['view'] as Map).cast()),
@@ -151,6 +157,7 @@ class BoardNode {
     if (stroke != null) 'stroke': stroke,
     if (fontSize != null) 'fontSize': fontSize,
     if (strokeWidth != null) 'strokeWidth': strokeWidth,
+    if (dash != null) 'dash': dash,
     'x': x,
     'y': y,
     'w': w,

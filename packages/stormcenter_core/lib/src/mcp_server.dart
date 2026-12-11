@@ -1010,6 +1010,7 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
                   'stroke': Schema.string(description: "A shape's outline or a text's colour."),
                   'fontSize': Schema.num(),
                   'strokeWidth': Schema.num(),
+                  'dash': Schema.string(description: "A shape's outline: solid, dashed or dotted."),
                   'x': Schema.num(),
                   'y': Schema.num(),
                   'w': Schema.num(),
@@ -1219,6 +1220,7 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
                   'stroke': Schema.string(description: "A shape's outline or a text's colour; null: the usual."),
                   'fontSize': Schema.num(description: 'Size of the words, in board units; null: the usual.'),
                   'strokeWidth': Schema.num(description: "A shape's outline thickness; null: the usual."),
+                  'dash': Schema.string(description: "A shape's outline: solid, dashed or dotted; null: solid."),
                   'shape': Schema.string(description: 'rect, ellipse or polygon (triangle and diamond are polygons of 3 and 4 sides).'),
                   'sides': Schema.int(description: "A polygon's sides, 3 to 12; the usual: 6."),
                   'frame': Schema.string(description: 'Frame to put the node in; null takes it out of its frame.'),
@@ -1993,7 +1995,8 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
               ? 'missing artifact ${n.artifact}'
               : _line(a).substring(2);
         }(),
-        BoardNodeType.shape => '${n.shape == 'polygon' ? 'polygon (${n.sides} sides)' : n.shape ?? 'rect'} "${n.text ?? ''}"',
+        BoardNodeType.shape =>
+          '${n.shape == 'polygon' ? 'polygon (${n.sides} sides)' : n.shape ?? 'rect'}${n.dash == null || n.dash == 'solid' ? '' : ', ${n.dash}'} "${n.text ?? ''}"',
         BoardNodeType.frame => '"${n.text ?? ''}" holding ${(n.members ?? const []).join(', ')}',
         _ => '"${n.text ?? ''}"',
       };
@@ -2072,6 +2075,7 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
             stroke: s['stroke'] as String?,
             fontSize: (s['fontSize'] as num?)?.toDouble(),
             strokeWidth: (s['strokeWidth'] as num?)?.toDouble(),
+            dash: s['dash'] as String?,
             x: (s['x'] as num?)?.toDouble() ?? double.nan,
             y: (s['y'] as num?)?.toDouble() ?? double.nan,
             w: (s['w'] as num?)?.toDouble() ?? fitted?.$1 ?? w,
