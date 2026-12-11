@@ -1118,6 +1118,14 @@ class Project {
       return v == null || (v is List && v.isEmpty) || (v is String && v.isEmpty);
     }
 
+    // An id on its own, as an agent names a document (`ncyjay66`, `[ncyjay66]`,
+    // a link `[[ncyjay66|Title]]`, a block `ncyjay66#b3k9`): that artifact
+    // first, at the block.
+    final byId = RegExp(
+      r'^\[{0,2}([a-z0-9]{4,})(?:#([\w-]+))?(?:\|[^\]]*)?\]{0,2}$',
+      caseSensitive: false,
+    ).firstMatch(q.words.trim());
+    final idHit = byId == null ? null : artifact(byId[1]!.toLowerCase());
     final hits = <SearchHit>[];
     for (final a in artifacts) {
       if (q.kind != null && a.kind != q.kind) continue;
@@ -1125,6 +1133,10 @@ class Project {
       if (q.excludeFilters.any((f) => carries(a, f.$1, f.$2))) continue;
       if (!q.missing.every((k) => empty(a, k))) continue;
       if (within != null && !ancestors(a.id).any((x) => x.id == within)) continue;
+      if (a == idHit) {
+        hits.add(SearchHit(a, 1 << 30, null, byId![2]));
+        continue;
+      }
       final title = a.title.toLowerCase();
       final body = a.body.toLowerCase();
       bool anywhere(String t) => title.contains(t) || body.contains(t) || a.tags.contains(t);

@@ -116,7 +116,7 @@ class ArtifactSearch extends StatefulWidget {
     super.key,
     required this.onPick,
     this.exclude = const {},
-    this.hint = 'Search titles and text; filter with #tag, status:open, priority:P1…',
+    this.hint = 'Search titles, text or an id; filter with #tag, status:open, priority:P1…',
     this.maxHeight = 420,
     this.initialQuery = '',
   });
