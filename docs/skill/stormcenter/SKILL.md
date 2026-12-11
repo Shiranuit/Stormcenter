@@ -67,7 +67,7 @@ When a project differs from this shape, propose the change, say what moves, and 
 - **Keep "now" short.** Give "now" to three to five items per section, and clear it when they are done.
 - **Edit in place:** use `edit_body` with exact passages, or with line ranges from `read_artifact` `line_numbers` (pass `if_updated`). Use `outline` and `section` for long documents, and `grep` with `context` to find a passage. Rewrite a whole body (`update_artifact`) only for a new document. An edit that would drop an anchor something links to is refused: keep the ` ^name` at the end of the block, and use `drop_anchors` only when the link should break.
 - **Use batches:** `link` with `links`, `set_fields` with `ids`, `read_artifact` with `ids`, `tag_artifacts` with `ids`, `update_relation` with `relations`, `answer_question` with a list of `shapes`.
-- **Lay out with the tools, not coordinates:** `frame` plus `arrange_on_board`, `arrange_as_tree` and `tidy_board`. Look at `view_board` after every layout change.
+- **Lay out with the tools, not coordinates:** `frame` plus `arrange_on_board`, `arrange_as_tree` and `tidy_board`. After every layout change, run `find_problems` for the faults and look at `view_board` (the whole map, then the frame you changed).
 - **Quality over volume.** A few sharp, linked ideas and well-asked questions beat a page of generic ones.
 - **Every change goes through the stormcenter tools.** Never edit the project's files on disk.
 - **Ask before wide changes:** moving many documents, deleting, renaming tags, replacing Kanban columns. When the user has already said to go ahead, make them and list them in the report. A rejected idea is set to `dropped` rather than deleted.

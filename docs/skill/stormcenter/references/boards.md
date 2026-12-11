@@ -37,7 +37,7 @@ A whiteboard per section would only repeat the folders, and relations between se
 - **Inside a subframe:** the source or decided core first, the ideas that expand it beside it, rivals side by side, and each question right below the card it is about.
 - **The section's tracker and its topic boards** go as cards in the section frame. A Kanban card shows its columns at board scale, all of them by default (about 1,550 wide for five). In a section frame, give it `w: 620` to show the first two columns, unless the frame is that wide anyway.
 - **Size.** Keep a subframe to about 15 cards and a section to about 40. Past that, move the detail to a topic board.
-- **Cards show their text:** a document card placed without a size shows its whole text (up to 640x900), so the board can be read without opening documents one by one. Keep that size: don't shrink cards to one small size to make the layout compact; a tall map is fine, the user zooms. `read_board` marks a card that hides text ("cut:"), and `find_problems` counts them per board: fix them with `update_board_nodes` `fit`. `fit` with `lead` (title and opening only) is for a compact board the user asked for. `scale_on_board` enlarges a frame's cards together and keeps the layout.
+- **Cards show their text:** a document card placed without a size is 480 wide and as tall as its text (up to 720), so the board can be read without opening documents one by one, and every card has the same width, so they line up in columns. Keep that size: don't shrink cards to make the layout compact; a tall map is fine, the user zooms. `read_board` marks a card that hides text ("cut:"), and `find_problems` counts them per board: fix them with `update_board_nodes` `fit`. `fit` with `lead` (title and opening only) is for a compact board the user asked for. `scale_on_board` enlarges a frame's cards together and keeps the layout.
 
 ## Building or reorganising a section frame
 
@@ -70,6 +70,7 @@ Make one in the section folder (`create_artifact` with kind `board`), then put i
 
 ## Checks after every layout change
 
-- Run `view_board`. Look for cards over cards, cards straddling a frame edge, connectors crossing a whole frame, cut-off text, and frames joined by accident.
+- Run `find_problems`: it lists cards over cards, cut cards, nodes lying on a frame that doesn't hold them, frames touching, and connectors running across a frame. Fix what it reports for this board.
+- Run `view_board` for what a list can't judge. Of the whole map, it is an overview (cards as blocks, each section with its counts): are sections balanced, related ones near each other, connectors short? Around a frame or a diagram, it shows the cards: does it read well, do arrows tangle?
 - Run `read_board` and check each frame's members. A node moved into a frame's area joins it.
 - Fold answered questions (`fold_answered_questions`) on boards about the current design. Keep them shown on boards about how decisions were reached.

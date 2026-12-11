@@ -35,18 +35,22 @@ const cardTitleLines = 4;
 double estimateLeadHeight(Artifact a, {double width = cardWidth}) =>
     estimateCardHeight(a, width: width, lead: true, max: 600);
 
-/// The size a document card is placed at when no size is given: its whole
-/// text ([estimateCardSize]), but no more than 640 wide and 900 tall, so a
-/// long document (a glossary) stays a card. Double-clicking reads the rest.
-(double, double) defaultCardSize(Artifact a) => switch (estimateCardSize(a)) {
-  (final w, _) when w > 640 => (640.0, estimateCardHeight(a, width: 640)),
-  final size => size,
-};
+/// Width of a document card placed on a whiteboard by the agent, and the
+/// most it grows tall (3:2): one width for every card, so they line up in
+/// columns whatever their length, about 60 characters a line.
+const documentCardWidth = 480.0, documentCardMaxHeight = 720.0;
 
-/// Whether a card of [w]x[h] for document [a] hides text it would show at
-/// its [defaultCardSize]: the height that size shows at width [w].
+/// The size a document card is placed at when no size is given: as tall
+/// as its whole text at [documentCardWidth], up to [documentCardMaxHeight];
+/// a longer one says it goes on, and double-clicking reads the rest.
+(double, double) defaultCardSize(Artifact a) =>
+    (documentCardWidth, estimateCardHeight(a, width: documentCardWidth, max: documentCardMaxHeight));
+
+/// The height a card [w] wide for document [a] needs to show what it would
+/// at its usual size (its text, up to [documentCardMaxHeight]), when that
+/// is more than [h]: the card hides text. Null when nothing is hidden.
 double? cutCardNeeds(Artifact a, double w, double h) {
-  final needs = math.min(estimateCardHeight(a, width: w), defaultCardSize(a).$2);
+  final needs = estimateCardHeight(a, width: w, max: documentCardMaxHeight);
   return needs > h + 12 ? needs : null;
 }
 

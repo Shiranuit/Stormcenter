@@ -1157,9 +1157,9 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
             'the title). Without x/y, nodes are laid out to the right of the '
             'existing content. A node placed in the area of a frame, or given '
             'frame, joins that frame. Without w and h, a document card is '
-            'sized to show its whole text (320 wide, wider for a long one, up '
-            'to 640x900; double-clicking it reads the rest), and a Kanban card '
-            'shows all its columns: cards draw their content at board '
+            '480 wide and as tall as its whole text, up to 720 (a longer one '
+            'says it goes on; double-clicking reads the rest): one width, so '
+            'cards line up in columns. A Kanban card shows all its columns: cards draw their content at board '
             'scale, so a bigger card shows more of it. To frame '
             'nodes already placed, use '
             'frame_on_board.',
@@ -1462,7 +1462,10 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
                     Schema.string(),
                     'Group to put the node in (any id); null takes it out of its group.',
                   ),
-                  'fit': Schema.bool(description: 'Size a document card or a shape to its text, a Kanban card to all its columns.'),
+                  'fit': Schema.bool(
+                    description: 'A document card keeps its width and takes the height of its text (up to 3:2); a shape '
+                        'fits its text, a Kanban card all its columns.',
+                  ),
                   'lead': Schema.bool(
                     description: 'With fit, a compact document card: it keeps its width and shows only its title and opening paragraph.',
                   ),
@@ -1573,9 +1576,14 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
             'nodes (around; a frame brings what it holds), of a region (x, y, '
             'w, h in board units), else of the whole board. It is drawn apart '
             'from the app: what the user sees is not moved. Its text has one '
-            'size whatever the scale, so on a large board long text is cut '
-            '(ending in "...") where the app would show it whole: zoom in on '
-            'a part (around, or a region) to read its cards and check shapes.',
+            'size whatever the scale, so long text is cut (ending in "...") '
+            'where the app would show it whole. Too far out to read cards (a '
+            'whole large map), it is an overview: cards are blocks of their '
+            'colour and each top frame says how many cards and open questions '
+            'it holds, to judge the arrangement, balance and connectors; '
+            'around a frame reads its cards. Faults that can be listed '
+            '(overlaps, cut cards, nodes off their frame, connectors across '
+            'frames) find_problems reports.',
         inputSchema: Schema.object(
           properties: {
             'board': Schema.string(),
@@ -2755,7 +2763,7 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
             w: (s['w'] as num?)?.toDouble() ?? fitted?.$1 ?? w,
             h: (s['h'] as num?)?.toDouble() ??
                 fitted?.$2 ??
-                (doc == null ? h : estimateCardHeight(doc, width: (s['w'] as num).toDouble())),
+                (doc == null ? h : estimateCardHeight(doc, width: (s['w'] as num).toDouble(), max: documentCardMaxHeight)),
           );
         }(),
     ];
@@ -3049,7 +3057,10 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
           text:
               'Board units x ${shot.left.round()} to ${shot.right.round()}, y ${shot.top.round()} to '
               '${shot.bottom.round()}, at ${shot.scale.toStringAsFixed(3)} px per unit; grid lines every '
-              '${shot.gridStep.round()} units.',
+              '${shot.gridStep.round()} units.'
+              '${shot.scale < overviewScale ? ' An overview: too far out to read cards, so they are blocks of their '
+                  'colour and each frame says what it holds. Look at the arrangement, balance, gaps and connectors; '
+                  'view_board with around: [a frame id] reads one frame.' : ''}',
         ),
       ],
     );

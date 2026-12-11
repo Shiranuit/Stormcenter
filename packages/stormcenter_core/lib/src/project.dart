@@ -1300,6 +1300,9 @@ class Project {
           cut.add(n.id);
         }
       }
+      for (final (kind, detail) in _layoutProblems(board)) {
+        add(kind, b, detail);
+      }
       // One line a board: a map can hold a hundred cards cut alike.
       if (cut.isNotEmpty) {
         add(
@@ -1311,6 +1314,113 @@ class Project {
       }
     }
     return out;
+  }
+
+  /// Layout faults on [board] that a picture shows but a reader of its text
+  /// cannot see, one line for each kind with a few node ids: cards over
+  /// cards, nodes on a frame that doesn't hold them, frames side by side
+  /// that touch, and connectors running across frames that hold neither of
+  /// their ends.
+  List<(String, String)> _layoutProblems(Board board) {
+    final out = <(String, String)>[];
+    String some(List<String> ids) => '${ids.take(6).join(', ')}${ids.length > 6 ? ', ...' : ''}';
+    bool hit(Box a, Box b, [double gap = 0]) =>
+        a.left < b.right + gap && b.left < a.right + gap && a.top < b.bottom + gap && b.top < a.bottom + gap;
+
+    // Cards hiding one another. Pictures, shapes and stickies may carry
+    // things on purpose, as may cards in a group.
+    const covering = [ArtifactKind.document, ArtifactKind.kanban, ArtifactKind.web, ArtifactKind.board];
+    final cards = [
+      for (final n in board.nodes)
+        if (n.type == BoardNodeType.artifact && n.group == null && covering.contains(artifact(n.artifact ?? '')?.kind)) n,
+    ];
+    final over = <String>[];
+    for (var i = 0; i < cards.length; i++) {
+      for (var j = i + 1; j < cards.length; j++) {
+        if (hit(Board.boxOf(cards[i]), Board.boxOf(cards[j]))) over.add('${cards[i].id} and ${cards[j].id}');
+      }
+    }
+    if (over.isNotEmpty) out.add(('overlap', '${over.length} pair(s) of cards overlap (${some(over)}): tidy_board'));
+
+    final frames = [for (final n in board.nodes) if (n.type == BoardNodeType.frame) n];
+    final stray = <String>[];
+    for (final n in board.nodes) {
+      if (n.type == BoardNodeType.frame) continue;
+      final own = {for (final f in board.framesOf(n)) f.id};
+      for (final f in frames) {
+        if (!own.contains(f.id) && hit(Board.boxOf(n), Board.boxOf(f))) {
+          stray.add('${n.id} on "${f.text ?? f.id}"');
+          break;
+        }
+      }
+    }
+    if (stray.isNotEmpty) {
+      out.add((
+        'off frame',
+        '${stray.length} node(s) lie on a frame that does not hold them (${some(stray)}): '
+            'update_board_nodes with frame, or move them out',
+      ));
+    }
+
+    final touching = <String>[];
+    for (var i = 0; i < frames.length; i++) {
+      for (var j = i + 1; j < frames.length; j++) {
+        final (a, b) = (frames[i], frames[j]);
+        if (board.frameOf(a.id)?.id == board.frameOf(b.id)?.id && hit(Board.boxOf(a), Board.boxOf(b), 20)) {
+          touching.add('"${a.text ?? a.id}" and "${b.text ?? b.id}"');
+        }
+      }
+    }
+    if (touching.isNotEmpty) {
+      out.add(('frames touching', '${touching.length} pair(s) of frames touch or overlap (${some(touching)}): tidy_board'));
+    }
+
+    final across = <String>[];
+    for (final e in board.edges) {
+      final route = board.routeOf(e);
+      if (route == null || route.length < 2) continue;
+      // The frames around either end, and those inside an end that is one.
+      final own = <String>{e.from, e.to};
+      for (final id in [e.from, e.to]) {
+        if (board.node(id) case final n?) {
+          own.addAll(board.framesOf(n).map((f) => f.id));
+          if (n.type == BoardNodeType.frame) own.addAll(board.inside(n).map((m) => m.id));
+        }
+      }
+      for (final f in frames) {
+        if (!own.contains(f.id) && _routeCrosses(route, Board.boxOf(f))) {
+          across.add('${e.id} across "${f.text ?? f.id}"');
+          break;
+        }
+      }
+    }
+    if (across.isNotEmpty) {
+      out.add((
+        'connector across frame',
+        '${across.length} connector(s) run across a frame that holds neither end (${some(across)}): '
+            'arrange_by_connections on the whole board puts linked frames side by side; where every section '
+            'links to others, some stay',
+      ));
+    }
+    return out;
+  }
+
+  /// Whether the polyline [route] passes through the inside of [box] (its
+  /// edge, less a margin, doesn't count), sampled every 10 units.
+  static bool _routeCrosses(List<BoardPoint> route, Box box) {
+    const margin = 6.0;
+    for (var i = 1; i < route.length; i++) {
+      final (x1, y1) = route[i - 1];
+      final (x2, y2) = route[i];
+      final steps = math.max(1, (math.sqrt((x2 - x1) * (x2 - x1) + (y2 - y1) * (y2 - y1)) / 10).ceil());
+      for (var s = 0; s <= steps; s++) {
+        final x = x1 + (x2 - x1) * s / steps, y = y1 + (y2 - y1) * s / steps;
+        if (x > box.left + margin && x < box.right - margin && y > box.top + margin && y < box.bottom - margin) {
+          return true;
+        }
+      }
+    }
+    return false;
   }
 
   /// The whiteboards showing [id] as a card, and the Kanbans showing it,
@@ -2924,13 +3034,14 @@ class Project {
         if (a == null || (a.kind != ArtifactKind.document && a.kind != ArtifactKind.kanban)) {
           throw ProjectException('Only a document or Kanban card or a shape can be fitted to its content ("$id" is none)');
         }
-        // A Kanban shows all its columns, at board scale; with lead, a
-        // document its title and opening, at the card's width.
+        // A Kanban shows all its columns, at board scale. A document keeps
+        // the card's width, so cards stay in their columns, and takes the
+        // height of its text (up to 3:2), or with lead of its opening.
         final (w, h) = a.kind == ArtifactKind.kanban
             ? estimateKanbanCardSize(readKanban(a.id))
             : u['lead'] == true
             ? (node.w, estimateLeadHeight(a, width: node.w))
-            : estimateCardSize(a);
+            : (node.w, estimateCardHeight(a, width: node.w, max: documentCardMaxHeight));
         node
           ..w = w
           ..h = h;

@@ -235,7 +235,8 @@ A whiteboard is for thinking spatially: how ideas fit together. It is a view: re
 
 ## Layout
 - Read the board first (read_board) and work with its existing arrangement: place new cards near what they relate to, in free space, never on top of other nodes.
-- view_board draws the board (or the part around some nodes) as a picture, with ids and a grid in board units, pictures included, without moving the user's view. Look at it before and after rearranging: overlaps, crossing connectors and lopsided frames show there that coordinates hide.
+- view_board draws the board (or the part around some nodes) as a picture, with ids and a grid in board units, pictures included, without moving the user's view. The whole of a large map comes as an overview (cards as coloured blocks, each top frame with its count of cards and open questions): look at it for the big picture, whether sections are balanced, related ones near each other, connectors short. Around a frame, it reads the cards: whether a diagram reads well, arrows tangle, a frame is lopsided.
+- find_problems lists the layout faults a picture would show, per board: cards overlapping, document cards hiding text, nodes lying on a frame that doesn't hold them, frames touching, connectors running across frames. Run it after rearranging.
 - update_board_nodes resizes cards (w, h), or fits a document card to its text (fit).
 - Leave about 40 to 60 units between cards. Group by theme into frames (frame_on_board), one per cluster.
 - arrange_on_board lays nodes out in an even grid; given a single frame, it lays out what the frame holds and fits the frame around it. tidy_board spreads apart whatever overlaps on the whole board (inside frames first, growing them). Use them instead of computing coordinates by hand. tidy_board moves only what overlaps, by the shorter way out (right or down), so a careful layout or a diagram keeps its shape. arrange_on_board with order given follows the order of the ids (or of the frame's members) instead of where they stand.
@@ -247,7 +248,7 @@ A whiteboard is for thinking spatially: how ideas fit together. It is a view: re
 - Without x/y, place_on_board lays the new nodes out in rows to the right of the existing content: fine for a quick drop, then frame and arrange them.
 - A document card's height is only known once placed: rather than giving cards coordinates by hand, put them in a frame and let arrange_on_board lay the frame out. Frames grow as they are arranged: read the board again before placing anything beside them.
 - copy_on_board copies nodes, with their frames' contents and the lines among them, on the same board or onto another: a legend, a diagram, a layout to reuse.
-- Without w and h, a document card is sized to its text (estimated): 320 wide and as tall as it needs, or, for a long document, wider (up to 1280) so it is not a tall ribbon. A Kanban card shows all its columns (about 300 a column). Give w and h only to override that.
+- Without w and h, a document card is 480 wide and as tall as its text (estimated), up to 720: every card the same width, so they line up in columns. A Kanban card shows all its columns (about 300 a column). Give w and h only to override that.
 - Cards draw documents, Kanbans and web pages at board scale, like the text of every other card: a bigger card shows more of it, not larger. Pictures, videos and nested boards fit their card instead.
 - A card's text is cut off (faded) when it is longer than the card; the user can fit cards to their content in the app, or open them by double-clicking. Keep cards to the point.
 - Keep a board to one topic. For a large topic, nest smaller boards inside a main one.
@@ -331,7 +332,7 @@ A whiteboard draws as well as it arranges: processes, decision trees, maps of a 
 - view_board shows pictures as they lie on the board.
 
 ## Check the result
-- view_board after drawing: text cut off in a shape, arrows crossing, frames overlapping and nodes that joined the wrong frame show there. Fix them (update_board_nodes w/h, update_board_edges points, tidy_board) before moving on.''';
+- view_board around the diagram after drawing: text cut off in a shape and arrows crossing show there; find_problems lists overlaps, nodes off their frame and frames touching. Fix them (update_board_nodes w/h, update_board_edges points, tidy_board) before moving on.''';
 
 const _comments = '''
 # Comments
