@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'package:stormcenter_core/stormcenter_core.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/services.dart';
@@ -111,6 +112,10 @@ Future<bool> confirm(
 // ------------------------------------------------------------------ search
 
 /// A search field with keyboard-navigable results.
+/// Something besides artifacts a search can find: a frame or a note on a
+/// board. Found by the words of its [title] and [text].
+typedef SearchExtra = ({String id, String title, String? detail, String text, IconData icon});
+
 class ArtifactSearch extends StatefulWidget {
   const ArtifactSearch({
     super.key,
@@ -120,7 +125,14 @@ class ArtifactSearch extends StatefulWidget {
     this.maxHeight = 420,
     this.initialQuery = '',
     this.only,
+    this.extras = const [],
+    this.onPickExtra,
   });
+
+  /// Listed above the artifacts when the words typed are in them (all of
+  /// them, up to a few, before anything is typed).
+  final List<SearchExtra> extras;
+  final void Function(String id)? onPickExtra;
 
   final void Function(SearchHit hit) onPick;
   final Set<String> exclude;
@@ -147,6 +159,20 @@ class _ArtifactSearchState extends State<ArtifactSearch> {
     super.dispose();
   }
 
+  List<SearchExtra> _extras() {
+    if (widget.extras.isEmpty) return const [];
+    final words = _query.text.toLowerCase().split(RegExp(r'\s+')).where((w) => w.isNotEmpty).toList();
+    // Filters (#tag, status:open) are for documents.
+    if (words.any((w) => w.startsWith('#') || w.contains(':'))) return const [];
+    return widget.extras
+        .where((e) {
+          final text = '${e.title} ${e.text}'.toLowerCase();
+          return words.every(text.contains);
+        })
+        .take(words.isEmpty ? 12 : 20)
+        .toList();
+  }
+
   List<SearchHit> _hits(Project project) {
     // `#tag`, `status:open`, `priority:none`, `in:Folder`, `title:x`,
     // `"a phrase"`, `-word`... (see Project.parseQuery); filters alone list
@@ -163,8 +189,11 @@ class _ArtifactSearchState extends State<ArtifactSearch> {
   Widget build(BuildContext context) {
     final ws = WorkspaceScope.of(context);
     final scheme = Theme.of(context).colorScheme;
+    final extras = _extras();
     final hits = _hits(ws.project);
-    if (_index >= hits.length) _index = hits.isEmpty ? 0 : hits.length - 1;
+    final count = extras.length + hits.length;
+    if (_index >= count) _index = count == 0 ? 0 : count - 1;
+    void pick(int i) => i < extras.length ? widget.onPickExtra?.call(extras[i].id) : widget.onPick(hits[i - extras.length]);
 
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -173,9 +202,9 @@ class _ArtifactSearchState extends State<ArtifactSearch> {
         CallbackShortcuts(
           bindings: {
             const SingleActivator(LogicalKeyboardKey.arrowDown): () =>
-                setState(() => _index = (_index + 1).clamp(0, hits.length - 1)),
+                setState(() => _index = (_index + 1).clamp(0, math.max(0, count - 1))),
             const SingleActivator(LogicalKeyboardKey.arrowUp): () =>
-                setState(() => _index = (_index - 1).clamp(0, hits.length - 1)),
+                setState(() => _index = (_index - 1).clamp(0, math.max(0, count - 1))),
           },
           child: TextField(
             controller: _query,
@@ -187,23 +216,56 @@ class _ArtifactSearchState extends State<ArtifactSearch> {
             ),
             onChanged: (_) => setState(() => _index = 0),
             onSubmitted: (_) {
-              if (hits.isNotEmpty) widget.onPick(hits[_index]);
+              if (count > 0) pick(_index);
             },
           ),
         ),
         const SizedBox(height: 8),
         ConstrainedBox(
           constraints: BoxConstraints(maxHeight: widget.maxHeight),
-          child: hits.isEmpty
+          child: count == 0
               ? Padding(
                   padding: const EdgeInsets.all(16),
                   child: Text('No matches', style: TextStyle(color: scheme.onSurfaceVariant)),
                 )
               : ListView.builder(
                   shrinkWrap: true,
-                  itemCount: hits.length,
+                  itemCount: count,
                   itemBuilder: (context, i) {
-                    final h = hits[i];
+                    if (i < extras.length) {
+                      final e = extras[i];
+                      return Material(
+                        color: i == _index ? scheme.secondaryContainer : Colors.transparent,
+                        borderRadius: BorderRadius.circular(6),
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(6),
+                          onTap: () => pick(i),
+                          onHover: (v) {
+                            if (v) setState(() => _index = i);
+                          },
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                            child: Row(
+                              children: [
+                                Icon(e.icon, size: 18, color: scheme.onSurfaceVariant),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Text(
+                                    e.title,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(fontWeight: FontWeight.w500),
+                                  ),
+                                ),
+                                if (e.detail != null)
+                                  Text(e.detail!, style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
+                              ],
+                            ),
+                          ),
+                        ),
+                      );
+                    }
+                    final h = hits[i - extras.length];
                     final parent = h.artifact.parent == null
                         ? null
                         : ws.project.artifact(h.artifact.parent!);
@@ -212,7 +274,7 @@ class _ArtifactSearchState extends State<ArtifactSearch> {
                       borderRadius: BorderRadius.circular(6),
                       child: InkWell(
                         borderRadius: BorderRadius.circular(6),
-                        onTap: () => widget.onPick(h),
+                        onTap: () => pick(i),
                         onHover: (v) {
                           if (v) setState(() => _index = i);
                         },
@@ -284,7 +346,12 @@ class _ArtifactSearchState extends State<ArtifactSearch> {
 /// Finds a card on a board: a search over [cards] (artifact ids) only,
 /// the latest changed first until something is typed. [onPick] gets the
 /// artifact picked.
-Future<void> showCardSearch(BuildContext context, {required Set<String> cards, required void Function(String id) onPick}) {
+Future<void> showCardSearch(
+  BuildContext context, {
+  required Set<String> cards,
+  required void Function(String id) onPick,
+  List<SearchExtra> extras = const [],
+}) {
   final ws = WorkspaceScope.read(context);
   return showDialog<void>(
     context: context,
@@ -298,10 +365,15 @@ Future<void> showCardSearch(BuildContext context, {required Set<String> cards, r
             padding: const EdgeInsets.all(14),
             child: ArtifactSearch(
               only: cards,
-              hint: 'Find a card on this board: title, text or id',
+              extras: extras,
+              hint: 'Find a card or a frame on this board: title, text or id',
               onPick: (hit) {
                 Navigator.pop(dialogContext);
                 onPick(hit.artifact.id);
+              },
+              onPickExtra: (id) {
+                Navigator.pop(dialogContext);
+                onPick(id);
               },
             ),
           ),
