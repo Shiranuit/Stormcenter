@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 import 'package:re_editor/re_editor.dart';
 
+import '../../app/app_state.dart';
 import '../board/board_screen.dart';
 import '../board/board_canvas.dart';
 import '../editor/markdown_editor.dart';
@@ -615,8 +616,8 @@ class _DocumentBodyState extends State<DocumentBody> {
     return LayoutBuilder(
       builder: (context, c) {
         // The text column is at most 820 wide and centred; the outline takes
-        // the margin on its right.
-        final side = (c.maxWidth - 820) / 2 - 24;
+        // the margin on its right (none at full width: a button).
+        final side = AppScope.pageLayout(context).full ? 0.0 : (c.maxWidth - 820) / 2 - 24;
         final wide = side >= 180;
         return Stack(
           children: [
@@ -752,7 +753,7 @@ class _DocumentBodyState extends State<DocumentBody> {
         padding: const EdgeInsets.fromLTRB(16, 0, 24, 120),
         child: Center(
           child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 820),
+            constraints: BoxConstraints(maxWidth: AppScope.pageLayout(context).full ? double.infinity : 820),
             // Dragging selects text (across blocks too); a click still edits.
             child: CallbackShortcuts(
               bindings: {
