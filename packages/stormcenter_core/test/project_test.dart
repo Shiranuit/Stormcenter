@@ -1916,6 +1916,36 @@ Intro to places.
       expect(project.artifacts.where((a) => a.title == 'X'), isEmpty, reason: 'nothing written');
     });
 
+    test('a status further on is reached through the statuses between, requirements met', () {
+      project.defineType(
+        const TypeDef(
+          key: 'task',
+          statuses: [FieldOption('todo'), FieldOption('doing'), FieldOption('review'), FieldOption('done')],
+          transitions: [
+            Transition(from: ['todo'], to: 'doing', label: 'Start'),
+            Transition(from: ['doing'], to: 'review', label: 'Submit'),
+            Transition(from: ['review'], to: 'done', label: 'Close', requires: 'answer'),
+            Transition(from: ['done'], to: 'todo', label: 'Reopen'),
+          ],
+        ),
+      );
+      final t = project.createArtifact(title: 'Draw the map', type: 'task');
+      expect(
+        project.schema.type('task')!.reachableFrom('todo').map((r) => '${r.to}:${r.path.length}'),
+        ['doing:1', 'review:2', 'done:3'],
+      );
+      project.setStatus(t.id, 'review');
+      expect(project.require(t.id).status, 'review', reason: 'todo to review through doing, in one go');
+      expect(() => project.setStatus(t.id, 'done'), throwsA(predicate((e) => '$e'.contains('no answer'))));
+      expect(() => project.setStatus(t.id, 'todo'), throwsA(isA<ProjectException>()), reason: 'only through done, unmet');
+      final fresh = project.createArtifact(title: 'Name the regions', type: 'task');
+      expect(() => project.setStatus(fresh.id, 'done'), throwsA(isA<ProjectException>()), reason: 'the chain has an unmet requirement');
+      expect(project.require(fresh.id).status, 'todo');
+      project.appendBody(t.id, '## Answer\n\nDrawn.');
+      project.setStatus(t.id, 'done');
+      expect(project.require(t.id).status, 'done');
+    });
+
     test('fields are defined, checked, saved and read back', () {
       project.transaction('Schema', () {
         project.defineField(

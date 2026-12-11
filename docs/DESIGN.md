@@ -97,7 +97,7 @@ The file name `<slug>--<id>.md` is just for readability. The frontmatter `id` is
    "options": [{"value": "P1", "color": "#d9534f", "description": "This milestone"}, {"value": "P2"}]}}}
 ```
 
-  `transitions` absent means any move between statuses; `requires: "answer"` is the only requirement so far. Keys are lowercase words joined by `-`; `title`, `tags`, `type`, `status` and the other frontmatter keys are reserved.
+  `transitions` absent means any move between statuses; `requires: "answer"` is the only requirement so far. A status further on is reached in one change through the statuses between (`TypeDef.pathTo`: the shortest chain whose requirements are met; if every chain has an unmet one, the error names it), so proposal → favoured → decided lets a proposal be decided at once. Menus list the direct moves, then the further statuses ("Decide (via Favoured)", `reachableFrom`); MCP replies say "further in one go". Keys are lowercase words joined by `-`; `title`, `tags`, `type`, `status` and the other frontmatter keys are reserved.
 - Schema edits (`defineType`, `removeType`, `defineField`, `removeField`) are journalled and undoable; `fields.json` is watched and in the agent's undo snapshot, like `tags.json`. Removing a field leaves documents' values in place, unshown.
 - Search filters by any of them: `type:question`, `status:open`, `priority:P1` (for `choices`, any of the values).
 

@@ -680,14 +680,29 @@ class Project {
       if (def.status(status) == null) {
         throw ProjectException('${def.name} has no status "$status": ${def.statuses.map((x) => x.value).join(', ')}');
       }
-      final move = def.movesFrom(a.status).where((t) => t.to == status).firstOrNull;
-      if (move == null) {
-        final allowed = def.movesFrom(a.status).map((t) => t.to);
+      // Directly, or through statuses between (each move's requirement
+      // met): a chain of moves in one go.
+      bool met(Transition t) {
+        if (t.requires == null) return true;
+        try {
+          _checkRequirement(a, t.requires!, t);
+          return true;
+        } on ProjectException {
+          return false;
+        }
+      }
+
+      final path = def.pathTo(a.status, status, allowed: met) ?? def.pathTo(a.status, status);
+      if (path == null) {
+        final allowed = def.reachableFrom(a.status).map((r) => r.to);
         throw ProjectException(
           '${def.name}: "${a.status}" can\'t become "$status"${allowed.isEmpty ? '' : '; it can become ${allowed.join(', ')}'}',
         );
       }
-      if (move.requires case final r?) _checkRequirement(a, r, move);
+      // A chain only through an unmet requirement: say which.
+      for (final move in path) {
+        if (move.requires case final r?) _checkRequirement(a, r, move);
+      }
       newStatus = status;
     }
     for (final e in values.entries) {
