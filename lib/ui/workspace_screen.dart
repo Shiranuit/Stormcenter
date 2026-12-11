@@ -297,6 +297,11 @@ class _Toolbar extends StatelessWidget {
                   onPressed: () => createFlow(context, kind: kind),
                   child: Text(kindLabel(kind)),
                 ),
+              MenuItemButton(
+                leadingIcon: const Icon(Icons.account_tree_outlined, size: 18),
+                onPressed: () => mermaidFlow(context),
+                child: const Text('Whiteboard from Mermaid…'),
+              ),
               const Divider(height: 8),
               MenuItemButton(
                 leadingIcon: const Icon(questionIcon, size: 18, color: questionColor),

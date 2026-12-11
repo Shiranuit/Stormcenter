@@ -16,6 +16,7 @@ import 'ids.dart';
 import 'journal.dart';
 import 'kanban.dart';
 import 'markdown.dart';
+import 'mermaid.dart';
 import 'model.dart';
 
 class ProjectException implements Exception {
@@ -1155,6 +1156,11 @@ class Project {
     final ext = p.extension(sourcePath);
     final kind = ArtifactKind.fromExtension(ext);
     final name = title ?? p.basenameWithoutExtension(sourcePath);
+    // A flowchart becomes a whiteboard; another Mermaid diagram, a file.
+    if (const ['.mmd', '.mermaid'].contains(ext.toLowerCase())) {
+      final text = source.readAsStringSync();
+      if (MermaidChart.looksLike(text)) return importMermaid(text, title: name, parent: parent).board;
+    }
     if (kind == ArtifactKind.document) {
       var body = source.readAsStringSync();
       body = body.replaceFirst(
@@ -1164,6 +1170,50 @@ class Project {
       return createArtifact(title: name, parent: parent, body: body);
     }
     return _storeMedia(kind, ext, name, parent, (dest) => source.copySync(dest));
+  }
+
+  /// A new whiteboard drawing Mermaid flowchart [source]: its shapes, lines
+  /// and subgraphs (as frames), laid out along its direction. The board's
+  /// notes keep the source, in a `mermaid` code block. [title] defaults to
+  /// the chart's own, else "Flowchart". Returns the board and the
+  /// statements left out because they could not be read. Throws a
+  /// [ProjectException] when [source] is not a flowchart.
+  ({Artifact board, List<String> skipped}) importMermaid(String source, {String? title, String? parent}) {
+    final MermaidChart chart;
+    try {
+      chart = MermaidChart.parse(source);
+    } on FormatException catch (e) {
+      throw ProjectException(e.message);
+    }
+    final name = (title?.trim().isNotEmpty ?? false) ? title!.trim() : chart.title ?? 'Flowchart';
+    final board = createArtifact(
+      title: name,
+      kind: ArtifactKind.board,
+      parent: parent,
+      body: mermaidNotes(source),
+    );
+    final clip = chart.toBoard();
+    pasteOnBoard(board.id, clip.nodes, clip.edges);
+    return (board: require(board.id), skipped: chart.skipped);
+  }
+
+  /// Draws Mermaid flowchart [source] on board [boardId], its top-left
+  /// corner at [x], [y]. Returns what was added and the statements left out.
+  ({List<BoardNode> nodes, List<BoardEdge> edges, List<String> skipped}) drawMermaid(
+    String boardId,
+    String source, {
+    double x = 0,
+    double y = 0,
+  }) {
+    final MermaidChart chart;
+    try {
+      chart = MermaidChart.parse(source);
+    } on FormatException catch (e) {
+      throw ProjectException(e.message);
+    }
+    final clip = chart.toBoard();
+    final added = pasteOnBoard(boardId, clip.nodes, clip.edges, dx: x, dy: y);
+    return (nodes: added.nodes, edges: added.edges, skipped: chart.skipped);
   }
 
   /// Stores [bytes] (a pasted picture, say) as a new media artifact whose

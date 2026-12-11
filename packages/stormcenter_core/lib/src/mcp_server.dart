@@ -558,6 +558,34 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
     ),
     (
       Tool(
+        name: 'draw_mermaid',
+        description:
+            'Draws a Mermaid flowchart (flowchart or graph, any direction) as '
+            'whiteboard shapes and drawn lines, laid out along its direction; '
+            'subgraphs become frames, link labels, arrowheads, dotted and '
+            'thick links, style/classDef fills and strokes carry over. '
+            'Without board, makes a new whiteboard (in parent, titled title or '
+            "the chart's front-matter title) whose notes keep the source; with "
+            'board, draws it on that board with its top-left corner at x, y '
+            '(default: right of what is there). Lists statements it could not '
+            'read. A .mmd or .mermaid file given to import_file does the same '
+            'as a new board.',
+        inputSchema: Schema.object(
+          properties: {
+            'source': Schema.string(description: 'The Mermaid flowchart text.'),
+            'board': Schema.string(description: 'Board id to draw on; omit for a new board.'),
+            'title': Schema.string(),
+            'parent': Schema.string(description: 'Folder id, for a new board.'),
+            'x': Schema.num(),
+            'y': Schema.num(),
+          },
+          required: ['source'],
+        ),
+      ),
+      _drawMermaid,
+    ),
+    (
+      Tool(
         name: 'promote',
         description:
             'Turns a heading section (or a single block) into its own '
@@ -1650,6 +1678,32 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
       title: _optString(args, 'title'),
     );
     return _text('Imported ${_line(a)}');
+  }
+
+  CallToolResult _drawMermaid(Map<String, Object?> args) {
+    final source = _string(args, 'source');
+    final boardId = _optString(args, 'board');
+    final b = StringBuffer();
+    List<String> skipped;
+    if (boardId == null) {
+      final made = project.importMermaid(source, title: _optString(args, 'title'), parent: _optString(args, 'parent'));
+      final board = project.readBoard(made.board.id);
+      b.write('Made ${_line(made.board)}: ${board.nodes.length} nodes, ${board.edges.length} lines.');
+      skipped = made.skipped;
+    } else {
+      final board = project.readBoard(boardId);
+      final right = board.nodes.fold(0.0, (x, n) => x > n.x + n.w + 120 ? x : n.x + n.w + 120);
+      final x = (args['x'] as num?)?.toDouble() ?? right;
+      final y = (args['y'] as num?)?.toDouble() ?? 0;
+      final drawn = project.drawMermaid(boardId, source, x: x, y: y);
+      b.write('Drew ${drawn.nodes.length} nodes and ${drawn.edges.length} lines at ($x, $y): ');
+      b.write(drawn.nodes.map((n) => '${n.id} "${n.text ?? ''}"').join(', '));
+      skipped = drawn.skipped;
+    }
+    if (skipped.isNotEmpty) {
+      b.write('\nNot read: ${skipped.map((s) => '`$s`').join('; ')}');
+    }
+    return _text(b.toString());
   }
 
   CallToolResult _guide(Map<String, Object?> args) {

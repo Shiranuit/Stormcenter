@@ -447,6 +447,8 @@ class _DocumentBodyState extends State<DocumentBody> {
         await _pickMedia(index);
       case 'embed':
         await _pickEmbed(index);
+      case 'mermaid':
+        _mermaidToBoard(doc, index);
       case 'delete':
         if (artifact.body != ws.project.artifact(artifact.id)?.body) return;
         final d = MarkdownDoc(artifact.body);
@@ -465,6 +467,33 @@ class _DocumentBodyState extends State<DocumentBody> {
         d.replaceLines(b.start, b.end, ['- [[${link?.target}|$title]]']);
         ws.mutate(label: 'Edit', (p) => p.updateArtifact(artifact.id, body: _normalize(d.text)));
     }
+  }
+
+  /// Turns the mermaid code block [index] into a whiteboard beside this
+  /// page, embedded where the block was; the board's notes keep the source.
+  void _mermaidToBoard(MarkdownDoc doc, int index) {
+    final ws = WorkspaceScope.read(context);
+    final source = mermaidIn(doc.blockText(doc.blocks[index]));
+    if (source == null || artifact.body != ws.project.artifact(artifact.id)?.body) return;
+    final made = ws.mutate(label: 'Turn into a whiteboard', (p) {
+      final chart = MermaidChart.parse(source);
+      final made = p.importMermaid(
+        source,
+        title: chart.title ?? '${artifact.title}: flowchart',
+        parent: artifact.kind == ArtifactKind.folder ? artifact.id : artifact.parent,
+      );
+      final d = MarkdownDoc(p.require(artifact.id).body);
+      final b = d.blocks[index];
+      d.replaceLines(b.start, b.end, embedLine(made.board.id, made.board.title).split('\n'));
+      p.updateArtifact(artifact.id, body: _normalize(d.text));
+      return made;
+    });
+    if (made == null) return;
+    _snack(
+      made.skipped.isEmpty
+          ? 'Now the whiteboard "${made.board.title}"; its notes keep the source'
+          : 'Now the whiteboard "${made.board.title}"; left out: ${made.skipped.join(' · ')}',
+    );
   }
 
   void _snack(String message) => showToast(context, message);
@@ -913,6 +942,12 @@ class _BlockTileState extends State<_BlockTile> {
     return (body?.fontSize ?? 14) * (body?.height ?? 1.55);
   }
 
+  /// A flowchart in a ```mermaid block.
+  bool get _isMermaid {
+    final source = mermaidIn(widget.doc.blockText(widget.block));
+    return source != null && MermaidChart.looksLike(source);
+  }
+
   Widget _menu(bool isEmbed) {
     final canPromote = !isEmbed && widget.block.type != BlockType.rule;
     return PopupMenuButton<String>(
@@ -948,6 +983,7 @@ class _BlockTileState extends State<_BlockTile> {
         if (canPromote) _item('comment', Icons.add_comment_outlined, 'Comment on this block'),
         if (canPromote) _item('ask', Icons.help_outline_rounded, 'Ask a question about this block'),
         const PopupMenuDivider(),
+        if (_isMermaid) _item('mermaid', Icons.account_tree_outlined, 'Turn into a whiteboard'),
         _item('insert', Icons.add_rounded, 'Insert text below'),
         _item('embed', Icons.dashboard_customize_outlined, 'Embed a document, whiteboard or Kanban below…'),
         _item('media', Icons.add_photo_alternate_outlined, 'Insert a picture, video or file below…'),

@@ -1063,6 +1063,7 @@ class BoardCanvasState extends State<BoardCanvas> {
         await addMedia(await clipboardMedia(), world: at);
         return;
       }
+      if (MermaidChart.looksLike(text) && _pasteMermaid(text, at)) return;
       final node = BoardNode(id: '', type: BoardNodeType.text, w: 320, h: 40, text: text.trim());
       fitTextNode(node);
       place([node], world: at);
@@ -1073,17 +1074,52 @@ class BoardCanvasState extends State<BoardCanvas> {
     _pasteClip(clip, dx: at.dx - (b.left + b.right) / 2, dy: at.dy - (b.top + b.bottom) / 2, label: 'Paste');
   }
 
+  /// Draws Mermaid flowchart [source] centred on [at]; the board's notes
+  /// keep the source. False when it can't be read as a flowchart.
+  bool _pasteMermaid(String source, Offset at) {
+    final MermaidChart chart;
+    try {
+      chart = MermaidChart.parse(source);
+    } on FormatException {
+      return false;
+    }
+    final clip = chart.toBoard();
+    final b = clip.bounds;
+    if (b == null) return false;
+    _pasteClip(
+      clip,
+      dx: at.dx - (b.left + b.right) / 2,
+      dy: at.dy - (b.top + b.bottom) / 2,
+      label: 'Paste flowchart',
+      also: (p) {
+        final notes = p.require(widget.boardId).body.trimRight();
+        p.updateArtifact(widget.boardId, body: [if (notes.isNotEmpty) notes, mermaidNotes(source)].join('\n\n'));
+      },
+    );
+    if (chart.skipped.isNotEmpty) {
+      showToast(context, 'Left out ${chart.skipped.length} line${chart.skipped.length == 1 ? '' : 's'} not understood: ${chart.skipped.first}');
+    }
+    return true;
+  }
+
   /// Copies the selection next to itself.
   void duplicateSelection() {
     final clip = _clipOfSelection();
     if (clip != null) _pasteClip(clip, dx: 40, dy: 40, label: 'Duplicate');
   }
 
-  void _pasteClip(BoardClip clip, {required double dx, required double dy, required String label}) {
-    final added = _ws.mutate(
-      label: label,
-      (p) => p.pasteOnBoard(widget.boardId, clip.nodes, clip.edges, dx: dx.roundToDouble(), dy: dy.roundToDouble()),
-    );
+  void _pasteClip(
+    BoardClip clip, {
+    required double dx,
+    required double dy,
+    required String label,
+    void Function(Project p)? also,
+  }) {
+    final added = _ws.mutate(label: label, (p) {
+      final added = p.pasteOnBoard(widget.boardId, clip.nodes, clip.edges, dx: dx.roundToDouble(), dy: dy.roundToDouble());
+      also?.call(p);
+      return added;
+    });
     if (added == null) return;
     final held = {for (final n in added.nodes) ...?n.members};
     setState(() {

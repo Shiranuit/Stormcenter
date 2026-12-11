@@ -299,6 +299,28 @@ void main() {
     expect((three.last.x - cards.last.x, three.last.y - cards.last.y), (40.0, 40.0));
   });
 
+  testWidgets('a Mermaid flowchart pasted on a board is drawn there, its source kept in the notes', (tester) async {
+    const chart = 'flowchart LR\n  A[Ask] -->|then| B{Choose}';
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.getData') return {'text': chart};
+      return null;
+    });
+    addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null));
+    await pumpBoard(tester);
+    final canvas = tester.state<BoardCanvasState>(find.byType(BoardCanvas).first);
+    await tester.runAsync(() => canvas.paste(world: const Offset(1000, 800)));
+    await tester.pumpAndSettle();
+
+    final shapes = saved().nodes.where((n) => n.type == BoardNodeType.shape).toList();
+    expect(shapes.map((n) => (n.text, n.shape)), [('Ask', 'rect'), ('Choose', 'diamond')]);
+    final left = shapes.first.x, right = shapes.last.x + shapes.last.w;
+    expect((left + right) / 2, closeTo(1000, 1), reason: 'centred where it was pasted');
+    final line = saved().edges.singleWhere((e) => e.isLine);
+    expect((line.label, line.heads), ('then', 'end'));
+    expect(mermaidIn(project.require(board.id).body), chart);
+    expect(ws.undoLabel, 'Paste flowchart');
+  });
+
   testWidgets('a picture dropped on the board is a document in its folder, its card its shape', (tester) async {
     final folder = project.createArtifact(title: 'Shots', kind: ArtifactKind.folder);
     project.moveArtifact(board.id, parent: folder.id);
