@@ -228,6 +228,10 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
             'folder': Schema.string(description: 'Only inside this folder (id or title), at any depth.'),
             'sort': Schema.string(description: 'relevance (default), updated, created or title.'),
             'limit': Schema.int(description: 'Default 20.'),
+            'preview': Schema.bool(
+              description: 'Under each hit without a matching passage, the first line of its text: '
+                  'with a filter-only query (status:decided), a digest in one call.',
+            ),
           },
         ),
         annotations: ToolAnnotations(readOnlyHint: true),
@@ -302,6 +306,9 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
             'section': Schema.string(description: 'A heading title: only that section.'),
             'outline': Schema.bool(description: 'Only the headings, with their line numbers.'),
             'expand_embeds': Schema.bool(),
+            'body_only': Schema.bool(
+              description: 'Only the title and the text, without relations, links and the rest of the header.',
+            ),
           },
         ),
         annotations: ToolAnnotations(readOnlyHint: true),
@@ -1681,6 +1688,19 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
       if (h.snippet != null) {
         final where = h.anchor == null ? '' : ' (^${h.anchor})';
         b.writeln('    ${h.snippet!.replaceAll('\n', '\n    ')}$where');
+      } else if (args['preview'] == true) {
+        // The opening lines, until there is a sentence's worth: a first
+        // line like "Decided (user):" alone says little.
+        final lines = h.artifact.body
+            .split('\n')
+            .map((l) => stripAnchor(l).trim())
+            .where((l) => l.isNotEmpty && !l.startsWith('#') && !l.startsWith('!['));
+        var first = '';
+        for (final l in lines.take(3)) {
+          first = first.isEmpty ? l : '$first $l';
+          if (first.length >= 80) break;
+        }
+        if (first.isNotEmpty) b.writeln('    ${_clipLine(first)}');
       }
     }
     return _text(b.toString());
@@ -1778,7 +1798,9 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
 
   CallToolResult _readOne(Map<String, Object?> args) {
     final a = project.require(_string(args, 'id'));
-    final b = StringBuffer()..write(_header(a, full: true));
+    // body_only: the title line, then the text, without the metadata.
+    final b = StringBuffer()
+      ..write(args['body_only'] == true ? '# ${a.title} [${a.id}]\n' : _header(a, full: true));
     final content = <Content>[];
     switch (a.kind) {
       case ArtifactKind.folder:
