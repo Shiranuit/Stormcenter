@@ -8,6 +8,7 @@ import 'package:stormcenter/ui/dialogs.dart';
 import 'package:stormcenter/ui/fields.dart';
 import 'package:stormcenter/ui/sidebar.dart';
 import 'package:stormcenter/ui/style.dart';
+import 'package:stormcenter/ui/template_page.dart';
 import 'package:stormcenter/ui/workspace_screen.dart';
 import 'package:stormcenter_core/stormcenter_core.dart';
 import 'package:flutter/gestures.dart' show PointerDeviceKind, kSecondaryButton;
@@ -842,30 +843,53 @@ void main() {
     expect(errors, isEmpty);
   });
 
-  testWidgets('templates are added from the dialog and new documents start from them', variant: _linux, (tester) async {
+  testWidgets('a template is made and edited as a page, and new documents start from it', variant: _linux, (tester) async {
     await pumpApp(tester);
     showFieldsDialog(tester.element(find.byType(WorkspaceScreen)));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Add a template'));
     await tester.pumpAndSettle();
-    await tester.enterText(find.widgetWithText(TextField, 'Name'), 'Mechanic');
-    await tester.enterText(find.widgetWithText(TextField, 'Tags (optional)'), 'mechanic, #core');
-    await tester.enterText(find.widgetWithText(TextField, 'Body'), '## What the player does\n\n## Why it is fun\n');
-    await tester.tap(find.byType(DropdownButton<String?>));
+    expect(find.byType(TemplatePage), findsOneWidget);
+    expect(find.byType(Dialog), findsNothing, reason: 'the dialog makes way for the page');
+
+    // Named, its key (its file) follows the name.
+    await tester.enterText(find.widgetWithText(TextField, 'Untitled template'), 'Mechanic');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    expect(project.template('untitled-template'), isNull);
+    expect(project.template('mechanic')?.title, 'Mechanic');
+
+    // Its properties, each in place.
+    await tester.tap(find.text('Empty').first);
     await tester.pumpAndSettle();
     await tester.tap(find.text('Idea').last);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Default for new ideas'));
+    await tester.tap(find.descendant(of: find.widgetWithText(PropertyRow, 'Default'), matching: find.byType(Checkbox)));
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(FilledButton, 'Add'));
+    for (final tag in ['mechanic', '#core']) {
+      await tester.tap(find.byTooltip('Add a tag'));
+      await tester.pumpAndSettle();
+      await tester.enterText(inDialog(find.byType(TextField)), tag);
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+    }
+
+    // Its body, clicked to write.
+    await tester.tap(find.textContaining('Empty. Click to write it'));
     await tester.pumpAndSettle();
+    tester.widget<CodeEditor>(find.byType(CodeEditor)).controller!.text = '## What the player does\n\n## Why it is fun';
+    await tester.pump();
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pumpAndSettle();
+
     final t = project.template('mechanic')!;
     expect((t.title, t.type, t.isDefault), ('Mechanic', 'idea', true));
     expect(t.tags, ['mechanic', 'core']);
     expect(t.sections, ['What the player does', 'Why it is fun']);
-    expect(find.textContaining('What the player does / Why it is fun'), findsOneWidget, reason: 'listed with its sections');
-    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-    await tester.pumpAndSettle();
+    expect(find.text('Sections: What the player does / Why it is fun'), findsOneWidget);
+    expect(find.text('default for ideas'), findsOneWidget);
 
     await tester.tap(find.widgetWithText(FilledButton, 'New'));
     await tester.pumpAndSettle();
@@ -895,18 +919,17 @@ void main() {
     expect(find.text('Mechanic'), findsOneWidget);
     expect(find.text('default'), findsOneWidget);
 
-    // Its status and field values are set in the editor.
+    // Its page sets the status it starts in and its field values.
     await tester.tap(find.text('Mechanic'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Not set'));
+    expect(find.byType(TemplatePage), findsOneWidget);
+    await tester.tap(find.text('Empty'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('P1').last);
     await tester.pumpAndSettle();
     await tester.tap(find.textContaining("(the type's first)"));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Favoured').last);
-    await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(FilledButton, 'Save'));
     await tester.pumpAndSettle();
     final t = project.template('mechanic')!;
     expect(t.fields, {'priority': 'P1'});
@@ -944,14 +967,10 @@ void main() {
 
     await tester.tap(find.text('Save as template…'));
     await tester.pumpAndSettle();
-    expect(find.text('New template'), findsOneWidget);
-    expect(
-      tester.widget<TextField>(find.widgetWithText(TextField, 'Body')).controller!.text,
-      '## Why it is fun\n\n## What the player does\n',
-      reason: 'its sections, emptied',
-    );
-    await tester.enterText(find.widgetWithText(TextField, 'Name'), 'Combat move');
-    await tester.tap(find.widgetWithText(FilledButton, 'Add'));
+    expect(find.byType(TemplatePage), findsOneWidget);
+    expect(project.template('untitled-template')!.body, '## Why it is fun\n\n## What the player does\n', reason: 'its sections, emptied');
+    await tester.enterText(find.widgetWithText(TextField, 'Untitled template'), 'Combat move');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
     await tester.pumpAndSettle();
     final t = project.template('combat-move')!;
     expect((t.type, t.isDefault), ('idea', false));

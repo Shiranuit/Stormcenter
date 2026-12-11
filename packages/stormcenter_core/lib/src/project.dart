@@ -446,6 +446,38 @@ class Project {
     return clean;
   }
 
+  /// Gives template [key] the key [to] (its file name, how tools name it),
+  /// keeping everything else.
+  DocTemplate renameTemplate(String key, String to) {
+    final t = requireTemplate(key);
+    if (to == key) return t;
+    if (_templates.containsKey(to)) throw ProjectException('There is already a template "$to"');
+    final moved = defineTemplate(DocTemplate(
+      key: to,
+      name: t.name,
+      description: t.description,
+      type: t.type,
+      status: t.status,
+      tags: t.tags,
+      fields: t.fields,
+      body: t.body,
+      isDefault: t.isDefault,
+    ));
+    removeTemplate(key);
+    return moved;
+  }
+
+  /// A key for a new template named [name], not yet taken.
+  String freshTemplateKey(String name) {
+    var base = name.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), '-').replaceAll(RegExp(r'^-+|-+$'), '');
+    if (base.isEmpty) base = 'template';
+    var key = base;
+    for (var i = 2; _templates.containsKey(key); i++) {
+      key = '$base-$i';
+    }
+    return key;
+  }
+
   void removeTemplate(String key) {
     requireTemplate(key);
     final path = _templatePath(key);

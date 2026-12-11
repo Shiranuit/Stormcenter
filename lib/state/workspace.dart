@@ -145,6 +145,23 @@ class Workspace extends ChangeNotifier {
 
   Artifact? get current => _selected == null ? null : project.artifact(_selected!);
 
+  /// The template whose page is open in place of [current], if any.
+  String? get openedTemplate => _template;
+  String? _template;
+
+  /// Opens template [key]'s page; opening an artifact leaves it.
+  void openTemplate(String key) {
+    _template = key;
+    notifyListeners();
+  }
+
+  /// Leaves the template page for what was open before.
+  void closeTemplate() {
+    if (_template == null) return;
+    _template = null;
+    notifyListeners();
+  }
+
   /// Set while a document window is open: links followed inside it open
   /// there when it accepts them (it returns true).
   bool Function(String id)? openInWindow;
@@ -161,6 +178,7 @@ class Workspace extends ChangeNotifier {
       notifyListeners();
       return;
     }
+    _template = null;
     if (record && _selected != null && _selected != id) {
       _back.add(_selected!);
       _forward.clear();
@@ -176,6 +194,7 @@ class Workspace extends ChangeNotifier {
   }
 
   void back() {
+    if (_template != null) return closeTemplate();
     if (_back.isEmpty) return;
     if (_selected != null) _forward.add(_selected!);
     _selected = _back.removeLast();

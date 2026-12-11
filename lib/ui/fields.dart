@@ -125,12 +125,12 @@ class FieldsPanel extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          _Row(label: 'Type', tooltip: type?.description, child: _TypeValue(artifact: a)),
+          PropertyRow(label: 'Type', tooltip: type?.description, child: _TypeValue(artifact: a)),
           // A question's status is in its own bar.
           if (type != null && type.statuses.isNotEmpty && !a.isQuestion)
-            _Row(label: 'Status', child: StatusButton(artifact: a)),
+            PropertyRow(label: 'Status', child: StatusButton(artifact: a)),
           for (final f in schema.fieldsFor(a.type))
-            _Row(label: f.name, tooltip: f.description, child: FieldEditor(artifact: a, field: f)),
+            PropertyRow(label: f.name, tooltip: f.description, child: FieldEditor(artifact: a, field: f)),
           _TemplateActions(artifact: a),
         ],
       ),
@@ -167,9 +167,9 @@ class _TemplateActions extends StatelessWidget {
               onPressed: () async {
                 final box = button.findRenderObject()! as RenderBox;
                 final at = box.localToGlobal(box.size.bottomLeft(Offset.zero));
-                final key = await _menuAt(button, at, [
+                final key = await menuAt(button, at, [
                   for (final t in fitting)
-                    _optionItem(t.key, t.title, icon: Icons.description_outlined, description: t.description),
+                    optionItem(t.key, t.title, icon: Icons.description_outlined, description: t.description),
                 ]);
                 if (key == null) return;
                 final r = ws.mutate(label: 'Apply template', (p) => p.applyTemplate(a.id, key));
@@ -206,8 +206,8 @@ class _TemplateActions extends StatelessWidget {
   }
 }
 
-class _Row extends StatelessWidget {
-  const _Row({required this.label, required this.child, this.tooltip});
+class PropertyRow extends StatelessWidget {
+  const PropertyRow({super.key, required this.label, required this.child, this.tooltip});
   final String label;
   final String? tooltip;
   final Widget child;
@@ -232,8 +232,8 @@ class _Row extends StatelessWidget {
 }
 
 /// What a value cell shows: its content, or a muted "Empty".
-class _Cell extends StatelessWidget {
-  const _Cell({this.child, this.onTapUp, this.onClear});
+class PropertyCell extends StatelessWidget {
+  const PropertyCell({super.key, this.child, this.onTapUp, this.onClear});
   final Widget? child;
   final void Function(TapUpDetails)? onTapUp;
   final VoidCallback? onClear;
@@ -268,7 +268,7 @@ class _Cell extends StatelessWidget {
   }
 }
 
-Future<String?> _menuAt(BuildContext context, Offset at, List<PopupMenuEntry<String>> items) => showMenu<String>(
+Future<String?> menuAt(BuildContext context, Offset at, List<PopupMenuEntry<String>> items) => showMenu<String>(
   context: context,
   position: RelativeRect.fromLTRB(at.dx, at.dy, at.dx, at.dy),
   // Wide enough for the options' descriptions.
@@ -276,7 +276,7 @@ Future<String?> _menuAt(BuildContext context, Offset at, List<PopupMenuEntry<Str
   items: items,
 );
 
-PopupMenuItem<String> _optionItem(String value, String name, {Color? color, String? description, IconData? icon}) =>
+PopupMenuItem<String> optionItem(String value, String name, {Color? color, String? description, IconData? icon}) =>
     PopupMenuItem(
       value: value,
       height: description == null ? 34 : 44,
@@ -360,9 +360,9 @@ const _otherValue = '\u0000other';
 /// Shows the type menu for [artifact] at [at] and applies the choice.
 Future<void> pickTypeFlow(BuildContext context, Artifact artifact, Offset at) async {
   final ws = WorkspaceScope.read(context);
-  final choice = await _menuAt(context, at, [
+  final choice = await menuAt(context, at, [
     for (final t in ws.project.schema.types.values)
-      _optionItem(
+      optionItem(
         t.key,
         t.name,
         icon: iconNamed(t.icon) ?? Icons.label_outline_rounded,
@@ -370,7 +370,7 @@ Future<void> pickTypeFlow(BuildContext context, Artifact artifact, Offset at) as
         description: t.description,
       ),
     if (artifact.type != null) const PopupMenuDivider(),
-    if (artifact.type != null) _optionItem(_none, 'No type', icon: Icons.block_rounded),
+    if (artifact.type != null) optionItem(_none, 'No type', icon: Icons.block_rounded),
   ]);
   if (choice == null || choice == artifact.type) return;
   ws.mutate(
@@ -388,7 +388,7 @@ class _TypeValue extends StatelessWidget {
     final ws = WorkspaceScope.of(context);
     final scheme = Theme.of(context).colorScheme;
     final type = ws.project.schema.type(artifact.type);
-    return _Cell(
+    return PropertyCell(
       onTapUp: (d) => pickTypeFlow(context, artifact, d.globalPosition),
       child: type == null
           ? null
@@ -404,15 +404,36 @@ class _TypeValue extends StatelessWidget {
   }
 }
 
-/// One field's value on a document, edited in place: a menu for choices,
-/// a date picker, a checkbox, a search for links, a prompt for the rest.
+/// One field's value on a document, edited in place.
 class FieldEditor extends StatelessWidget {
   const FieldEditor({super.key, required this.artifact, required this.field});
   final Artifact artifact;
   final FieldDef field;
 
-  void _set(Workspace ws, Object? value) =>
-      ws.mutate(label: 'Set ${field.name}', (p) => p.setFields(artifact.id, values: {field.key: value}));
+  @override
+  Widget build(BuildContext context) {
+    final ws = WorkspaceScope.of(context);
+    return FieldValueEditor(
+      field: field,
+      value: artifact.fields[field.key],
+      exclude: {artifact.id},
+      onSet: (v) => ws.mutate(label: 'Set ${field.name}', (p) => p.setFields(artifact.id, values: {field.key: v})),
+    );
+  }
+}
+
+/// A field's [value] (a document's, a template's), edited in place: a menu
+/// for choices, a date picker, a checkbox, a search for links (leaving out
+/// [exclude]), a prompt for the rest. [onSet] gets the new value, null to
+/// clear it.
+class FieldValueEditor extends StatelessWidget {
+  const FieldValueEditor({super.key, required this.field, required this.value, required this.onSet, this.exclude = const {}});
+  final FieldDef field;
+  final Object? value;
+  final void Function(Object? value) onSet;
+  final Set<String> exclude;
+
+  void _set(Workspace ws, Object? value) => onSet(value);
 
   Future<String?> _other(BuildContext context) async {
     final text = await promptText(context, title: field.name, hint: 'A new value', action: 'Set');
@@ -424,7 +445,7 @@ class FieldEditor extends StatelessWidget {
   Widget build(BuildContext context) {
     final ws = WorkspaceScope.of(context);
     final f = field;
-    final value = artifact.fields[f.key];
+    final value = this.value;
     final set = value != null && !(value is List && value.isEmpty);
 
     switch (f.kind) {
@@ -436,11 +457,11 @@ class FieldEditor extends StatelessWidget {
       case FieldKind.choice || FieldKind.choices:
         final many = f.kind == FieldKind.choices;
         final current = [if (value is List) ...value.map((v) => '$v') else if (value != null) '$value'];
-        return _Cell(
+        return PropertyCell(
           child: set ? FieldBadge(field: f, value: value, big: true) : null,
           onClear: () => _set(ws, null),
           onTapUp: (d) async {
-            final choice = await _menuAt(context, d.globalPosition, [
+            final choice = await menuAt(context, d.globalPosition, [
               for (final o in f.options)
                 if (many)
                   _checkedOptionItem(
@@ -451,10 +472,10 @@ class FieldEditor extends StatelessWidget {
                     description: o.description,
                   )
                 else
-                  _optionItem(o.value, o.name, color: hexColor(o.color), description: o.description),
+                  optionItem(o.value, o.name, color: hexColor(o.color), description: o.description),
               for (final v in current.where((v) => f.option(v) == null))
                 if (many) _checkedOptionItem(v, v, checked: true),
-              if (f.open) ...[const PopupMenuDivider(), _optionItem(_otherValue, 'Other value…', icon: Icons.add_rounded)],
+              if (f.open) ...[const PopupMenuDivider(), optionItem(_otherValue, 'Other value…', icon: Icons.add_rounded)],
             ]);
             if (choice == null || !context.mounted) return;
             final picked = choice == _otherValue ? await _other(context) : choice;
@@ -464,7 +485,7 @@ class FieldEditor extends StatelessWidget {
           },
         );
       case FieldKind.date:
-        return _Cell(
+        return PropertyCell(
           child: set ? Text('$value', style: const TextStyle(fontSize: 13)) : null,
           onClear: () => _set(ws, null),
           onTapUp: (_) async {
@@ -481,7 +502,7 @@ class FieldEditor extends StatelessWidget {
         );
       case FieldKind.link:
         final target = value is String ? ws.project.artifact(value) : null;
-        return _Cell(
+        return PropertyCell(
           child: set
               ? Row(
                   mainAxisSize: MainAxisSize.min,
@@ -500,12 +521,12 @@ class FieldEditor extends StatelessWidget {
           onClear: () => _set(ws, null),
           onTapUp: (_) async {
             if (target != null) return ws.open(target.id);
-            final picked = await pickArtifact(context, title: f.name, exclude: {artifact.id});
+            final picked = await pickArtifact(context, title: f.name, exclude: exclude);
             if (picked != null) _set(ws, picked);
           },
         );
       case FieldKind.text || FieldKind.number:
-        return _Cell(
+        return PropertyCell(
           child: set ? Text(fieldText(ws.project, f, value), style: const TextStyle(fontSize: 13)) : null,
           onClear: () => _set(ws, null),
           onTapUp: (_) async {
@@ -884,250 +905,33 @@ class _FieldEditorDialogState extends State<_FieldEditorDialog> {
   }
 }
 
-/// Adds a template ([template] null; [from] prefills it) or changes one,
-/// through a dialog.
+/// Opens [template]'s page; with none, first adds one (prefilled from
+/// [from]) named after it, or "Untitled template". Any dialog open over
+/// the workspace closes.
 Future<void> editTemplateFlow(BuildContext context, DocTemplate? template, {DocTemplate? from}) async {
   final ws = WorkspaceScope.read(context);
-  final result = await showDialog<DocTemplate>(
-    context: context,
-    builder: (_) => WorkspaceScope(workspace: ws, child: _TemplateEditorDialog(template: template, from: from)),
-  );
-  if (result == null) return;
-  ws.mutate(label: template == null ? 'Add template' : 'Edit template', (p) => p.defineTemplate(result));
-}
-
-class _TemplateEditorDialog extends StatefulWidget {
-  const _TemplateEditorDialog({this.template, this.from});
-  final DocTemplate? template;
-  final DocTemplate? from;
-
-  @override
-  State<_TemplateEditorDialog> createState() => _TemplateEditorDialogState();
-}
-
-class _TemplateEditorDialogState extends State<_TemplateEditorDialog> {
-  late final DocTemplate? _start = widget.template ?? widget.from;
-  late final _name = TextEditingController(text: widget.template?.title ?? '');
-  late final _description = TextEditingController(text: _start?.description ?? '');
-  late final _tags = TextEditingController(text: _start?.tags.join(', ') ?? '');
-  late final _body = TextEditingController(text: _start?.body ?? '');
-  late String? _type = _start?.type;
-  late String? _status = _start?.status;
-  late final Map<String, Object?> _values = {...?_start?.fields};
-  late bool _default = _start?.isDefault ?? false;
-
-  /// Text fields' controllers, by field key.
-  final _texts = <String, TextEditingController>{};
-
-  @override
-  void dispose() {
-    for (final c in [_name, _description, _tags, _body, ..._texts.values]) {
-      c.dispose();
-    }
-    super.dispose();
-  }
-
-  void _setType(ProjectSchema schema, String? type) => setState(() {
-    _type = type;
-    // A status, and the values of fields the new type doesn't have, go.
-    if (schema.type(type)?.status(_status) == null) _status = null;
-    final keep = {for (final f in schema.fieldsFor(type)) f.key};
-    _values.removeWhere((k, _) => !keep.contains(k));
-  });
-
-  void _submit() {
-    final name = _name.text.trim();
-    final key = widget.template?.key ?? _FieldEditorDialogState.keyOf(name);
-    if (key.isEmpty) return;
-    Navigator.pop(
-      context,
-      DocTemplate(
-        key: key,
-        name: name.isEmpty ? null : name,
-        description: _description.text.trim().isEmpty ? null : _description.text.trim(),
-        type: _type,
-        status: _type == null ? null : _status,
-        tags: [for (final t in _tags.text.split(RegExp(r'[,\s]+'))) if (t.trim().isNotEmpty) t.trim().replaceFirst('#', '')],
-        fields: {
-          for (final e in _values.entries)
-            if (e.value != null && e.value != '' && !(e.value is List && (e.value as List).isEmpty)) e.key: e.value,
-        },
-        body: _body.text,
-        isDefault: _type != null && _default,
-      ),
-    );
-  }
-
-  /// An editor for [f]'s value in the template.
-  Widget _fieldEditor(FieldDef f) {
-    final v = _values[f.key];
-    switch (f.kind) {
-      case FieldKind.choice:
-        final options = [...f.options.map((o) => o.value), if (v != null && !f.options.any((o) => o.value == '$v')) '$v'];
-        return DropdownButton<String?>(
-          value: v == null ? null : '$v',
-          isExpanded: true,
-          isDense: true,
-          items: [
-            const DropdownMenuItem(value: null, child: Text('Not set')),
-            for (final o in options)
-              DropdownMenuItem(value: o, child: Text(f.options.where((x) => x.value == o).firstOrNull?.name ?? o)),
-          ],
-          onChanged: (x) => setState(() => _values[f.key] = x),
-        );
-      case FieldKind.choices:
-        final chosen = [for (final x in v is List ? v : const []) '$x'];
-        return Wrap(
-          spacing: 6,
-          runSpacing: 4,
-          children: [
-            for (final o in f.options)
-              FilterChip(
-                label: Text(o.name),
-                visualDensity: VisualDensity.compact,
-                selected: chosen.contains(o.value),
-                onSelected: (on) => setState(
-                  () => _values[f.key] = on ? [...chosen, o.value] : [for (final c in chosen) if (c != o.value) c],
-                ),
-              ),
-          ],
-        );
-      case FieldKind.checkbox:
-        return Align(
-          alignment: Alignment.centerLeft,
-          child: Checkbox(value: v == true, onChanged: (x) => setState(() => _values[f.key] = x == true ? true : null)),
-        );
-      case FieldKind.link:
-        return Text('Set on each document', style: TextStyle(fontSize: 12.5, color: Theme.of(context).colorScheme.onSurfaceVariant));
-      case FieldKind.text || FieldKind.number || FieldKind.date:
-        final c = _texts.putIfAbsent(f.key, () => TextEditingController(text: v == null ? '' : '$v'));
-        return TextField(
-          controller: c,
-          decoration: InputDecoration(
-            isDense: true,
-            hintText: switch (f.kind) {
-              FieldKind.date => 'YYYY-MM-DD',
-              FieldKind.number => 'A number',
-              _ => 'Not set',
-            },
-          ),
-          onChanged: (x) {
-            final t = x.trim();
-            _values[f.key] = t.isEmpty ? null : (f.kind == FieldKind.number ? (num.tryParse(t) ?? t) : t);
-          },
-        );
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final ws = WorkspaceScope.of(context);
-    final schema = ws.project.schema;
-    final scheme = Theme.of(context).colorScheme;
-    final label = TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: scheme.onSurfaceVariant);
-    final def = schema.type(_type);
-    final fields = schema.fieldsFor(_type).toList();
-    Widget row(String name, Widget child, {String? tooltip}) => Padding(
-      padding: const EdgeInsets.only(bottom: 6),
-      child: Row(
-        children: [
-          SizedBox(
-            width: 130,
-            child: Tooltip(message: tooltip ?? '', child: Text(name, style: label)),
-          ),
-          Expanded(child: child),
-        ],
-      ),
-    );
-    return AlertDialog(
-      title: Text(widget.template == null ? 'New template' : 'Edit ${widget.template!.title}'),
-      content: SizedBox(
-        width: 760,
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              TextField(
-                controller: _name,
-                autofocus: true,
-                decoration: const InputDecoration(labelText: 'Name', hintText: 'e.g. Mechanic'),
-              ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: _description,
-                decoration: const InputDecoration(labelText: 'What documents made from it are for (optional)'),
-              ),
-              const SizedBox(height: 14),
-              row(
-                'Type',
-                DropdownButton<String?>(
-                  value: _type,
-                  isExpanded: true,
-                  isDense: true,
-                  items: [
-                    const DropdownMenuItem(value: null, child: Text('No type')),
-                    for (final t in schema.types.values) DropdownMenuItem(value: t.key, child: Text(t.name)),
-                  ],
-                  onChanged: (v) => _setType(schema, v),
-                ),
-              ),
-              if (def != null && def.statuses.isNotEmpty)
-                row(
-                  'Starts as',
-                  DropdownButton<String?>(
-                    value: _status,
-                    isExpanded: true,
-                    isDense: true,
-                    items: [
-                      DropdownMenuItem(value: null, child: Text('${def.status(def.start)?.name ?? 'First status'} (the type\'s first)')),
-                      for (final st in def.statuses) DropdownMenuItem(value: st.value, child: Text(st.name)),
-                    ],
-                    onChanged: (v) => setState(() => _status = v),
-                  ),
-                ),
-              CheckboxListTile(
-                dense: true,
-                contentPadding: EdgeInsets.zero,
-                value: _type != null && _default,
-                onChanged: _type == null ? null : (v) => setState(() => _default = v ?? false),
-                title: Text(
-                  _type == null ? 'Default for its type' : 'Default for new ${def?.name.toLowerCase() ?? _type}s',
-                ),
-              ),
-              TextField(
-                controller: _tags,
-                decoration: const InputDecoration(labelText: 'Tags (optional)', hintText: 'combat, mechanic'),
-              ),
-              if (fields.isNotEmpty) ...[
-                const SizedBox(height: 14),
-                Text('FIELD VALUES', style: label.copyWith(fontSize: 11.5, letterSpacing: 0.6)),
-                const SizedBox(height: 6),
-                for (final f in fields) row(f.name, _fieldEditor(f), tooltip: f.description),
-              ],
-              const SizedBox(height: 14),
-              TextField(
-                controller: _body,
-                minLines: 10,
-                maxLines: 24,
-                style: const TextStyle(fontFamily: 'monospace', fontSize: 13),
-                decoration: const InputDecoration(
-                  labelText: 'Body',
-                  hintText: '## What it is\n\n_One sentence._\n\n## Why\n',
-                  alignLabelWithHint: true,
-                  border: OutlineInputBorder(),
-                ),
-              ),
-            ],
-          ),
+  var key = template?.key;
+  if (key == null) {
+    final name = from?.name != null ? '${from!.title} (copy)' : 'Untitled template';
+    key = ws.mutate(
+      label: 'Add template',
+      (p) => p.defineTemplate(
+        DocTemplate(
+          key: p.freshTemplateKey(name),
+          name: name,
+          description: from?.description,
+          type: from?.type,
+          status: from?.status,
+          tags: from?.tags ?? const [],
+          fields: from?.fields ?? const {},
+          body: from?.body ?? '',
         ),
       ),
-      actions: [
-        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
-        FilledButton(onPressed: _submit, child: Text(widget.template == null ? 'Add' : 'Save')),
-      ],
-    );
+    )?.key;
+    if (key == null) return;
   }
+  if (context.mounted) Navigator.of(context, rootNavigator: true).popUntil((r) => r.isFirst);
+  ws.openTemplate(key);
 }
 
 /// The Templates tab: every template, to edit, start a document from, make
@@ -1138,8 +942,8 @@ class TemplateList extends StatelessWidget {
   Future<void> _menu(BuildContext context, DocTemplate t, Offset at) async {
     final ws = WorkspaceScope.read(context);
     final type = ws.project.schema.type(t.type);
-    final choice = await _menuAt(context, at, [
-      const PopupMenuItem(value: 'edit', height: 34, child: Text('Edit…')),
+    final choice = await menuAt(context, at, [
+      const PopupMenuItem(value: 'edit', height: 34, child: Text('Open')),
       const PopupMenuItem(value: 'new', height: 34, child: Text('New document from it…')),
       const PopupMenuItem(value: 'copy', height: 34, child: Text('Duplicate')),
       if (type != null)
@@ -1214,7 +1018,8 @@ class TemplateList extends StatelessWidget {
             builder: (row) {
               final type = ws.project.schema.type(t.type);
               return Material(
-                color: Colors.transparent,
+                // The template whose page is open.
+                color: ws.openedTemplate == t.key ? scheme.secondaryContainer : Colors.transparent,
                 borderRadius: BorderRadius.circular(6),
                 child: InkWell(
                   borderRadius: BorderRadius.circular(6),
