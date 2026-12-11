@@ -1,4 +1,7 @@
+import 'dart:math' as math;
+
 import 'package:stormcenter_core/stormcenter_core.dart';
+import 'package:flutter/rendering.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../state/workspace.dart';
@@ -545,58 +548,8 @@ class _ColumnState extends State<_Column> {
             padding: const EdgeInsets.fromLTRB(12, 6, 4, 2),
             child: Row(
               children: [
-                Expanded(
-                  child: Row(
-                    children: [
-                      Flexible(
-                        child: InkWell(
-                          onDoubleTap: _rename,
-                          child: Text(
-                            column.title,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
-                          ),
-                        ),
-                      ),
-                      if (column.tag case final tag?)
-                        Padding(
-                          padding: const EdgeInsets.only(left: 6),
-                          child: Tooltip(
-                            message: 'Shows every document tagged #$tag',
-                            child: TagChip(tag: tag, color: tagColor(ws.project, tag), dense: true),
-                          ),
-                        )
-                      else if ((column.field == 'status' ? _statusOption(ws.project, widget.kanban, column.value!) : null)
-                          case final status?)
-                        Padding(
-                          padding: const EdgeInsets.only(left: 6),
-                          // Titled after its status, the icon is enough.
-                          child: status.name == column.title
-                              ? Tooltip(
-                                  message: 'Shows every document whose status is ${status.name}',
-                                  child: Icon(statusIcon(status), size: 15, color: statusColor(status, scheme)),
-                                )
-                              : StatusBadge(status: status),
-                        )
-                      else if (column.isTied && !_namedAfterTie(ws.project, column))
-                        Padding(
-                          padding: const EdgeInsets.only(left: 6),
-                          child: Text(
-                            tieLabel(ws.project, widget.kanban, column),
-                            style: TextStyle(fontSize: 11.5, color: scheme.onSurfaceVariant),
-                          ),
-                        ),
-                    ],
-                  ),
-                ),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-                  decoration: BoxDecoration(
-                    color: scheme.surfaceContainerHigh,
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Text('${cards.length}', style: TextStyle(fontSize: 11.5, color: scheme.onSurfaceVariant)),
-                ),
+                Expanded(child: _columnTitle(context, ws.project, widget.kanban, column, onRename: _rename)),
+                _countPill(scheme, cards.length),
                 PopupMenuButton<String>(
                   tooltip: 'Column',
                   iconSize: 18,
@@ -687,9 +640,13 @@ class _ColumnState extends State<_Column> {
 }
 
 class _Card extends StatelessWidget {
-  const _Card({required this.kanbanId, required this.artifact, this.column});
+  const _Card({required this.kanbanId, required this.artifact, this.column, this.interactive = true});
   final String kanbanId;
   final Artifact artifact;
+
+  /// False for a picture of the card (a Kanban drawn on a whiteboard):
+  /// it can't be clicked or dragged.
+  final bool interactive;
 
   /// The column it is in, when that column is tied.
   final KanbanColumn? column;
@@ -786,8 +743,8 @@ class _Card extends StatelessWidget {
       borderRadius: BorderRadius.circular(8),
       child: InkWell(
         borderRadius: BorderRadius.circular(8),
-        onTap: () => _show(context, ws),
-        onSecondaryTapUp: (d) => _menu(context, d.globalPosition),
+        onTap: interactive ? () => _show(context, ws) : null,
+        onSecondaryTapUp: interactive ? (d) => _menu(context, d.globalPosition) : null,
         child: Padding(
           padding: const EdgeInsets.fromLTRB(10, 9, 10, 9),
           child: Column(
@@ -844,6 +801,7 @@ class _Card extends StatelessWidget {
       ),
     );
 
+    if (!interactive) return Padding(padding: const EdgeInsets.only(bottom: 6), child: card);
     return Padding(
       padding: const EdgeInsets.only(bottom: 6),
       child: Draggable<String>(
@@ -882,7 +840,11 @@ class _Count extends StatelessWidget {
   }
 }
 
-/// Read-only summary of a Kanban (for embeds and board cards).
+/// A Kanban drawn as it looks on its own page, read-only (for embeds and
+/// whiteboard cards): the same columns, headers and cards, scaled down to
+/// the width it is given. Given a height, the columns fill it and each
+/// shows the cards that fit, then "+N more"; without one, each shows up to
+/// [maxCards].
 class KanbanPreview extends StatelessWidget {
   const KanbanPreview({super.key, required this.kanbanId, this.maxCards = 5});
   final String kanbanId;
@@ -898,74 +860,252 @@ class KanbanPreview extends StatelessWidget {
     } on ProjectException {
       return const SizedBox.shrink();
     }
-    // Each column shows the cards that fit in the height it is given (a
-    // card on a board can be small), then "+N more".
-    const header = 19.0, card = 48.0, more = 21.0, chrome = 20.0;
+    if (kanban.columns.isEmpty) return const SizedBox.shrink();
+    const gap = 12.0, pad = 10.0;
+    final natural = kanban.columns.length * (_columnWidth + gap) - gap + 2 * pad;
     return LayoutBuilder(
       builder: (context, constraints) {
-        int fits(int count) {
-          if (!constraints.hasBoundedHeight) return count.clamp(0, maxCards);
-          final room = constraints.maxHeight - chrome - header;
-          if (count * card <= room) return count.clamp(0, maxCards);
-          return ((room - more) / card).floor().clamp(0, maxCards);
-        }
-
-        return Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            for (final c in kanban.columns)
-              Expanded(
-                child: Container(
-                  margin: const EdgeInsets.all(4),
-                  padding: const EdgeInsets.all(6),
-                  decoration: BoxDecoration(color: scheme.surfaceContainer, borderRadius: BorderRadius.circular(6)),
-                  // Clipped rather than overflowing if a title wraps taller than
-                  // the estimate.
-                  child: ClipRect(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
+        final bounded = constraints.hasBoundedHeight;
+        // Narrower than the page's columns: everything scales down alike.
+        final scale = constraints.hasBoundedWidth ? math.min(1.0, constraints.maxWidth / natural) : 1.0;
+        Widget column(KanbanColumn c) {
+          final cards = [for (final id in c.cards) ?ws.project.artifact(id)];
+          return Container(
+            width: _columnWidth,
+            decoration: BoxDecoration(color: scheme.surfaceContainer, borderRadius: BorderRadius.circular(10)),
+            child: Column(
+              mainAxisSize: bounded ? MainAxisSize.max : MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 10, 10, 6),
+                  child: Row(
+                    children: [
+                      Expanded(child: _columnTitle(context, ws.project, kanban, c)),
+                      _countPill(scheme, cards.length),
+                    ],
+                  ),
+                ),
+                Flexible(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(8, 4, 8, 8),
+                    child: FitColumn(
+                      limit: bounded ? null : maxCards,
+                      moreStyle: TextStyle(fontSize: 12, color: scheme.outline),
                       children: [
-                        Text(
-                          '${c.title} · ${c.cards.length}',
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
-                        ),
-                        for (final id in c.cards.take(fits(c.cards.length)))
-                          if (ws.project.artifact(id) case final a?)
-                            Container(
-                              margin: const EdgeInsets.only(top: 4),
-                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-                              decoration: BoxDecoration(
-                                color: scheme.surfaceContainerLowest,
-                                borderRadius: BorderRadius.circular(4),
-                              ),
-                              child: Text(
-                                a.title,
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                                style: titleStyleFor(context, a, const TextStyle(fontSize: 11.5)),
-                              ),
-                            ),
-                        if (c.cards.length > fits(c.cards.length))
-                          Padding(
-                            padding: const EdgeInsets.only(top: 4),
-                            child: Text(
-                              '+${c.cards.length - fits(c.cards.length)} more',
-                              maxLines: 1,
-                              overflow: TextOverflow.clip,
-                              style: TextStyle(fontSize: 11, color: scheme.outline),
-                            ),
-                          ),
+                        for (final a in cards)
+                          _Card(kanbanId: kanbanId, artifact: a, column: c.isTied ? c : null, interactive: false),
                       ],
                     ),
                   ),
                 ),
-              ),
-          ],
+              ],
+            ),
+          );
+        }
+
+        final row = Padding(
+          padding: const EdgeInsets.all(pad),
+          child: Row(
+            crossAxisAlignment: bounded ? CrossAxisAlignment.stretch : CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (final (i, c) in kanban.columns.indexed) ...[if (i > 0) const SizedBox(width: gap), column(c)],
+            ],
+          ),
+        );
+        if (scale >= 1) return Align(alignment: Alignment.topLeft, child: row);
+        return ClipRect(
+          child: FittedBox(
+            fit: BoxFit.fitWidth,
+            alignment: Alignment.topLeft,
+            child: SizedBox(
+              width: natural,
+              height: bounded ? constraints.maxHeight / scale : null,
+              child: row,
+            ),
+          ),
         );
       },
     );
+  }
+}
+
+/// A column's title as its header shows it, with what the column is tied
+/// to (a tag, a status's icon, a field's value) when its title doesn't say.
+Widget _columnTitle(BuildContext context, Project project, Kanban kanban, KanbanColumn column, {VoidCallback? onRename}) {
+  final scheme = Theme.of(context).colorScheme;
+  final title = Text(
+    column.title,
+    overflow: TextOverflow.ellipsis,
+    style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+  );
+  return Row(
+    children: [
+      Flexible(child: onRename == null ? title : InkWell(onDoubleTap: onRename, child: title)),
+      if (column.tag case final tag?)
+        Padding(
+          padding: const EdgeInsets.only(left: 6),
+          child: Tooltip(
+            message: 'Shows every document tagged #$tag',
+            child: TagChip(tag: tag, color: tagColor(project, tag), dense: true),
+          ),
+        )
+      else if ((column.field == 'status' ? _statusOption(project, kanban, column.value!) : null) case final status?)
+        Padding(
+          padding: const EdgeInsets.only(left: 6),
+          // Titled after its status, the icon is enough.
+          child: status.name == column.title
+              ? Tooltip(
+                  message: 'Shows every document whose status is ${status.name}',
+                  child: Icon(statusIcon(status), size: 15, color: statusColor(status, scheme)),
+                )
+              : StatusBadge(status: status),
+        )
+      else if (column.isTied && !_namedAfterTie(project, column))
+        Padding(
+          padding: const EdgeInsets.only(left: 6),
+          child: Text(
+            tieLabel(project, kanban, column),
+            style: TextStyle(fontSize: 11.5, color: scheme.onSurfaceVariant),
+          ),
+        ),
+    ],
+  );
+}
+
+/// How many cards a column holds, as its header shows it.
+Widget _countPill(ColorScheme scheme, int n) => Container(
+  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+  decoration: BoxDecoration(color: scheme.surfaceContainerHigh, borderRadius: BorderRadius.circular(8)),
+  child: Text('$n', style: TextStyle(fontSize: 11.5, color: scheme.onSurfaceVariant)),
+);
+
+/// Lays its children out top to bottom, as many as fit in the height it is
+/// given (and at most [limit]), then says how many more there are, in
+/// [moreStyle]. Read-only: its children take no pointer events.
+class FitColumn extends MultiChildRenderObjectWidget {
+  const FitColumn({super.key, required super.children, required this.moreStyle, this.limit});
+  final TextStyle moreStyle;
+  final int? limit;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) => RenderFitColumn(moreStyle, limit, Directionality.of(context));
+
+  @override
+  void updateRenderObject(BuildContext context, RenderFitColumn renderObject) {
+    renderObject
+      ..moreStyle = moreStyle
+      ..limit = limit
+      ..textDirection = Directionality.of(context);
+  }
+}
+
+class _FitParentData extends ContainerBoxParentData<RenderBox> {}
+
+/// The render object of [FitColumn].
+class RenderFitColumn extends RenderBox
+    with ContainerRenderObjectMixin<RenderBox, _FitParentData>, RenderBoxContainerDefaultsMixin<RenderBox, _FitParentData> {
+  RenderFitColumn(this._moreStyle, this._limit, this._textDirection);
+
+  TextStyle _moreStyle;
+  set moreStyle(TextStyle value) {
+    if (value == _moreStyle) return;
+    _moreStyle = value;
+    markNeedsLayout();
+  }
+
+  int? _limit;
+  set limit(int? value) {
+    if (value == _limit) return;
+    _limit = value;
+    markNeedsLayout();
+  }
+
+  TextDirection _textDirection;
+  set textDirection(TextDirection value) {
+    if (value == _textDirection) return;
+    _textDirection = value;
+    markNeedsLayout();
+  }
+
+  /// How many children show; the rest are counted in [_more].
+  int _shown = 0;
+  TextPainter? _more;
+  double _moreTop = 0;
+
+  /// How many children show.
+  int get shown => _shown;
+
+  /// The "+N more" line, when some don't.
+  String? get moreLabel => _more?.plainText;
+
+  @override
+  void setupParentData(RenderBox child) {
+    if (child.parentData is! _FitParentData) child.parentData = _FitParentData();
+  }
+
+  @override
+  void performLayout() {
+    final width = constraints.maxWidth;
+    final room = constraints.maxHeight;
+    final heights = <double>[];
+    var child = firstChild;
+    while (child != null) {
+      child.layout(BoxConstraints.tightFor(width: width), parentUsesSize: true);
+      heights.add(child.size.height);
+      child = childAfter(child);
+    }
+    final count = heights.length;
+    final limit = math.min(count, _limit ?? count);
+    final total = heights.take(limit).fold(0.0, (a, b) => a + b);
+    TextPainter more(int n) =>
+        TextPainter(text: TextSpan(text: '+$n more', style: _moreStyle), textDirection: _textDirection, maxLines: 1)
+          ..layout(maxWidth: width);
+    _more?.dispose();
+    _more = null;
+    if (limit == count && total <= room) {
+      _shown = count;
+    } else {
+      // Leave room for the "+N more" line.
+      final line = more(count).height + 4;
+      var used = 0.0;
+      _shown = 0;
+      while (_shown < limit && used + heights[_shown] + line <= room) {
+        used += heights[_shown];
+        _shown++;
+      }
+      _more = more(count - _shown);
+    }
+    var y = 0.0;
+    child = firstChild;
+    for (var i = 0; child != null; i++) {
+      (child.parentData! as _FitParentData).offset = Offset(0, y);
+      if (i < _shown) y += heights[i];
+      child = childAfter(child);
+    }
+    _moreTop = y + 4;
+    final height = _more == null ? y : _moreTop + _more!.height;
+    size = constraints.constrain(Size(width, height));
+  }
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    var child = firstChild;
+    for (var i = 0; child != null && i < _shown; i++) {
+      context.paintChild(child, offset + (child.parentData! as _FitParentData).offset);
+      child = childAfter(child);
+    }
+    _more?.paint(context.canvas, offset + Offset(2, _moreTop));
+  }
+
+  @override
+  bool hitTestChildren(BoxHitTestResult result, {required Offset position}) => false;
+
+  @override
+  void dispose() {
+    _more?.dispose();
+    super.dispose();
   }
 }
 

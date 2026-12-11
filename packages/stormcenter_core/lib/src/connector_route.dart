@@ -4,19 +4,29 @@ import 'board.dart';
 
 /// The way a connector runs from box [from] to box [to], as a polyline in
 /// the boxes' units: from [from]'s border to [to]'s, through [points].
-/// [curved]: a smooth curve (leaving and entering square to the sides it
-/// crosses, or through the points as a Catmull-Rom spline); else straight
-/// lines. Curves are sampled finely enough to draw as lines.
-List<BoardPoint> connectorRoute(Box from, Box to, {List<BoardPoint> points = const [], bool curved = true}) {
-  final start = clipToBox(from, points.isEmpty ? centreOf(to) : points.first);
-  final end = clipToBox(to, points.isEmpty ? centreOf(from) : points.last);
+/// [fromShape] and [toShape] name the outline drawn in each box (`ellipse`,
+/// `diamond`, `triangle`; anything else is the box itself), so the
+/// connector stops where the outline is, not at the box around it.
+/// [curved]: a smooth curve (leaving and entering square to the outline
+/// it crosses, or through the points as a Catmull-Rom spline); else
+/// straight lines. Curves are sampled finely enough to draw as lines.
+List<BoardPoint> connectorRoute(
+  Box from,
+  Box to, {
+  List<BoardPoint> points = const [],
+  bool curved = true,
+  String? fromShape,
+  String? toShape,
+}) {
+  final start = clipToOutline(from, points.isEmpty ? centreOf(to) : points.first, fromShape);
+  final end = clipToOutline(to, points.isEmpty ? centreOf(from) : points.last, toShape);
   if (!curved) return [start, ...points, end];
   if (points.isEmpty) {
     final d = _dist(start, end);
     if (d < 1) return [start, end];
     final k = (d * 0.4).clamp(24.0, 320.0);
-    final (nx0, ny0) = _sideNormal(from, start);
-    final (nx1, ny1) = _sideNormal(to, end);
+    final (nx0, ny0) = _outlineNormal(from, start, fromShape);
+    final (nx1, ny1) = _outlineNormal(to, end, toShape);
     final c0 = (start.$1 + nx0 * k, start.$2 + ny0 * k);
     final c1 = (end.$1 + nx1 * k, end.$2 + ny1 * k);
     return _bezier(start, c0, c1, end, _steps(d));
@@ -70,6 +80,79 @@ BoardPoint clipToBox(Box b, BoardPoint toward) {
   final sy = dy.abs() < 0.001 ? double.infinity : ((b.bottom - b.top) / 2) / dy.abs();
   final s = math.min(sx, sy);
   return s >= 1 ? toward : (cx + dx * s, cy + dy * s);
+}
+
+/// Where the ray from [b]'s centre towards [toward] leaves the outline
+/// [shape] drawn in [b] ([toward] itself when it is inside).
+BoardPoint clipToOutline(Box b, BoardPoint toward, String? shape) {
+  final corners = _corners(b, shape);
+  if (corners == null && shape != 'ellipse') return clipToBox(b, toward);
+  final (cx, cy) = centreOf(b);
+  final dx = toward.$1 - cx, dy = toward.$2 - cy;
+  if (dx.abs() < 0.001 && dy.abs() < 0.001) return (cx, cy);
+  double s;
+  if (corners == null) {
+    // An ellipse: (x/a)² + (y/b)² = 1 along the ray.
+    final a = (b.right - b.left) / 2, h = (b.bottom - b.top) / 2;
+    if (a <= 0 || h <= 0) return clipToBox(b, toward);
+    s = 1 / math.sqrt(math.pow(dx / a, 2) + math.pow(dy / h, 2));
+  } else {
+    s = double.infinity;
+    for (var i = 0; i < corners.length; i++) {
+      final p = corners[i], q = corners[(i + 1) % corners.length];
+      // Centre + s·d = p + t·(q − p), with 0 ≤ t ≤ 1.
+      final ex = q.$1 - p.$1, ey = q.$2 - p.$2;
+      final den = dx * ey - dy * ex;
+      if (den.abs() < 1e-9) continue;
+      final t = ((p.$1 - cx) * dy - (p.$2 - cy) * dx) / den;
+      final u = ((p.$1 - cx) * ey - (p.$2 - cy) * ex) / den;
+      if (t >= -1e-9 && t <= 1 + 1e-9 && u > 0) s = math.min(s, u);
+    }
+    if (!s.isFinite) return clipToBox(b, toward);
+  }
+  return s >= 1 ? toward : (cx + dx * s, cy + dy * s);
+}
+
+/// The corners of polygon outline [shape] in [b], clockwise; null for a
+/// box or an ellipse.
+List<BoardPoint>? _corners(Box b, String? shape) {
+  final (cx, cy) = centreOf(b);
+  return switch (shape) {
+    'diamond' => [(cx, b.top), (b.right, cy), (cx, b.bottom), (b.left, cy)],
+    'triangle' => [(cx, b.top), (b.right, b.bottom), (b.left, b.bottom)],
+    _ => null,
+  };
+}
+
+/// The outward direction of outline [shape] in [b] at [p], a point on it.
+BoardPoint _outlineNormal(Box b, BoardPoint p, String? shape) {
+  if (shape == 'ellipse') {
+    final (cx, cy) = centreOf(b);
+    final a = (b.right - b.left) / 2, h = (b.bottom - b.top) / 2;
+    if (a > 0 && h > 0) {
+      final nx = (p.$1 - cx) / (a * a), ny = (p.$2 - cy) / (h * h);
+      final l = math.sqrt(nx * nx + ny * ny);
+      if (l > 0) return (nx / l, ny / l);
+    }
+  }
+  final corners = _corners(b, shape);
+  if (corners == null) return _sideNormal(b, p);
+  // The side nearest to [p], turned outward (the corners run clockwise).
+  var best = double.infinity;
+  var normal = (0.0, -1.0);
+  for (var i = 0; i < corners.length; i++) {
+    final a = corners[i], c = corners[(i + 1) % corners.length];
+    final ex = c.$1 - a.$1, ey = c.$2 - a.$2;
+    final l = math.sqrt(ex * ex + ey * ey);
+    if (l == 0) continue;
+    final t = (((p.$1 - a.$1) * ex + (p.$2 - a.$2) * ey) / (l * l)).clamp(0.0, 1.0);
+    final d = _dist(p, (a.$1 + ex * t, a.$2 + ey * t));
+    if (d < best) {
+      best = d;
+      normal = (ey / l, -ex / l);
+    }
+  }
+  return normal;
 }
 
 /// The outward direction of the side of [b] that [p] lies on.

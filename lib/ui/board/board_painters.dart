@@ -374,8 +374,18 @@ class OverlayPainter extends CustomPainter {
   static const handleSize = 9.0;
   static const connectOffset = 16.0;
 
-  static Rect resizeHandle(Rect r) =>
-      Rect.fromCenter(center: r.bottomRight, width: handleSize + 4, height: handleSize + 4);
+  /// The corners a selected node resizes from: top left, top right,
+  /// bottom right, bottom left.
+  static List<Offset> corners(Rect r) => [r.topLeft, r.topRight, r.bottomRight, r.bottomLeft];
+
+  /// The index in [corners] of the resize handle under [p], if any.
+  static int? cornerAt(Rect r, Offset p) {
+    final all = corners(r);
+    for (var i = 0; i < all.length; i++) {
+      if (Rect.fromCenter(center: all[i], width: handleSize + 6, height: handleSize + 6).contains(p)) return i;
+    }
+    return null;
+  }
 
   static Offset connectHandle(Rect r) => r.centerRight + const Offset(connectOffset, 0);
 
@@ -391,9 +401,11 @@ class OverlayPainter extends CustomPainter {
     final h = handlesFor;
     if (h != null) {
       final fill = Paint()..color = surface;
-      final handle = Rect.fromCenter(center: h.bottomRight, width: handleSize, height: handleSize);
-      canvas.drawRect(handle, fill);
-      canvas.drawRect(handle, outline);
+      for (final corner in corners(h)) {
+        final handle = Rect.fromCenter(center: corner, width: handleSize, height: handleSize);
+        canvas.drawRect(handle, fill);
+        canvas.drawRect(handle, outline);
+      }
       final c = connectHandle(h);
       canvas.drawCircle(c, 6, fill);
       canvas.drawCircle(c, 6, outline);
@@ -466,6 +478,14 @@ class ShapePainter extends CustomPainter {
           ..lineTo(rect.right - 1, rect.center.dy)
           ..lineTo(rect.center.dx, rect.bottom - 1)
           ..lineTo(rect.left + 1, rect.center.dy)
+          ..close();
+        canvas.drawPath(path, fillPaint);
+        canvas.drawPath(path, strokePaint);
+      case 'triangle':
+        final path = Path()
+          ..moveTo(rect.center.dx, rect.top + 1)
+          ..lineTo(rect.right - 1, rect.bottom - 1)
+          ..lineTo(rect.left + 1, rect.bottom - 1)
           ..close();
         canvas.drawPath(path, fillPaint);
         canvas.drawPath(path, strokePaint);

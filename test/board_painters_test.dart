@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:stormcenter/ui/board/board_canvas.dart';
 import 'package:stormcenter/ui/board/board_painters.dart';
 
 void main() {
@@ -57,5 +58,17 @@ void main() {
     dashRoute(points, const [Offset(0, 0), Offset(double.nan, 0)], 8, 6, view);
     dashRoute(points, const [Offset(0, 0), Offset(100, 0)], 0, 6, view);
     expect(points, isEmpty);
+  });
+
+  test('a box resizes from each corner, the opposite one staying', () {
+    const box = Rect.fromLTWH(100, 100, 200, 100);
+    expect(resizedBox(box, 2, const Offset(50, 20)), const Rect.fromLTWH(100, 100, 250, 120));
+    expect(resizedBox(box, 0, const Offset(-50, -20)), const Rect.fromLTWH(50, 80, 250, 120));
+    expect(resizedBox(box, 1, const Offset(30, -10)), const Rect.fromLTWH(100, 90, 230, 110));
+    expect(resizedBox(box, 3, const Offset(-30, 10)), const Rect.fromLTWH(70, 100, 230, 110));
+    // Never smaller than the minimum, still anchored at the opposite corner.
+    expect(resizedBox(box, 0, const Offset(500, 500)), const Rect.fromLTWH(260, 170, 40, 30));
+    // Keeping the ratio follows the larger change.
+    expect(resizedBox(box, 2, const Offset(200, 0), keepRatio: true), const Rect.fromLTWH(100, 100, 400, 200));
   });
 }

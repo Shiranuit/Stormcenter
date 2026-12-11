@@ -186,16 +186,33 @@ void main() {
       ),
     );
 
-    // As small as a card inside a board inside a board.
-    await pumpPreview(150);
-    expect(tester.takeException(), isNull, reason: 'no overflow');
-    expect(find.textContaining('Question number'), findsOneWidget);
-    expect(find.text('+8 more'), findsOneWidget);
+    RenderFitColumn open() => tester.renderObject<RenderFitColumn>(find.byType(FitColumn).first);
 
-    await pumpPreview(600);
+    // As small as a card inside a board inside a board (the columns scale
+    // down with the width, to about a fifth here).
+    await pumpPreview(60);
+    expect(tester.takeException(), isNull, reason: 'no overflow');
+    expect(open().shown, inInclusiveRange(1, 8));
+    expect(open().moreLabel, '+${9 - open().shown} more');
+
+    // Given room, the column shows what fits, whatever maxCards says.
+    await pumpPreview(2000);
     expect(tester.takeException(), isNull);
-    expect(find.textContaining('Question number'), findsNWidgets(5), reason: 'at most maxCards');
-    expect(find.text('+4 more'), findsOneWidget);
+    expect((open().shown, open().moreLabel), (9, null));
+
+    // Without a height (in a document), at most maxCards.
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildTheme(Brightness.dark),
+        home: WorkspaceScope(
+          workspace: ws,
+          child: SingleChildScrollView(child: SizedBox(width: 900, child: KanbanPreview(kanbanId: k.id))),
+        ),
+      ),
+    );
+    expect(tester.takeException(), isNull);
+    expect(open().shown, 5);
+    expect(open().moreLabel, '+4 more');
   });
 
   testWidgets('columns come from a field, cards show its badges, and dragging sets it', (tester) async {

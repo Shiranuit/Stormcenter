@@ -951,7 +951,7 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
         description:
             'Adds nodes to a whiteboard. A node shows an artifact (give '
             '"artifact"; boards nest), or is text, a shape (rect, ellipse, '
-            'diamond), a sticky note or a frame (a titled area; its text is '
+            'diamond, triangle), a sticky note or a frame (a titled area; its text is '
             'the title). Without x/y, nodes are laid out to the right of the '
             'existing content. A node placed in the area of a frame, or given '
             'frame, joins that frame. Without w and h, a document card is '

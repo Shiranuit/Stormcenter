@@ -15,9 +15,9 @@ import 'board_nodes.dart';
 import 'board_painters.dart';
 import '../toast.dart';
 
-enum BoardTool { select, note, frame, sticky, text, rect, ellipse, diamond }
+enum BoardTool { select, note, frame, sticky, text, rect, ellipse, diamond, triangle }
 
-enum _Drag { none, pan, move, resize, connect, marquee, frame, bend }
+enum _Drag { none, pan, move, resize, connect, marquee, frame, bend, shape }
 
 const _minZoom = 0.03;
 
@@ -86,13 +86,19 @@ class BoardCanvasState extends State<BoardCanvas> {
   /// press pulled it out (a click that does not drag takes it back).
   int _bend = -1;
   bool _bendNew = false;
-  Size _originSize = Size.zero;
+  /// A resize: the corner dragged (as [OverlayPainter.corners] numbers
+  /// them) and the node's box before it, in world units.
+  int _resizeCorner = 2;
+  Rect _originBox = Rect.zero;
   bool _dragMoved = false;
   String? _connectFrom;
   Offset? _connectTo;
   String? _connectTarget;
   Offset? _marqueeStart;
   Rect? _marquee;
+
+  /// The shape being drawn with a shape tool, on screen.
+  Rect? _drawnShape;
 
   String? _editing;
   String? _focusedNested;
@@ -392,6 +398,8 @@ class BoardCanvasState extends State<BoardCanvas> {
       Board.boxOf(b),
       points: e?.points ?? const [],
       curved: e != null && (e.style ?? board?.edgeStyle ?? BoardEdge.curved) == BoardEdge.curved,
+      fromShape: Board.outlineOf(a),
+      toShape: Board.outlineOf(b),
     );
     return [for (final (x, y) in points) Offset(x * _zoom + _pan.dx, y * _zoom + _pan.dy)];
   }
@@ -695,14 +703,6 @@ class BoardCanvasState extends State<BoardCanvas> {
     final node = switch (tool) {
       BoardTool.sticky => BoardNode(id: '', type: BoardNodeType.sticky, color: 'yellow', w: 180, h: 180, text: ''),
       BoardTool.text => BoardNode(id: '', type: BoardNodeType.text, w: 240, h: 56, text: ''),
-      BoardTool.rect || BoardTool.ellipse || BoardTool.diamond => BoardNode(
-        id: '',
-        type: BoardNodeType.shape,
-        shape: tool.name,
-        w: tool == BoardTool.diamond ? 180 : 170,
-        h: tool == BoardTool.diamond ? 130 : 100,
-        text: '',
-      ),
       _ => null,
     };
     if (node == null) return;
@@ -965,6 +965,10 @@ class BoardCanvasState extends State<BoardCanvas> {
       return;
     }
     live.text = text;
+    // A text's box ends where its words do.
+    if (live.type == BoardNodeType.text) {
+      live.h = math.max(24, boardTextHeight(live, DefaultTextStyle.of(context).style) + 4).ceilToDouble();
+    }
     _save(nodes: [live.id], label: 'Edit text');
   }
 
@@ -1354,6 +1358,13 @@ class BoardCanvasState extends State<BoardCanvas> {
       setState(() => _marquee = Rect.fromPoints(local, local));
       return;
     }
+    // A shape tool draws the shape as big as the drag.
+    if (_shapeTools.contains(_tool)) {
+      _drag = _Drag.shape;
+      _marqueeStart = local;
+      setState(() => _drawnShape = Rect.fromPoints(local, local));
+      return;
+    }
     if (_tool != BoardTool.select) {
       _createWithTool(world);
       return;
@@ -1391,10 +1402,11 @@ class BoardCanvasState extends State<BoardCanvas> {
       final n = board.node(_selected.first);
       if (n != null && !_fitted(n)) {
         final r = _screenRect(n);
-        if (OverlayPainter.resizeHandle(r).contains(local)) {
+        if (OverlayPainter.cornerAt(r, local) case final corner?) {
           _drag = _Drag.resize;
           _dragStart = world;
-          _originSize = Size(n.w, n.h);
+          _resizeCorner = corner;
+          _originBox = Rect.fromLTWH(n.x, n.y, n.w, n.h);
           return;
         }
         if ((OverlayPainter.connectHandle(r) - local).distance < 10) {
@@ -1508,12 +1520,19 @@ class BoardCanvasState extends State<BoardCanvas> {
       case _Drag.resize:
         final n = board.node(_selected.first);
         if (n == null) return;
-        final delta = world - _dragStart;
+        final r = resizedBox(
+          _originBox,
+          _resizeCorner,
+          world - _dragStart,
+          keepRatio: HardwareKeyboard.instance.isShiftPressed,
+        );
         _dragMoved = true;
         setState(() {
           n
-            ..w = math.max(40, (_originSize.width + delta.dx).roundToDouble())
-            ..h = math.max(30, (_originSize.height + delta.dy).roundToDouble());
+            ..x = r.left.roundToDouble()
+            ..y = r.top.roundToDouble()
+            ..w = r.width.roundToDouble()
+            ..h = r.height.roundToDouble();
         });
       case _Drag.bend:
         final edge = board.edges.where((x) => x.id == _selectedEdge).firstOrNull;
@@ -1527,6 +1546,8 @@ class BoardCanvasState extends State<BoardCanvas> {
         });
       case _Drag.frame:
         setState(() => _marquee = Rect.fromPoints(_marqueeStart!, e.localPosition));
+      case _Drag.shape:
+        setState(() => _drawnShape = _shapeRect(_marqueeStart!, e.localPosition));
       case _Drag.marquee:
         final rect = Rect.fromPoints(_marqueeStart!, e.localPosition);
         setState(() {
@@ -1590,9 +1611,45 @@ class BoardCanvasState extends State<BoardCanvas> {
         setState(() => _marquee = null);
         tool = BoardTool.select;
         if (drawn != null) _drawFrame(drawn);
+      case _Drag.shape:
+        final drawn = _drawnShape;
+        setState(() => _drawnShape = null);
+        if (drawn != null) _drawShape(drawn);
       case _Drag.none:
         break;
     }
+  }
+
+  static const _shapeTools = {BoardTool.rect, BoardTool.ellipse, BoardTool.diamond, BoardTool.triangle};
+
+  /// The rectangle a shape drag from [from] to [to] draws; with Shift, a
+  /// square (a circle, an even diamond or triangle).
+  Rect _shapeRect(Offset from, Offset to) {
+    if (!HardwareKeyboard.instance.isShiftPressed) return Rect.fromPoints(from, to);
+    final d = to - from;
+    final side = math.max(d.dx.abs(), d.dy.abs());
+    return Rect.fromPoints(from, from + Offset(d.dx.isNegative ? -side : side, d.dy.isNegative ? -side : side));
+  }
+
+  /// Adds the shape the current tool drew over [screen], selected. A click
+  /// (no drag) draws nothing: the tool stays, and says how it works.
+  void _drawShape(Rect screen) {
+    final shape = _tool.name;
+    if (screen.width < 6 && screen.height < 6) {
+      showToast(context, 'Drag to draw the shape as big as you want it (Shift for even sides)');
+      return;
+    }
+    tool = BoardTool.select;
+    final area = Rect.fromPoints(_toWorld(screen.topLeft), _toWorld(screen.bottomRight));
+    final node = BoardNode(
+      id: '',
+      type: BoardNodeType.shape,
+      shape: shape,
+      w: math.max(24, area.width).roundToDouble(),
+      h: math.max(24, area.height).roundToDouble(),
+      text: '',
+    );
+    place([node], world: area.topLeft + Offset(node.w / 2, node.h / 2));
   }
 
   /// Makes a group from a rectangle drawn on screen with the group tool:
@@ -1648,8 +1705,8 @@ class BoardCanvasState extends State<BoardCanvas> {
       final n = _board?.node(_selected.first);
       if (n != null && !_fitted(n)) {
         final r = _screenRect(n);
-        if (OverlayPainter.resizeHandle(r).contains(e.localPosition)) {
-          cursor = SystemMouseCursors.resizeDownRight;
+        if (OverlayPainter.cornerAt(r, e.localPosition) case final corner?) {
+          cursor = corner.isEven ? SystemMouseCursors.resizeUpLeftDownRight : SystemMouseCursors.resizeUpRightDownLeft;
         } else if ((OverlayPainter.connectHandle(r) - e.localPosition).distance < 10) {
           cursor = SystemMouseCursors.precise;
         }
@@ -1836,6 +1893,19 @@ class BoardCanvasState extends State<BoardCanvas> {
             Positioned.fill(
               child: IgnorePointer(child: CustomPaint(painter: edgePainter(over: true))),
             ),
+            if (_drawnShape case final r?)
+              Positioned.fromRect(
+                rect: r,
+                child: IgnorePointer(
+                  child: CustomPaint(
+                    painter: ShapePainter(
+                      shape: _tool.name,
+                      fill: Colors.transparent,
+                      stroke: Theme.of(context).colorScheme.primary,
+                    ),
+                  ),
+                ),
+              ),
             Positioned.fill(
               child: IgnorePointer(
                 child: CustomPaint(
@@ -2180,7 +2250,8 @@ class BoardCanvasState extends State<BoardCanvas> {
         for (final (shape, icon) in [
           ('rect', Icons.crop_square_rounded),
           ('ellipse', Icons.circle_outlined),
-          ('diamond', Icons.change_history_rounded),
+          ('diamond', Icons.diamond_outlined),
+          ('triangle', Icons.change_history_rounded),
         ]) {
           children.add(
             _BarButton(
@@ -2321,4 +2392,23 @@ class _NestedBadge extends StatelessWidget {
       ),
     );
   }
+}
+
+/// [box] after its corner [corner] (top left, top right, bottom right,
+/// bottom left: 0 to 3) moved by [delta]: the opposite corner stays, and
+/// the box keeps at least [minW]×[minH]. With [keepRatio], it keeps its
+/// proportions, following whichever way the drag went further.
+@visibleForTesting
+Rect resizedBox(Rect box, int corner, Offset delta, {bool keepRatio = false, double minW = 40, double minH = 30}) {
+  final left = corner == 0 || corner == 3, top = corner <= 1;
+  var w = box.width + (left ? -delta.dx : delta.dx);
+  var h = box.height + (top ? -delta.dy : delta.dy);
+  if (keepRatio && box.width > 0 && box.height > 0) {
+    final scale = math.max(w / box.width, h / box.height);
+    w = box.width * scale;
+    h = box.height * scale;
+  }
+  w = math.max(minW, w);
+  h = math.max(minH, h);
+  return Rect.fromLTWH(left ? box.right - w : box.left, top ? box.bottom - h : box.top, w, h);
 }

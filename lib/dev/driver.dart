@@ -25,7 +25,7 @@ final screenshotKey = GlobalKey();
 /// `{"palette": true}`, `{"link": true}`, `{"pop": true}`,
 /// `{"mutate": "status:question"}`, `{"panel": "links|comments|claude"}`,
 /// `{"comment": "text", "on": "block snippet"}`, `{"chat": "message"}`,
-/// `{"tap": "visible text", "index": 0}`, `{"waitAgent": ms}`, `{"wait": ms}`, `{"shot": "out.png"}`,
+/// `{"tap": "visible text", "index": 0}`, `{"dragAt": [x1, y1, x2, y2]}`, `{"waitAgent": ms}`, `{"wait": ms}`, `{"shot": "out.png"}`,
 /// `{"profileOpen": 40}` (opens that many artifacts and prints timings), `{"exit": true}`.
 Future<void> runDriver(String scriptPath, AppState app) async {
   final steps = (jsonDecode(File(scriptPath).readAsStringSync()) as List).cast<Map>();
@@ -187,6 +187,8 @@ Future<void> _run(Map<String, Object?> step, AppState app) async {
       c.showNode(node.id, zoom: (step['zoom'] as num?)?.toDouble() ?? 1);
     case {'tapAt': [final num x, final num y]}:
       await _clickAt(Offset(x.toDouble(), y.toDouble()));
+    case {'dragAt': [final num x1, final num y1, final num x2, final num y2]}:
+      await _dragAt(Offset(x1.toDouble(), y1.toDouble()), Offset(x2.toDouble(), y2.toDouble()));
     case {'doubleTapAt': [final num x, final num y]}:
       final at = Offset(x.toDouble(), y.toDouble());
       await _clickAt(at);
@@ -269,6 +271,23 @@ Future<void> _clickAt(Offset at, {int buttons = kPrimaryButton}) async {
   );
   await Future<void>.delayed(const Duration(milliseconds: 30));
   binding.handlePointerEvent(PointerUpEvent(position: at, pointer: 9002, kind: PointerDeviceKind.mouse));
+}
+
+/// A mouse drag from [from] to [to], in ten steps.
+Future<void> _dragAt(Offset from, Offset to) async {
+  final binding = GestureBinding.instance;
+  binding.handlePointerEvent(
+    PointerDownEvent(position: from, pointer: 9003, kind: PointerDeviceKind.mouse, buttons: kPrimaryButton),
+  );
+  for (var i = 1; i <= 10; i++) {
+    await Future<void>.delayed(const Duration(milliseconds: 16));
+    final at = Offset.lerp(from, to, i / 10)!;
+    binding.handlePointerEvent(
+      PointerMoveEvent(position: at, pointer: 9003, kind: PointerDeviceKind.mouse, buttons: kPrimaryButton),
+    );
+  }
+  await Future<void>.delayed(const Duration(milliseconds: 30));
+  binding.handlePointerEvent(PointerUpEvent(position: to, pointer: 9003, kind: PointerDeviceKind.mouse));
 }
 
 void _tapText(String query, {int index = 0, bool secondary = false, bool byTooltip = false}) {

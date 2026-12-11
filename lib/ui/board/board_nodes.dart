@@ -155,10 +155,13 @@ class BoardNodeView extends StatelessWidget {
         return CustomPaint(
           painter: ShapePainter(shape: node.shape ?? 'rect', fill: fill, stroke: scheme.onSurfaceVariant),
           child: Padding(
-            padding: EdgeInsets.symmetric(
-              horizontal: node.shape == 'diamond' ? node.w * 0.2 : 14,
-              vertical: node.shape == 'diamond' ? node.h * 0.2 : 10,
-            ),
+            // Text stays inside the outline: a diamond's middle, a
+            // triangle's lower part.
+            padding: switch (node.shape) {
+              'diamond' => EdgeInsets.symmetric(horizontal: node.w * 0.2, vertical: node.h * 0.2),
+              'triangle' => EdgeInsets.fromLTRB(node.w * 0.24, node.h * 0.42, node.w * 0.24, 8),
+              _ => const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            },
             child: Center(
               child: _NodeText(
                 text: node.text ?? '',
@@ -199,23 +202,45 @@ class BoardNodeView extends StatelessWidget {
               : null,
         );
       case BoardNodeType.text:
-        // "# Title" and "## Title" read as headings, without the marks.
-        final heading = RegExp(r'^(#{1,6})\s+').firstMatch(node.text ?? '');
-        final level = heading?[1]!.length ?? 0;
+        final (shown, style) = boardTextLook(node.text ?? '');
         return _NodeText(
-          text: editing || heading == null ? node.text ?? '' : node.text!.substring(heading.end),
+          text: editing ? node.text ?? '' : shown,
           editing: editing,
-          style: TextStyle(
-            fontSize: switch (level) { 1 => 34, 2 => 28, 3 => 23, _ => 18 },
-            fontWeight: level == 0 ? FontWeight.w500 : FontWeight.w700,
-            height: 1.3,
-            color: scheme.onSurface,
-          ),
+          style: style.copyWith(color: scheme.onSurface),
           onCommit: onCommitText,
           onCancel: onCancelEdit,
         );
     }
   }
+}
+
+/// How a text node's [text] reads on a board: "# Title" and "## Title" as
+/// headings, without the marks.
+(String, TextStyle) boardTextLook(String text) {
+  final heading = RegExp(r'^(#{1,6})\s+').firstMatch(text);
+  final level = heading?[1]!.length ?? 0;
+  return (
+    heading == null ? text : text.substring(heading.end),
+    TextStyle(
+      fontSize: switch (level) { 1 => 34, 2 => 28, 3 => 23, _ => 18 },
+      fontWeight: level == 0 ? FontWeight.w500 : FontWeight.w700,
+      height: 1.3,
+    ),
+  );
+}
+
+/// The height text node [n] needs to show all its text at its width, in
+/// [base]'s font: its box then ends where its words do, and so do the
+/// connectors that reach it.
+double boardTextHeight(BoardNode n, TextStyle base) {
+  final (shown, style) = boardTextLook(n.text ?? '');
+  final painter = TextPainter(
+    text: TextSpan(text: shown.isEmpty ? ' ' : shown, style: base.merge(style)),
+    textDirection: TextDirection.ltr,
+  )..layout(maxWidth: n.w);
+  final height = painter.height;
+  painter.dispose();
+  return height;
 }
 
 class _NodeText extends StatefulWidget {

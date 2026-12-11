@@ -200,6 +200,8 @@ BoardSnapshot renderBoardSnapshot(
       Board.boxOf(b),
       points: e.points,
       curved: (e.style ?? board.edgeStyle) == BoardEdge.curved,
+      fromShape: Board.outlineOf(a),
+      toShape: Board.outlineOf(b),
     );
     final hex = connectorColor(project, e);
     final color = hex == null ? defaultStroke : _rgb(hex);
@@ -281,9 +283,11 @@ BoardSnapshot renderBoardSnapshot(
         canvas.paragraph(_ascii([n.text ?? '', if (ids) '[${n.id}]'].join('  ')), x1 + 6, y1 + 5, w - 10, y2 - 4, _rgb('#2A2720'));
       case BoardNodeType.shape:
         final c = _rgb(boardStrokeColors[n.color] ?? '#6E6A63');
-        if (n.shape == 'diamond') {
+        if (n.shape == 'diamond' || n.shape == 'triangle') {
           final (cx, cy) = ((x1 + x2) / 2, (y1 + y2) / 2);
-          final pts = [(cx, y1.toDouble()), (x2.toDouble(), cy), (cx, y2.toDouble()), (x1.toDouble(), cy), (cx, y1.toDouble())];
+          final pts = n.shape == 'diamond'
+              ? [(cx, y1.toDouble()), (x2.toDouble(), cy), (cx, y2.toDouble()), (x1.toDouble(), cy), (cx, y1.toDouble())]
+              : [(cx, y1.toDouble()), (x2.toDouble(), y2.toDouble()), (x1.toDouble(), y2.toDouble()), (cx, y1.toDouble())];
           for (var i = 1; i < pts.length; i++) {
             img.drawLine(canvas.image, x1: pts[i - 1].$1.round(), y1: pts[i - 1].$2.round(), x2: pts[i].$1.round(), y2: pts[i].$2.round(), color: c, thickness: 2);
           }

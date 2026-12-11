@@ -202,7 +202,7 @@ A whiteboard is for thinking spatially: how ideas fit together. It is a view: re
 - sticky: a short note in colour, for quick thoughts that do not deserve a document yet. Default 180x180.
 - frame: a titled group of nodes, its members (frame_on_board makes one around nodes already placed; read_board lists each frame's members). It is drawn under everything, its title stays readable at any zoom, and it always fits around its members, growing and shrinking as they move or resize; a size or place given to a frame that holds something is replaced by that fit. Moving it moves its members. A node placed or moved into a frame's area joins it, and one moved out of it leaves; frame in place_on_board and update_board_nodes sets it outright. Its colour is the topic most of its cards share unless one is set. An empty frame is 800x600 by default.
 - text: a free label. Default 240x60. A leading # or ## makes it a heading; other markdown shows as typed.
-- shape: rect, ellipse or diamond, with optional text, for flow diagrams. Default 160x100. A shape does not hold anything: group with a frame, not a rectangle (a rectangle drawn over cards hides their connectors).
+- shape: rect, ellipse, diamond or triangle, with optional text, for flow diagrams. Default 160x100. A shape does not hold anything: group with a frame, not a rectangle (a rectangle drawn over cards hides their connectors).
 - Coordinates are in board units: x to the right, y downward. read_board gives every node's position and size.
 
 ## Connectors

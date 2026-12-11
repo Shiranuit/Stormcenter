@@ -55,7 +55,7 @@ class BoardNode {
   String? artifact;
   String? text;
 
-  /// `rect`, `ellipse`, `diamond` for shape nodes.
+  /// `rect`, `ellipse`, `diamond`, `triangle` for shape nodes.
   String? shape;
   String? color;
 
@@ -297,6 +297,10 @@ class Board {
 
   /// A frame's place, as `(left, top, right, bottom)`.
   static Box boxOf(BoardNode n) => (left: n.x, top: n.y, right: n.x + n.w, bottom: n.y + n.h);
+
+  /// The outline drawn in [n]'s box, for connectors to stop at: a shape's
+  /// own (`ellipse`, `diamond`, `triangle`, `rect`); null for the box.
+  static String? outlineOf(BoardNode n) => n.type == BoardNodeType.shape ? n.shape ?? 'rect' : null;
 
   /// Where a node counts as lying: the middle of its top (a card taller
   /// than its frame still lies in it).
