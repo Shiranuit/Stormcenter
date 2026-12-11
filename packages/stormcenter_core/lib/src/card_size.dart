@@ -35,6 +35,21 @@ const cardTitleLines = 4;
 double estimateLeadHeight(Artifact a, {double width = cardWidth}) =>
     estimateCardHeight(a, width: width, lead: true, max: 600);
 
+/// The size a document card is placed at when no size is given: its whole
+/// text ([estimateCardSize]), but no more than 640 wide and 900 tall, so a
+/// long document (a glossary) stays a card. Double-clicking reads the rest.
+(double, double) defaultCardSize(Artifact a) => switch (estimateCardSize(a)) {
+  (final w, _) when w > 640 => (640.0, estimateCardHeight(a, width: 640)),
+  final size => size,
+};
+
+/// Whether a card of [w]x[h] for document [a] hides text it would show at
+/// its [defaultCardSize]: the height that size shows at width [w].
+double? cutCardNeeds(Artifact a, double w, double h) {
+  final needs = math.min(estimateCardHeight(a, width: w), defaultCardSize(a).$2);
+  return needs > h + 12 ? needs : null;
+}
+
 /// Widths a long document's card may grow to, to show it all.
 const fitWidths = [400.0, 480.0, 560.0, 640.0, 800.0, 1040.0, 1280.0];
 
