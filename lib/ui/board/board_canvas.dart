@@ -104,6 +104,9 @@ class BoardCanvasState extends State<BoardCanvas> {
   /// The shape being drawn with a shape tool, on screen.
   Rect? _drawnShape;
 
+  /// Where the mouse last was over the board, on screen: pastes land there.
+  Offset? _pointer;
+
   /// A line being drawn with the Line or Arrow tool: the node it starts on
   /// (or none), where it starts (world), the cursor (screen) and the node
   /// under it.
@@ -976,6 +979,82 @@ class BoardCanvasState extends State<BoardCanvas> {
     showToast(context, moved == null || moved == 0 ? 'Already arranged.' : 'Moved $moved items. Ctrl+Z puts them back.');
   }
 
+  /// The selection as a clip (with what its frames hold and the
+  /// connectors among it), or null when nothing is selected.
+  BoardClip? _clipOfSelection() {
+    final board = _board;
+    if (board == null || (_selected.isEmpty && _selectedEdge == null)) return null;
+    final clip = BoardClip.of(board, _selected, edge: _selectedEdge);
+    return clip.nodes.isEmpty && clip.edges.isEmpty ? null : clip;
+  }
+
+  /// Copies the selection, to paste on this board or another (also in
+  /// another window, through the clipboard). False when nothing is
+  /// selected.
+  bool copySelection() {
+    final clip = _clipOfSelection();
+    if (clip == null) return false;
+    final text = clip.encode();
+    _ws.boardClip = text;
+    Clipboard.setData(ClipboardData(text: text)).catchError((_) {});
+    final n = clip.nodes.length;
+    showToast(context, n == 0 ? 'Copied the line' : 'Copied $n item${n == 1 ? '' : 's'}', duration: const Duration(seconds: 2));
+    return true;
+  }
+
+  /// Pastes what was copied from a board at [world], else where the mouse
+  /// is (else in the middle of the view); plain text becomes a text item
+  /// there.
+  Future<void> paste({Offset? world}) async {
+    String? text;
+    try {
+      text = (await Clipboard.getData(Clipboard.kTextPlain))?.text;
+    } on Object {
+      text = null;
+    }
+    if (!mounted) return;
+    final clip = BoardClip.decode(text) ?? (text == null || text.trim().isEmpty ? BoardClip.decode(_ws.boardClip) : null);
+    final screen = _pointer != null && (Offset.zero & _size).contains(_pointer!) ? _pointer! : _size.center(Offset.zero);
+    final at = world ?? _toWorld(screen);
+    if (clip == null) {
+      if (text == null || text.trim().isEmpty) return;
+      final node = BoardNode(id: '', type: BoardNodeType.text, w: 320, h: 40, text: text.trim());
+      fitTextNode(node);
+      place([node], world: at);
+      return;
+    }
+    final b = clip.bounds;
+    if (b == null) return;
+    _pasteClip(clip, dx: at.dx - (b.left + b.right) / 2, dy: at.dy - (b.top + b.bottom) / 2, label: 'Paste');
+  }
+
+  /// Copies the selection next to itself.
+  void duplicateSelection() {
+    final clip = _clipOfSelection();
+    if (clip != null) _pasteClip(clip, dx: 40, dy: 40, label: 'Duplicate');
+  }
+
+  void _pasteClip(BoardClip clip, {required double dx, required double dy, required String label}) {
+    final added = _ws.mutate(
+      label: label,
+      (p) => p.pasteOnBoard(widget.boardId, clip.nodes, clip.edges, dx: dx.roundToDouble(), dy: dy.roundToDouble()),
+    );
+    if (added == null) return;
+    final held = {for (final n in added.nodes) ...?n.members};
+    setState(() {
+      _selected
+        ..clear()
+        ..addAll([for (final n in added.nodes) if (!held.contains(n.id)) n.id]);
+      _selectedEdge = added.nodes.isEmpty && added.edges.length == 1 ? added.edges.single.id : null;
+    });
+    final missing = clip.nodes.where((n) => n.type == BoardNodeType.artifact).length -
+        added.nodes.where((n) => n.type == BoardNodeType.artifact).length;
+    if (missing > 0) {
+      showToast(context, '$missing card${missing == 1 ? '' : 's'} left out: not in this project (or this board itself)');
+    }
+    widget.onStateChanged?.call();
+  }
+
   void deleteSelection() {
     final ids = [..._selected, ?_selectedEdge];
     if (ids.isEmpty) return;
@@ -1124,6 +1203,8 @@ class BoardCanvasState extends State<BoardCanvas> {
           for (final m in statusMoves(_ws.project.schema, a))
             item(m.value, statusMoveIcon(m), m.label, color: statusMoveColor(m, Theme.of(context).colorScheme)),
           const PopupMenuDivider(),
+          item('copy', Icons.copy_rounded, 'Copy'),
+          item('duplicate', Icons.control_point_duplicate_rounded, 'Duplicate'),
           item('remove', Icons.delete_outline_rounded, 'Remove from board'),
         ] else if (node != null) ...[
           if (node.type == BoardNodeType.shape && (node.shape ?? 'rect') == 'rect')
@@ -1133,8 +1214,12 @@ class BoardCanvasState extends State<BoardCanvas> {
           if (node.type == BoardNodeType.frame && (node.members?.isNotEmpty ?? false))
             item('linksFrame', Icons.hub_outlined, 'Arrange by connections'),
           const PopupMenuDivider(),
+          item('copy', Icons.copy_rounded, 'Copy'),
+          item('duplicate', Icons.control_point_duplicate_rounded, 'Duplicate'),
           item('remove', Icons.delete_outline_rounded, 'Remove from board'),
         ] else ...[
+          item('paste', Icons.content_paste_rounded, 'Paste here'),
+          const PopupMenuDivider(),
           item('pinPoint', Icons.add_comment_outlined, 'Comment here'),
           item('document', Icons.note_add_outlined, 'New document here'),
           item('sticky', Icons.sticky_note_2_outlined, 'Sticky note here'),
@@ -1172,6 +1257,12 @@ class BoardCanvasState extends State<BoardCanvas> {
         break;
       case 'remove':
         deleteSelection();
+      case 'copy':
+        copySelection();
+      case 'duplicate':
+        duplicateSelection();
+      case 'paste':
+        await paste(world: world);
       case 'pin':
         _ws.showComments(pin: BoardPin.node(node!.id));
       case 'edit':
@@ -1876,6 +1967,7 @@ class BoardCanvasState extends State<BoardCanvas> {
   }
 
   void _onHover(PointerHoverEvent e) {
+    _pointer = e.localPosition;
     var cursor = SystemMouseCursors.basic;
     if (_tool != BoardTool.select) {
       cursor = SystemMouseCursors.precise;
@@ -1943,6 +2035,21 @@ class BoardCanvasState extends State<BoardCanvas> {
     if (key == LogicalKeyboardKey.keyL && !HardwareKeyboard.instance.isControlPressed) {
       toggleSpotlight();
       return KeyEventResult.handled;
+    }
+    if (HardwareKeyboard.instance.isControlPressed && widget.interactive) {
+      if (key == LogicalKeyboardKey.keyC && copySelection()) return KeyEventResult.handled;
+      if (key == LogicalKeyboardKey.keyX && copySelection()) {
+        deleteSelection();
+        return KeyEventResult.handled;
+      }
+      if (key == LogicalKeyboardKey.keyV) {
+        paste();
+        return KeyEventResult.handled;
+      }
+      if (key == LogicalKeyboardKey.keyD && (_selected.isNotEmpty || _selectedEdge != null)) {
+        duplicateSelection();
+        return KeyEventResult.handled;
+      }
     }
     if (key == LogicalKeyboardKey.keyA && HardwareKeyboard.instance.isControlPressed) {
       setState(() => _selected.addAll(_board?.nodes.map((n) => n.id) ?? const []));
@@ -2438,9 +2545,11 @@ class BoardCanvasState extends State<BoardCanvas> {
       }
     }
     if (anchor == null) return const [];
-    children.add(
+    children.addAll([
+      _BarButton(icon: Icons.copy_rounded, tooltip: 'Copy, to paste here or on another board (Ctrl+C)', onPressed: () => copySelection()),
+      _BarButton(icon: Icons.control_point_duplicate_rounded, tooltip: 'Duplicate (Ctrl+D)', onPressed: duplicateSelection),
       _BarButton(icon: Icons.delete_outline_rounded, tooltip: 'Remove from board (Del)', onPressed: deleteSelection),
-    );
+    ]);
 
     const barHeight = 40.0;
     // Above the selection, clear of the tool palette; below it when there

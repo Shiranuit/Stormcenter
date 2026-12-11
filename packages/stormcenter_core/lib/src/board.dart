@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'dart:math' as math;
+
 import 'connector_route.dart';
 
 class BoardViewport {
@@ -552,3 +555,94 @@ double _num(Object? value, [double fallback = 0]) =>
 
 /// A rectangle as its edges.
 typedef Box = ({double left, double top, double right, double bottom});
+
+/// Part of a board, copied to be pasted on a board (this one or another,
+/// in this project or another): its nodes and the connectors among them,
+/// as text for the clipboard.
+class BoardClip {
+  BoardClip({required this.nodes, required this.edges});
+
+  final List<BoardNode> nodes;
+  final List<BoardEdge> edges;
+
+  static const _marker = 'stormcenter/board-clip';
+
+  /// The clip as clipboard text.
+  String encode() => jsonEncode({
+    'kind': _marker,
+    'version': 1,
+    'nodes': [for (final n in nodes) n.toJson()],
+    'edges': [for (final e in edges) e.toJson()],
+  });
+
+  /// The clip in clipboard [text], or null when it holds none.
+  static BoardClip? decode(String? text) {
+    if (text == null || !text.contains(_marker)) return null;
+    try {
+      final json = jsonDecode(text);
+      if (json is! Map || json['kind'] != _marker) return null;
+      return BoardClip(
+        nodes: [for (final n in json['nodes'] as List? ?? const []) BoardNode.fromJson((n as Map).cast())],
+        edges: [for (final e in json['edges'] as List? ?? const []) BoardEdge.fromJson((e as Map).cast())],
+      );
+    } on Object {
+      return null;
+    }
+  }
+
+  /// What [ids] are on [board], with what frames among them hold, and the
+  /// connectors whose ends all lie among them (a drawn line's free end
+  /// counts as among them); plus connector [edge], when given, with its
+  /// ends.
+  static BoardClip of(Board board, Iterable<String> ids, {String? edge}) {
+    final take = <String>{};
+    void add(String id) {
+      final n = board.node(id);
+      if (n == null || !take.add(id)) return;
+      for (final m in n.members ?? const <String>[]) {
+        add(m);
+      }
+    }
+
+    ids.forEach(add);
+    final e = edge == null ? null : board.edges.where((x) => x.id == edge).firstOrNull;
+    if (e != null) {
+      for (final end in [e.from, e.to]) {
+        if (end.isNotEmpty) add(end);
+      }
+    }
+    // A connector comes along when it touches what is taken and nothing
+    // else (a free end touches nothing); the one asked for always does.
+    bool comes(BoardEdge x) {
+      if (x == e) return true;
+      final ends = [x.from, x.to].where((end) => end.isNotEmpty);
+      return ends.isNotEmpty && ends.every(take.contains);
+    }
+
+    return BoardClip(
+      nodes: [for (final n in board.nodes) if (take.contains(n.id)) n],
+      edges: [for (final x in board.edges) if (comes(x)) x],
+    );
+  }
+
+  /// The box around what it holds, in board units.
+  Box? get bounds {
+    double? l, t, r, b;
+    void take(double x0, double y0, double x1, double y1) {
+      l = l == null ? x0 : math.min(l!, x0);
+      t = t == null ? y0 : math.min(t!, y0);
+      r = r == null ? x1 : math.max(r!, x1);
+      b = b == null ? y1 : math.max(b!, y1);
+    }
+
+    for (final n in nodes) {
+      take(n.x, n.y, n.x + n.w, n.y + n.h);
+    }
+    for (final e in edges) {
+      for (final p in [?e.fromAt, ?e.toAt, ...e.points]) {
+        take(p.$1, p.$2, p.$1, p.$2);
+      }
+    }
+    return l == null ? null : (left: l!, top: t!, right: r!, bottom: b!);
+  }
+}

@@ -65,6 +65,10 @@ class Workspace extends ChangeNotifier {
 
   final expanded = <String>{};
 
+  /// The last part of a whiteboard copied (as [BoardClip] text): pasted
+  /// when the system clipboard can't be read.
+  String? boardClip;
+
   /// Whether whiteboards show the properties of the selection in full
   /// (else as a small button that opens them).
   bool _inspectorOpen = true;
