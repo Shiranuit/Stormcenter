@@ -184,6 +184,45 @@ void main() {
     expect(saved().nodes, hasLength(2), reason: 'panning moves no card');
   });
 
+  testWidgets('a selection area takes drawn lines too: they move and go with it', (tester) async {
+    final cardA = saved().nodes.firstWhere((n) => n.artifact == a.id);
+    final drawn = saved()
+      ..edges.addAll([
+        // A free arrow, and a line from card Alpha to a free point.
+        BoardEdge(id: 'arrow', from: '', to: '', kind: BoardEdge.line, fromAt: (150, 400), toAt: (350, 450)),
+        BoardEdge(id: 'line', from: cardA.id, to: '', kind: BoardEdge.line, heads: 'none', toAt: (300, 600)),
+      ]);
+    project.writeBoard(board.id, drawn);
+    final origin = await pumpBoard(tester);
+
+    // An area below the cards, across both lines.
+    final box = await tester.startGesture(origin + const Offset(80, 380), kind: PointerDeviceKind.mouse);
+    await box.moveTo(origin + const Offset(200, 500));
+    await box.moveTo(origin + const Offset(420, 650));
+    await box.up();
+    await tester.pumpAndSettle();
+
+    // Dragging one of them moves both: free ends move, an end on a card stays.
+    final move = await tester.startGesture(origin + const Offset(250, 425), kind: PointerDeviceKind.mouse);
+    await move.moveBy(const Offset(50, 0));
+    await tester.pump();
+    await move.moveBy(const Offset(50, 0));
+    await tester.pump();
+    await move.up();
+    await tester.pumpAndSettle();
+    final arrow = saved().edges.singleWhere((e) => e.id == 'arrow');
+    final line = saved().edges.singleWhere((e) => e.id == 'line');
+    expect((arrow.fromAt, arrow.toAt), ((250.0, 400.0), (450.0, 450.0)));
+    expect((line.from, line.toAt), (cardA.id, (400.0, 600.0)));
+    expect(saved().nodes.map((n) => (n.x, n.y)), [(100.0, 100.0), (500.0, 100.0)], reason: 'no card was selected');
+
+    // Still selected: Delete removes both lines, and only them.
+    await tester.sendKeyEvent(LogicalKeyboardKey.delete);
+    await tester.pumpAndSettle();
+    expect(saved().edges, isEmpty);
+    expect(saved().nodes, hasLength(2));
+  });
+
   testWidgets('the Arrow tool draws a drawing between cards, or to a free point', (tester) async {
     final origin = await pumpBoard(tester);
     final before = project.relations.length;

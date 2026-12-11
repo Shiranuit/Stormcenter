@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:stormcenter_core/stormcenter_core.dart';
 import 'package:desktop_drop/desktop_drop.dart';
+import 'package:flutter/foundation.dart' show setEquals;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -75,6 +76,23 @@ class BoardCanvasState extends State<BoardCanvas> {
 
   final _selected = <String>{};
   String? _selectedEdge;
+
+  /// Drawn lines selected along with the nodes (taken in an area, or
+  /// Shift-clicked): they move, copy and go with them. They count only
+  /// while the node selection is the one they were chosen with.
+  final _lines = <String>{};
+  Set<String> _linesWith = const {};
+  Set<String> get _selectedLines =>
+      _lines.isNotEmpty && _selectedEdge == null && setEquals(_selected, _linesWith) ? _lines : const {};
+  void _setLines(Iterable<String> ids) {
+    _lines
+      ..clear()
+      ..addAll(ids);
+    _linesWith = {..._selected};
+  }
+
+  /// Where the selected lines' free ends and bends were when a move began.
+  final _originLines = <String, (BoardPoint?, BoardPoint?, List<BoardPoint>)>{};
   BoardTool _tool = BoardTool.select;
 
   _Drag _drag = _Drag.none;
@@ -102,6 +120,7 @@ class BoardCanvasState extends State<BoardCanvas> {
 
   /// What was selected before a selection box started (Shift adds to it).
   Set<String> _marqueeBase = {};
+  Set<String> _marqueeLines = {};
 
   /// The shape being drawn with a shape tool, on screen.
   Rect? _drawnShape;
@@ -409,7 +428,7 @@ class BoardCanvasState extends State<BoardCanvas> {
             color: hexColor(connectorColor(_ws.project, e)),
             label: e.label ?? (e.relation == null ? null : _ws.project.relation(e.relation!)?.type),
             isRelation: e.relation != null,
-            selected: e.id == _selectedEdge,
+            selected: e.id == _selectedEdge || _selectedLines.contains(e.id),
             faded: e.id != _selectedEdge && faded(e),
             highlighted: focus.contains(e.from) || focus.contains(e.to),
             dash: e.dash ?? (e.isLine ? 'solid' : null),
@@ -482,6 +501,17 @@ class BoardCanvasState extends State<BoardCanvas> {
       if ((best - stops[i - 1]).distance > 18 && (best - stops[i]).distance > 18) adds.add(best);
     }
     return (bends, adds);
+  }
+
+  /// Around the selected lines, on screen.
+  Rect? _linesBounds() {
+    final lines = _selectedLines;
+    Rect? r;
+    for (final g in _edgeGeometry()) {
+      if (!lines.contains(g.id)) continue;
+      r = r == null ? g.bounds : r.expandToInclude(g.bounds);
+    }
+    return r;
   }
 
   Rect? _selectionBounds() {
@@ -1036,8 +1066,9 @@ class BoardCanvasState extends State<BoardCanvas> {
   /// connectors among it), or null when nothing is selected.
   BoardClip? _clipOfSelection() {
     final board = _board;
-    if (board == null || (_selected.isEmpty && _selectedEdge == null)) return null;
-    final clip = BoardClip.of(board, _selected, edge: _selectedEdge);
+    final lines = _selectedLines;
+    if (board == null || (_selected.isEmpty && _selectedEdge == null && lines.isEmpty)) return null;
+    final clip = BoardClip.of(board, _selected, edge: _selectedEdge, lines: lines);
     return clip.nodes.isEmpty && clip.edges.isEmpty ? null : clip;
   }
 
@@ -1145,6 +1176,7 @@ class BoardCanvasState extends State<BoardCanvas> {
         ..clear()
         ..addAll([for (final n in added.nodes) if (!held.contains(n.id)) n.id]);
       _selectedEdge = added.nodes.isEmpty && added.edges.length == 1 ? added.edges.single.id : null;
+      _setLines([for (final e in added.edges) if (e.isLine) e.id]);
     });
     final missing = clip.nodes.where((n) => n.type == BoardNodeType.artifact).length -
         added.nodes.where((n) => n.type == BoardNodeType.artifact).length;
@@ -1155,12 +1187,13 @@ class BoardCanvasState extends State<BoardCanvas> {
   }
 
   void deleteSelection() {
-    final ids = [..._selected, ?_selectedEdge];
+    final ids = [..._selected, ?_selectedEdge, ..._selectedLines];
     if (ids.isEmpty) return;
     _ws.mutate(label: 'Remove from board', (p) => p.removeFromBoard(widget.boardId, ids));
     setState(() {
       _selected.clear();
       _selectedEdge = null;
+      _lines.clear();
     });
     widget.onStateChanged?.call();
   }
@@ -1689,39 +1722,47 @@ class BoardCanvasState extends State<BoardCanvas> {
         return;
       }
       setState(() {
+        final lines = {..._selectedLines};
         _selectedEdge = null;
         if (HardwareKeyboard.instance.isShiftPressed) {
           if (!_selected.remove(node.id)) _selected.add(node.id);
+          _setLines(lines);
         } else if (!_selected.contains(node.id)) {
           _selected
             ..clear()
             ..add(node.id);
+          _lines.clear();
         }
       });
-      _drag = _Drag.move;
-      _dragStart = world;
-      // A frame carries what it holds.
-      final moving = _withContents(board.nodes.where((n) => _selected.contains(n.id)));
-      _origin
-        ..clear()
-        ..addAll({
-          for (final n in board.nodes)
-            if (moving.contains(n.id)) n.id: Offset(n.x, n.y),
-        });
-      _originBends
-        ..clear()
-        ..addAll({
-          for (final e in board.edges)
-            if (e.points.isNotEmpty && moving.contains(e.from) && moving.contains(e.to)) e.id: [...e.points],
-        });
-      widget.onStateChanged?.call();
+      _beginMove(board, world);
       return;
     }
 
     final edge = _hitEdge(local);
+    if (edge != null && !isDouble && edge.isLine && _selectedLines.contains(edge.id)) {
+      // A line of the selection: Shift takes it out, a drag moves it all.
+      if (HardwareKeyboard.instance.isShiftPressed) {
+        setState(() => _setLines(_selectedLines.where((id) => id != edge.id).toList()));
+        widget.onStateChanged?.call();
+        return;
+      }
+      _beginMove(board, world);
+      return;
+    }
+    if (edge != null && edge.isLine && HardwareKeyboard.instance.isShiftPressed && (_selected.isNotEmpty || _selectedLines.isNotEmpty || _selectedEdge != null)) {
+      // Shift-click adds a line to the selection.
+      setState(() {
+        final lines = {..._selectedLines, ?_selectedEdge, edge.id};
+        _selectedEdge = null;
+        _setLines(lines);
+      });
+      widget.onStateChanged?.call();
+      return;
+    }
     if (edge != null) {
       setState(() {
         _selected.clear();
+        _lines.clear();
         _selectedEdge = edge.id;
       });
       if (isDouble) {
@@ -1747,9 +1788,11 @@ class BoardCanvasState extends State<BoardCanvas> {
     // On the background, a drag selects what it is drawn around (with
     // Shift, adding to the selection); a read-only board just pans.
     final adding = HardwareKeyboard.instance.isShiftPressed;
+    final keptLines = adding ? {..._selectedLines} : <String>{};
     setState(() {
       if (!adding) _selected.clear();
       _selectedEdge = null;
+      _setLines(keptLines);
     });
     widget.onStateChanged?.call();
     if (!widget.interactive) {
@@ -1758,8 +1801,52 @@ class BoardCanvasState extends State<BoardCanvas> {
     }
     _drag = _Drag.marquee;
     _marqueeBase = {..._selected};
+    _marqueeLines = keptLines;
     _marqueeStart = local;
     _marquee = Rect.fromPoints(local, local);
+  }
+
+  /// Starts moving the selection (with what its frames hold, and its
+  /// lines) from [world].
+  void _beginMove(Board board, Offset world) {
+    _drag = _Drag.move;
+    _dragStart = world;
+    // A frame carries what it holds.
+    final moving = _withContents(board.nodes.where((n) => _selected.contains(n.id)));
+    _origin
+      ..clear()
+      ..addAll({
+        for (final n in board.nodes)
+          if (moving.contains(n.id)) n.id: Offset(n.x, n.y),
+      });
+    _originBends
+      ..clear()
+      ..addAll({
+        for (final e in board.edges)
+          if (e.points.isNotEmpty && moving.contains(e.from) && moving.contains(e.to)) e.id: [...e.points],
+      });
+    final lines = _selectedLines;
+    _originLines
+      ..clear()
+      ..addAll({
+        for (final e in board.edges)
+          if (lines.contains(e.id)) e.id: (e.fromAt, e.toAt, [...e.points]),
+      });
+    widget.onStateChanged?.call();
+  }
+
+  Set<String> _lineIds(Board board) => {for (final e in board.edges) if (e.isLine) e.id};
+
+  /// Whether a route (on screen) passes through [rect].
+  static bool _routeTouches(List<Offset> route, Rect rect) {
+    if (route.isEmpty) return false;
+    if (route.length == 1) return rect.contains(route.single);
+    for (var i = 0; i + 1 < route.length; i++) {
+      for (var t = 0; t <= 8; t++) {
+        if (rect.contains(Offset.lerp(route[i], route[i + 1], t / 8)!)) return true;
+      }
+    }
+    return false;
   }
 
   void _onPointerMove(PointerMoveEvent e) {
@@ -1783,11 +1870,16 @@ class BoardCanvasState extends State<BoardCanvas> {
                 ..y = (o.dy + delta.dy).roundToDouble();
             }
           }
+          BoardPoint shift(BoardPoint p) => ((p.$1 + delta.dx).roundToDouble(), (p.$2 + delta.dy).roundToDouble());
           for (final e in board.edges) {
-            final o = _originBends[e.id];
-            if (o != null) {
-              e.points = [for (final (x, y) in o) ((x + delta.dx).roundToDouble(), (y + delta.dy).roundToDouble())];
+            if (_originLines[e.id] case (final from, final to, final points)) {
+              if (e.from.isEmpty && from != null) e.fromAt = shift(from);
+              if (e.to.isEmpty && to != null) e.toAt = shift(to);
+              e.points = [for (final p in points) shift(p)];
+              continue;
             }
+            final o = _originBends[e.id];
+            if (o != null) e.points = [for (final p in o) shift(p)];
           }
           _dropFrame = _frameUnder(board);
         });
@@ -1871,6 +1963,12 @@ class BoardCanvasState extends State<BoardCanvas> {
                         : rect.overlaps(_screenRect(n))))
                   n.id,
             ]);
+          // Drawn lines that pass through the area come too.
+          _setLines({
+            ..._marqueeLines,
+            for (final g in _edgeGeometry())
+              if (_lineIds(board).contains(g.id) && _routeTouches(g.route, rect)) g.id,
+          });
         });
       case _Drag.none:
         break;
@@ -1885,7 +1983,9 @@ class BoardCanvasState extends State<BoardCanvas> {
         setState(() => _dropFrame = null);
         // The dragged nodes (not what frames carry) join the frame they are
         // dropped on, or leave theirs.
-        if (_dragMoved) _save(nodes: _origin.keys.toList(), regroup: _selected.toList(), label: 'Move on board');
+        if (_dragMoved) {
+          _save(nodes: _origin.keys.toList(), edges: _originLines.keys.toList(), regroup: _selected.toList(), label: 'Move on board');
+        }
       case _Drag.resize:
         if (_dragMoved) _save(nodes: _selected.toList(), label: 'Resize');
       case _Drag.bend:
@@ -2112,10 +2212,11 @@ class BoardCanvasState extends State<BoardCanvas> {
     if (key == LogicalKeyboardKey.escape) {
       if (_tool != BoardTool.select) {
         tool = BoardTool.select;
-      } else if (_selected.isNotEmpty || _selectedEdge != null) {
+      } else if (_selected.isNotEmpty || _selectedEdge != null || _selectedLines.isNotEmpty) {
         setState(() {
           _selected.clear();
           _selectedEdge = null;
+          _lines.clear();
         });
       } else {
         widget.onExit?.call();
@@ -2145,7 +2246,7 @@ class BoardCanvasState extends State<BoardCanvas> {
         paste();
         return KeyEventResult.handled;
       }
-      if (key == LogicalKeyboardKey.keyD && (_selected.isNotEmpty || _selectedEdge != null)) {
+      if (key == LogicalKeyboardKey.keyD && (_selected.isNotEmpty || _selectedEdge != null || _selectedLines.isNotEmpty)) {
         duplicateSelection();
         return KeyEventResult.handled;
       }
@@ -2575,8 +2676,12 @@ class BoardCanvasState extends State<BoardCanvas> {
           _BarButton(icon: Icons.label_outline_rounded, tooltip: 'Label (double-click)', onPressed: () => _editEdgeLabel(edge)),
         );
       }
+    } else if (_selected.isEmpty && _selectedLines.isNotEmpty && _drag == _Drag.none) {
+      anchor = _linesBounds();
     } else if (_selected.isNotEmpty && _drag == _Drag.none && _editing == null) {
+      final lines = _linesBounds();
       anchor = _selectionBounds();
+      if (anchor != null && lines != null) anchor = anchor.expandToInclude(lines);
       final nodes = board.nodes.where((n) => _selected.contains(n.id)).toList();
       final oneFrame = nodes.length == 1 && nodes.first.type == BoardNodeType.frame;
       if (nodes.length > 1 || oneFrame) {
