@@ -3,6 +3,7 @@ import 'package:markdown/markdown.dart' as md;
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/theme.dart';
+import '../toast.dart';
 
 /// `[[id]]`, `[[id|label]]`, `[[id#^anchor|label]]`.
 class _WikiLinkSyntax extends md.InlineSyntax {
@@ -415,8 +416,6 @@ class _Renderer {
   }
 
   void _copyHint(String href) {
-    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-      SnackBar(content: Text(href), duration: const Duration(seconds: 3)),
-    );
+    showToast(context, href);
   }
 }

@@ -168,7 +168,7 @@ void main() {
       type: ProjectSchema.question,
     );
     await pumpApp(tester);
-    await tester.tap(find.text('Questions'));
+    await tester.tap(find.byTooltip('Questions'));
     await tester.pumpAndSettle();
     expect(find.text('How big is a region?'), findsOneWidget);
     expect(find.text('in World'), findsOneWidget);
@@ -197,7 +197,7 @@ void main() {
     ws.open(world.id);
     await tester.pumpAndSettle();
     expect(find.text('How big is it?'), findsWidgets);
-    await tester.tap(find.text('Questions'));
+    await tester.tap(find.byTooltip('Questions'));
     await tester.pumpAndSettle();
     expect(find.descendant(of: find.byType(IdeaList), matching: find.text('Who lives here?')), findsOneWidget);
   });
@@ -312,7 +312,7 @@ void main() {
     expect(ws.current?.id, doc.id, reason: 'the document stays open');
 
     // From the Questions tab, linking to something else instead.
-    await tester.tap(find.text('Questions'));
+    await tester.tap(find.byTooltip('Questions'));
     await tester.pumpAndSettle();
     expect(find.text('↳ Parry rules'), findsOneWidget);
     await tester.tap(find.text('New question'));
@@ -459,7 +459,7 @@ void main() {
     project.createArtifact(title: 'Leaning one?', type: ProjectSchema.question, status: ProjectSchema.leaning);
     project.createArtifact(title: 'Unanswered one?', type: ProjectSchema.question);
     await pumpApp(tester);
-    await tester.tap(find.text('Questions'));
+    await tester.tap(find.byTooltip('Questions'));
     await tester.pumpAndSettle();
     expect(find.text('Leaning: has a tentative answer'), findsOneWidget);
     expect(

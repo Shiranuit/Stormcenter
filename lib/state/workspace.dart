@@ -65,6 +65,14 @@ class Workspace extends ChangeNotifier {
 
   final expanded = <String>{};
 
+  /// Whether whiteboards dim what the selected cards aren't connected to.
+  bool _spotlight = false;
+  bool get spotlight => _spotlight;
+  set spotlight(bool value) {
+    _spotlight = value;
+    notifyListeners();
+  }
+
   PanelTab _panelTab = PanelTab.links;
   PanelTab get panelTab => _panelTab;
   set panelTab(PanelTab value) {

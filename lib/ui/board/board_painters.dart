@@ -132,7 +132,11 @@ class EdgePainter extends CustomPainter {
     required this.labelStyle,
     this.casing,
     this.over = false,
+    this.fadedAlpha = 0.3,
   });
+
+  /// How much of its colour a faded connector keeps.
+  final double fadedAlpha;
 
   /// The layer over the cards: only the labels of highlighted connectors.
   /// Otherwise the lines, and the labels of the rest where they fit.
@@ -170,7 +174,7 @@ class EdgePainter extends CustomPainter {
           : e.color ??
                 (e.isRelation ? relationColor : drawingColor);
       final color = e.faded && !e.selected
-          ? base.withValues(alpha: base.a * 0.3)
+          ? base.withValues(alpha: base.a * fadedAlpha)
           : e.id.startsWith('bundle:')
           ? base.withValues(alpha: base.a * 0.55)
           : base;

@@ -350,6 +350,7 @@ class _HeaderState extends State<_Header> {
               )),
             decoration: const InputDecoration(
               border: InputBorder.none,
+              filled: false,
               contentPadding: EdgeInsets.symmetric(vertical: 6),
             ),
           ),

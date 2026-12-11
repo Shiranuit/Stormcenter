@@ -6,6 +6,7 @@ import 'package:path/path.dart' as p;
 
 import '../state/workspace.dart';
 import 'style.dart';
+import 'toast.dart';
 
 const suggestedRelationTypes = [
   'related',
@@ -546,12 +547,12 @@ Future<Artifact?> createFlow(
   if (idea == null) {
     ws.open(created.id);
   } else if (context.mounted) {
-    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-      SnackBar(
-        content: Text('$noun added: ${created.title}'),
-        duration: const Duration(seconds: 4),
-        action: SnackBarAction(label: 'Open', onPressed: () => ws.open(created.id)),
-      ),
+    showToast(
+      context,
+      '$noun added: ${created.title}',
+      action: 'Open',
+      onAction: () => ws.open(created.id),
+      duration: const Duration(seconds: 5),
     );
   }
   return created;
@@ -881,7 +882,7 @@ class _TagPickerState extends State<_TagPicker> {
       return Container(
         padding: const EdgeInsets.all(2),
         decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(16),
+          borderRadius: BorderRadius.circular(7),
           border: Border.all(color: on ? scheme.primary : Colors.transparent, width: 1.5),
         ),
         child: TagChip(
@@ -912,7 +913,7 @@ class _TagPickerState extends State<_TagPicker> {
       child: SizedBox(
         width: 520,
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+          padding: const EdgeInsets.all(14),
           child: CallbackShortcuts(
             bindings: {
               const SingleActivator(LogicalKeyboardKey.arrowDown): () => setState(() => _highlight = highlight + 1),
@@ -926,9 +927,8 @@ class _TagPickerState extends State<_TagPicker> {
                   controller: _controller,
                   autofocus: true,
                   decoration: const InputDecoration(
-                    hintText: 'Add a tag: type to find one or make a new one',
-                    prefixIcon: Icon(Icons.sell_outlined, size: 18),
-                    border: InputBorder.none,
+                    hintText: 'Find a tag, or type a new one',
+                    prefixIcon: Icon(Icons.sell_outlined, size: 17),
                   ),
                   onChanged: (_) => setState(() => _highlight = 0),
                   onSubmitted: (text) {
@@ -936,7 +936,6 @@ class _TagPickerState extends State<_TagPicker> {
                     now.isEmpty ? _submit(text) : _submit(now[_highlight.clamp(0, now.length - 1)]);
                   },
                 ),
-                const Divider(height: 1),
                 ConstrainedBox(
                   constraints: const BoxConstraints(maxHeight: 360),
                   child: SingleChildScrollView(

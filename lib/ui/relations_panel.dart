@@ -6,6 +6,7 @@ import '../state/workspace.dart';
 import 'dialogs.dart';
 import 'document/markdown_view.dart';
 import 'style.dart';
+import 'toast.dart';
 
 /// Right-hand panel: typed relations, backlinks and details of the open
 /// artifact.
@@ -68,9 +69,7 @@ class RelationsPanel extends StatelessWidget {
             onTap: () async {
               await Clipboard.setData(ClipboardData(text: '[[${a.id}|${a.title}]]'));
               if (context.mounted) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(content: Text('Link copied'), duration: Duration(seconds: 2)),
-                );
+                showToast(context, 'Link copied', duration: const Duration(seconds: 2));
               }
             },
           ),
