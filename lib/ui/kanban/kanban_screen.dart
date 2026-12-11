@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:stormcenter_core/stormcenter_core.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
@@ -58,6 +59,7 @@ class KanbanScreen extends StatelessWidget {
           if (!inPlace) _ScopeBar(kanbanId: kanbanId, kanban: kanban),
           Expanded(
             child: _ColumnsScroll(
+              pan: !inPlace,
               padding: inPlace ? 10 : 14,
               children: [
                 for (final column in kanban.columns)
@@ -84,11 +86,15 @@ class KanbanScreen extends StatelessWidget {
 
 /// The columns side by side, scrolled sideways, with a scrollbar on their
 /// own controller (a scrollbar without one looks for the primary scroll
-/// controller, which a sideways list doesn't use).
+/// controller, which a sideways list doesn't use). The mouse wheel scrolls
+/// sideways where no column scrolls itself (between columns, or over a
+/// short one), and with [pan] a middle-drag pans the columns (on a board,
+/// a middle-drag pans the board).
 class _ColumnsScroll extends StatefulWidget {
-  const _ColumnsScroll({required this.children, this.padding = 14});
+  const _ColumnsScroll({required this.children, this.padding = 14, this.pan = true});
   final List<Widget> children;
   final double padding;
+  final bool pan;
 
   @override
   State<_ColumnsScroll> createState() => _ColumnsScrollState();
@@ -103,14 +109,48 @@ class _ColumnsScrollState extends State<_ColumnsScroll> {
     super.dispose();
   }
 
+  bool _panning = false;
+
+  void _scrollBy(double dx) {
+    if (!_scroll.hasClients) return;
+    final pos = _scroll.position;
+    _scroll.jumpTo((pos.pixels + dx).clamp(pos.minScrollExtent, pos.maxScrollExtent));
+  }
+
+  /// The wheel, when no column took it: its vertical turn scrolls sideways.
+  void _onSignal(PointerSignalEvent e) {
+    if (e is! PointerScrollEvent || !_scroll.hasClients || _scroll.position.maxScrollExtent <= 0) return;
+    final d = e.scrollDelta.dx != 0 ? e.scrollDelta.dx : e.scrollDelta.dy;
+    if (d == 0) return;
+    GestureBinding.instance.pointerSignalResolver.register(e, (_) => _scrollBy(d));
+  }
+
   @override
-  Widget build(BuildContext context) => Scrollbar(
-    controller: _scroll,
-    child: ListView(
-      controller: _scroll,
-      scrollDirection: Axis.horizontal,
-      padding: EdgeInsets.all(widget.padding),
-      children: widget.children,
+  Widget build(BuildContext context) => Listener(
+    onPointerSignal: _onSignal,
+    onPointerDown: (e) {
+      if (widget.pan && e.buttons & kMiddleMouseButton != 0) setState(() => _panning = true);
+    },
+    onPointerMove: (e) {
+      if (_panning) _scrollBy(-e.delta.dx);
+    },
+    onPointerUp: (_) {
+      if (_panning) setState(() => _panning = false);
+    },
+    onPointerCancel: (_) {
+      if (_panning) setState(() => _panning = false);
+    },
+    child: MouseRegion(
+      cursor: _panning ? SystemMouseCursors.grabbing : MouseCursor.defer,
+      child: Scrollbar(
+        controller: _scroll,
+        child: ListView(
+          controller: _scroll,
+          scrollDirection: Axis.horizontal,
+          padding: EdgeInsets.all(widget.padding),
+          children: widget.children,
+        ),
+      ),
     ),
   );
 }
