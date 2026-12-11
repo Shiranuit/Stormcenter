@@ -636,6 +636,17 @@ class BoardCanvasState extends State<BoardCanvas> {
     if (board == null) return false;
     final n = board.node(id) ?? board.nodes.where((n) => n.artifact == id).firstOrNull;
     if (n == null) return false;
+    if (n.type == BoardNodeType.frame) {
+      // A frame: all of it in view.
+      setState(() {
+        _selectedEdge = null;
+        _selected
+          ..clear()
+          ..add(n.id);
+      });
+      showRect(_worldRect(n));
+      return true;
+    }
     setState(() {
       _selectedEdge = null;
       _selected
@@ -654,7 +665,29 @@ class BoardCanvasState extends State<BoardCanvas> {
     final board = _board;
     if (board == null) return;
     final cards = {for (final n in board.nodes) ?n.artifact};
-    await showCardSearch(context, cards: cards, onPick: revealCard);
+    // Frames, outer ones first, then notes: stickies, shapes and text.
+    final frames = [for (final n in board.nodes) if (n.type == BoardNodeType.frame) n]
+      ..sort((a, b) => board.framesOf(a).length.compareTo(board.framesOf(b).length));
+    final extras = <SearchExtra>[
+      for (final f in frames)
+        (
+          id: f.id,
+          title: f.text?.trim().isNotEmpty == true ? f.text!.trim() : 'Frame',
+          detail: '${board.inside(f).where((n) => n.type == BoardNodeType.artifact).length} cards',
+          text: '',
+          icon: Icons.crop_free_rounded,
+        ),
+      for (final n in board.nodes)
+        if (n.type != BoardNodeType.frame && n.type != BoardNodeType.artifact && (n.text?.trim().isNotEmpty ?? false))
+          (
+            id: n.id,
+            title: n.text!.trim().split('\n').first,
+            detail: n.type.name,
+            text: n.text!,
+            icon: n.type == BoardNodeType.sticky ? Icons.sticky_note_2_outlined : Icons.title_rounded,
+          ),
+    ];
+    await showCardSearch(context, cards: cards, onPick: revealCard, extras: extras);
     if (mounted) _focus.requestFocus();
   }
 
