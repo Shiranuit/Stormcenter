@@ -24,7 +24,7 @@ The MCP `guide` tool explains each tool. This skill says how to use them well, a
 2. `list_fields`, `list_tags`, `list_templates`, and the Glossary document if there is one: the project's vocabulary. Reuse it, and never coin a second name for something that already has one.
 3. Before adding to a topic, `search` it with several wordings, then read the closest documents with `list_relations`. An idea already there is extended or linked, never written twice. Search syntax: `"phrase"`, `title:x`, `in:<section>`, `priority:none`, and `-status:dropped` to exclude; `grep` finds exact lines.
 4. Before touching a board or a Kanban, `read_board` and `view_board`, or `read_kanban`.
-5. Run `find_problems` on a project you don't know, and report what it finds instead of fixing it silently.
+5. Run `find_problems` on a project you don't know. Fix the mechanical findings (a broken link whose target is clear, a stale connector, a missing card) and list them in the report. Report the ones that need judgement (documents alone, same titles, missing types) to the user, or fix them only when the task asks for it.
 
 ## The target shape
 
@@ -64,8 +64,9 @@ When a project differs from this shape, propose the change, say what moves, and 
 - **Folders are topics.** Never use folders for status ("Done", "To sort"), and avoid "Misc". Status lives in statuses, and order lives on Kanbans.
 - **Keep "now" short.** Give "now" to three to five items per section, and clear it when they are done.
 - **Edit in place:** use `edit_body` with exact passages, or with line ranges from `read_artifact` `line_numbers` (pass `if_updated`). Use `outline` and `section` for long documents. Rewrite a whole body (`update_artifact`) only for a new document, because it drops anchors.
-- **Use batches:** `link` with `links`, `set_fields` with `ids`, `read_artifact` with `ids`.
+- **Use batches:** `link` with `links`, `set_fields` with `ids`, `read_artifact` with `ids`, `tag_artifacts` with `ids`, `update_relation` with `relations`, `answer_question` with a list of `shapes`.
 - **Lay out with the tools, not coordinates:** `frame` plus `arrange_on_board`, `arrange_as_tree` and `tidy_board`. Look at `view_board` after every layout change.
 - **Quality over volume.** A few sharp, linked ideas and well-asked questions beat a page of generic ones.
 - **Every change goes through the stormcenter tools.** Never edit the project's files on disk.
-- **Ask before wide changes:** moving many documents, deleting, renaming tags, replacing Kanban columns. A rejected idea is set to `dropped` rather than deleted.
+- **Ask before wide changes:** moving many documents, deleting, renaming tags, replacing Kanban columns. When the user has already said to go ahead, make them and list them in the report. A rejected idea is set to `dropped` rather than deleted.
+- **Reorganise, don't rewrite.** The user's ideas keep their words. Context you add to a document is appended and says it was added; the Overview and folder descriptions are yours to update.

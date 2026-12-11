@@ -1252,6 +1252,32 @@ class Project {
       }
       if (a.body.trim().isEmpty) add('empty', a, 'has no text');
     }
+    // Where most documents have a type, the ones without stand out.
+    final docs = [for (final a in artifacts) if (a.kind == ArtifactKind.document) a];
+    final typed = docs.where((a) => a.type != null).length;
+    if (typed * 2 > docs.length) {
+      for (final a in docs) {
+        if (a.type == null) add('no type', a, 'has no type, where $typed of ${docs.length} documents have one');
+      }
+    }
+    for (final b in artifacts.where((a) => a.kind == ArtifactKind.board)) {
+      final Board board;
+      try {
+        board = readBoard(b.id);
+      } on Object {
+        continue;
+      }
+      for (final e in board.edges) {
+        if (e.relation != null && relation(e.relation!) == null) {
+          add('stale connector', b, 'connector ${e.id} draws relation ${e.relation}, which no longer exists');
+        }
+      }
+      for (final n in board.nodes) {
+        if (n.artifact != null && artifact(n.artifact!) == null) {
+          add('missing card', b, 'node ${n.id} shows ${n.artifact}, which no longer exists');
+        }
+      }
+    }
     return out;
   }
 
@@ -1871,12 +1897,35 @@ class Project {
     return r;
   }
 
-  Relation updateRelation(String relationId, {String? type, String? note}) {
+  /// Changes relation [relationId]'s [type] or [note]; with [reverse], it
+  /// runs the other way, and so do the connectors drawing it.
+  Relation updateRelation(String relationId, {String? type, String? note, bool reverse = false}) {
     final r =
         relation(relationId) ??
         (throw ProjectException('No relation with id "$relationId"'));
     if (type != null && type.trim().isNotEmpty) r.type = type.trim();
     if (note != null) r.note = note.trim().isEmpty ? null : note.trim();
+    if (reverse) {
+      final from = r.from;
+      r
+        ..from = r.to
+        ..to = from;
+      for (final b in artifacts.where((a) => a.kind == ArtifactKind.board).toList()) {
+        final board = readBoard(b.id);
+        var flipped = false;
+        for (final e in board.edges.where((e) => e.relation == relationId)) {
+          final (from, fromAt) = (e.from, e.fromAt);
+          e
+            ..from = e.to
+            ..fromAt = e.toAt
+            ..to = from
+            ..toAt = fromAt
+            ..points = e.points.reversed.toList();
+          flipped = true;
+        }
+        if (flipped) writeBoard(b.id, board);
+      }
+    }
     _saveRelation(r);
     return r;
   }
@@ -1889,6 +1938,13 @@ class Project {
     _journal.remember(path);
     File(path).deleteSync();
     _relations.forget(relationId);
+    // The connectors that drew it go with it.
+    for (final b in artifacts.where((a) => a.kind == ArtifactKind.board).toList()) {
+      final board = readBoard(b.id);
+      final before = board.edges.length;
+      board.edges.removeWhere((e) => e.relation == relationId);
+      if (board.edges.length != before) writeBoard(b.id, board);
+    }
   }
 
   // ------------------------------------------------------------- questions
@@ -2245,10 +2301,10 @@ class Project {
           80;
       top = board.nodes.map((n) => n.y).reduce((a, b) => a < b ? a : b);
     }
-    // Nodes without a position go in rows of four, each row below the
-    // tallest of the one before.
+    // Nodes without a position go in rows of four, 40 apart, each row
+    // below the tallest of the one before.
     var auto = 0;
-    var rowTop = top, rowHeight = 0.0;
+    var rowTop = top, rowHeight = 0.0, rowX = right;
     final taken = {for (final n in board.nodes) n.id};
     final placed = <BoardNode>[];
     for (final n in nodes) {
@@ -2276,10 +2332,12 @@ class Project {
         if (auto > 0 && auto % 4 == 0) {
           rowTop += rowHeight + 60;
           rowHeight = 0;
+          rowX = right;
         }
         node
-          ..x = right + (auto % 4) * 380
+          ..x = rowX
           ..y = rowTop;
+        rowX += node.w + 40;
         if (node.h > rowHeight) rowHeight = node.h;
         auto++;
       }
@@ -2615,19 +2673,31 @@ class Project {
 
   /// Adds the tags [add] to, and removes [remove] from, each of [ids].
   /// Returns how many artifacts changed.
-  int tagArtifacts(Iterable<String> ids, {List<String> add = const [], List<String> remove = const []}) {
+  /// Adds tags [add] to the artifacts [ids] (after their own, or before
+  /// them when [first]: the first tag gives a card its colour) and removes
+  /// [remove]. Returns how many changed.
+  int tagArtifacts(
+    Iterable<String> ids, {
+    List<String> add = const [],
+    List<String> remove = const [],
+    bool first = false,
+  }) {
     final adding = [for (final t in add) normalizeTag(t)]..removeWhere((t) => t.isEmpty);
     final removing = {for (final t in remove) normalizeTag(t)};
     final targets = [for (final id in ids) require(id)];
     var changed = 0;
     for (final a in targets) {
-      final tags = [
+      final kept = [
         for (final t in a.tags)
-          if (!removing.contains(t)) t,
-        for (final t in adding)
-          if (!a.tags.contains(t) && !removing.contains(t)) t,
+          if (!removing.contains(t) && !(first && adding.contains(t))) t,
       ];
-      if (tags.length == a.tags.length && tags.every(a.tags.contains)) continue;
+      final added = [
+        for (final t in adding)
+          if ((first || !a.tags.contains(t)) && !removing.contains(t)) t,
+      ];
+      final tags = first ? [...added, ...kept] : [...kept, ...added];
+      final same = tags.length == a.tags.length && Iterable.generate(tags.length).every((i) => tags[i] == a.tags[i]);
+      if (same) continue;
       updateArtifact(a.id, tags: tags);
       changed++;
     }
@@ -2843,24 +2913,38 @@ class Project {
   }
 
   /// Puts nodes [ids] in frame [frameId] of board [boardId]. With [below],
-  /// they are laid out in a row under what the frame already holds.
-  void addToFrame(String boardId, String frameId, List<String> ids, {bool below = false}) {
+  /// they are laid out under what the frame already holds, in rows as wide
+  /// as the frame (or [rowWidth]).
+  void addToFrame(String boardId, String frameId, List<String> ids, {bool below = false, double? rowWidth}) {
     final board = readBoard(boardId);
     final frame = board.node(frameId);
     if (frame == null || frame.type != BoardNodeType.frame) throw ProjectException('No frame "$frameId" on this board');
-    final held = board.inside(frame);
-    var x = frame.x + Board.framePadding;
-    final y = held.isEmpty
+    final held = [
+      for (final n in board.inside(frame))
+        if (!ids.contains(n.id)) n,
+    ];
+    // Below, in rows as wide as the frame (one node at least).
+    final left = frame.x + Board.framePadding;
+    final limit = frame.x + (rowWidth ?? frame.w) - Board.framePadding;
+    var x = left;
+    var y = held.isEmpty
         ? frame.y + Board.frameTitleBand + Board.framePadding
         : held.map((n) => n.y + n.h).reduce(math.max) + 40;
+    var rowHeight = 0.0;
     for (final id in ids) {
       final n = board.node(id) ?? (throw ProjectException('No node "$id" on this board'));
       _setFrame(board, n, frameId);
       if (below) {
+        if (x > left && x + n.w > limit) {
+          x = left;
+          y += rowHeight + 40;
+          rowHeight = 0;
+        }
         n
           ..x = x.roundToDouble()
           ..y = y.roundToDouble();
         x += n.w + 40;
+        rowHeight = math.max(rowHeight, n.h);
       }
     }
     writeBoard(boardId, board);
@@ -3008,8 +3092,10 @@ class Project {
   /// Lays nodes [ids] of board [boardId] out in a grid of [columns] (about
   /// square by default), [gap] apart, in reading order, from the top left
   /// of where they are. A frame moves with what it holds. Given a single
-  /// frame, lays out what it holds instead (the frame then fits it).
-  void arrangeNodes(String boardId, List<String> ids, {int? columns, double gap = 40}) {
+  /// frame, lays out what it holds instead (the frame then fits it). With
+  /// [keepOrder], the order is that of [ids] (or of the frame's members)
+  /// rather than where they stand.
+  void arrangeNodes(String boardId, List<String> ids, {int? columns, double gap = 40, bool keepOrder = false}) {
     final board = readBoard(boardId);
     final picked = [
       for (final id in ids) board.node(id) ?? (throw ProjectException('No node "$id" on this board')),
@@ -3027,12 +3113,14 @@ class Project {
     } else {
       units = _topLevel(board, picked);
     }
-    units.sort((a, b) {
-      // Rows by where they sit: within 60 units counts as one row.
-      final dy = a.y - b.y;
-      if (dy.abs() > 60) return dy.sign.toInt();
-      return a.x.compareTo(b.x);
-    });
+    if (!keepOrder) {
+      units.sort((a, b) {
+        // Rows by where they sit: within 60 units counts as one row.
+        final dy = a.y - b.y;
+        if (dy.abs() > 60) return dy.sign.toInt();
+        return a.x.compareTo(b.x);
+      });
+    }
     final b = _bounds(units);
     final origin = frame == null
         ? (x: b.left, y: b.top)
@@ -3179,13 +3267,13 @@ class Project {
     final frames = board.nodes.where((n) => n.type == BoardNodeType.frame).toList()
       ..sort((a, b) => board.framesOf(b).length.compareTo(board.framesOf(a).length));
     for (final f in frames) {
-      _stackColumns([
+      _separate([
         for (final id in f.members ?? const <String>[])
           ?board.node(id),
       ], gap, move);
       board.fitFrames();
     }
-    _reflow([for (final n in board.nodes) if (board.frameOf(n.id) == null) n], gap * 2, move);
+    _separate([for (final n in board.nodes) if (board.frameOf(n.id) == null) n], gap * 2, move);
 
     var moved = 0;
     for (final n in board.nodes) {
@@ -3523,68 +3611,35 @@ class Project {
     return ccw(a, c, d) != ccw(b, c, d) && ccw(a, b, c) != ccw(a, b, d);
   }
 
-  /// Takes [units] apart in columns: units whose left edges are within half
-  /// a unit's width share a column; columns move right of the one before,
-  /// and in a column each unit moves below the one above, [gap] clear.
-  void _stackColumns(List<BoardNode> units, double gap, void Function(BoardNode, double, double) move) {
+  /// Moves apart those of [units] that overlap, [gap] clear, and leaves
+  /// the rest where they are, so a careful layout (a diagram) keeps its
+  /// shape. From the top left, a unit that overlaps one already placed
+  /// moves right or down, whichever crosses the smaller overlap, until it
+  /// overlaps none.
+  void _separate(List<BoardNode> units, double gap, void Function(BoardNode, double, double) move) {
     if (units.length < 2) return;
-    final order = [...units]..sort((a, b) => a.x.compareTo(b.x));
-    final columns = <List<BoardNode>>[];
+    final order = [...units]..sort((a, b) => a.y != b.y ? a.y.compareTo(b.y) : a.x.compareTo(b.x));
+    final placed = <BoardNode>[];
     for (final n in order) {
-      final column = columns.lastOrNull;
-      if (column != null && n.x < column.first.x + column.first.w / 2) {
-        column.add(n);
-      } else {
-        columns.add([n]);
+      for (var tries = 0; tries < 4 * units.length; tries++) {
+        final hit = placed
+            .where((p) => n.x < p.x + p.w && p.x < n.x + n.w && n.y < p.y + p.h && p.y < n.y + n.h)
+            .firstOrNull;
+        if (hit == null) break;
+        final across = math.min(n.x + n.w, hit.x + hit.w) - math.max(n.x, hit.x);
+        final down = math.min(n.y + n.h, hit.y + hit.h) - math.max(n.y, hit.y);
+        if (across < down) {
+          move(n, hit.x + hit.w + gap - n.x, 0);
+        } else {
+          move(n, 0, hit.y + hit.h + gap - n.y);
+        }
       }
-    }
-    double? edge;
-    for (final column in columns) {
-      final left = column.map((n) => n.x).reduce(math.min);
-      final dx = edge == null ? 0.0 : math.max(0.0, edge - left);
-      column.sort((a, b) => a.y.compareTo(b.y));
-      double? below;
-      for (final n in column) {
-        final dy = below == null ? 0.0 : math.max(0.0, below - n.y);
-        move(n, dx, dy);
-        below = n.y + n.h + gap;
-      }
-      final right = column.map((n) => n.x + n.w).reduce(math.max) + gap;
-      edge = edge == null ? right : math.max(edge, right);
+      placed.add(n);
     }
   }
 
-  /// Takes [units] apart, keeping their rows and order: rows (units whose
-  /// tops are within half the first one's height) move down below the row
-  /// above, and in a row each unit moves right of the one before, [gap]
-  /// clear.
-  void _reflow(List<BoardNode> units, double gap, void Function(BoardNode, double, double) move) {
-    if (units.length < 2) return;
-    final order = [...units]..sort((a, b) => a.y.compareTo(b.y));
-    final rows = <List<BoardNode>>[];
-    for (final n in order) {
-      final row = rows.lastOrNull;
-      if (row != null && n.y < row.first.y + row.first.h / 2) {
-        row.add(n);
-      } else {
-        rows.add([n]);
-      }
-    }
-    double? floor;
-    for (final row in rows) {
-      final top = row.map((n) => n.y).reduce(math.min);
-      final dy = floor == null ? 0.0 : math.max(0.0, floor - top);
-      row.sort((a, b) => a.x.compareTo(b.x));
-      double? right;
-      for (final n in row) {
-        final dx = right == null ? 0.0 : math.max(0.0, right - n.x);
-        move(n, dx, dy);
-        right = n.x + n.w + gap;
-      }
-      final bottom = row.map((n) => n.y + n.h).reduce(math.max) + gap;
-      floor = floor == null ? bottom : math.max(floor, bottom);
-    }
-  }
+
+
 
   /// Of [nodes], those not held by a frame that is itself among them.
   List<BoardNode> _topLevel(Board board, List<BoardNode> nodes) {

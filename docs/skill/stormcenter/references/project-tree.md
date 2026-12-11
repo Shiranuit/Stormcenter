@@ -39,7 +39,7 @@ World brainstorm/                         root: the scope of the project
 - **These are never folder names:** a status ("Done", "Decided", "Ideas", "To sort"), a priority, a person, a date, or "Misc". Each of those is a status, a field, a tag or a Kanban column.
 - **Questions live beside what they are about.** `ask_question` with `about` files them there, so there is no "Questions" folder. The Questions Kanban gathers them all.
 - **Boards and Kanbans live in the folder of their scope:** the map and the project Kanbans at the root, a section tracker and its topic boards in the section.
-- **Sources go in a "Sources" folder** with their own type: viewpoint reports, research, transcripts, notes the user pasted. Documents cite them in a closing "Sources:" line and link them; sources stay off the boards.
+- **Sources go in a "Sources" folder** with their own type: viewpoint reports, research, transcripts, notes the user pasted. Documents cite them in a closing "Sources:" line and link them. Sources stay off the map's section frames: they would crowd out the ideas they fed. If the user wants them visible, put them on one Sources board and nest that board as a card in the Start here frame.
 - **The Overview is the front door.** It says what the project is and how it was made, explains the types, statuses and fields in a line each, lists the facts the user has fixed, and links the map, the Kanbans and the Glossary. Update it when the structure changes.
 
 ## Reorganising an existing project
@@ -49,3 +49,14 @@ World brainstorm/                         root: the scope of the project
 3. Move with `move_artifact`: relations, comments and board placements follow the document.
 4. When a document mixes several ideas, `promote` each section into its own document instead of copying text. It leaves an embed behind, and comments on the moved blocks follow.
 5. Update the Overview, the section trackers' scope and the map's frames to match.
+
+## Statuses held in tags
+
+Imported projects often keep state in tags (`decided`, `leaning`, `question`). Move it into types and statuses, one tag at a time:
+
+1. `list_tags`, then decide with the user which tags are states and which status each one becomes (`leaning` becomes `favoured`, say). A theme tag ("converged") stays a tag.
+2. `define_type` for any type the project lacks, with the statuses it needs.
+3. For each state tag: `search` with `tag:decided` (`limit: 0` lists every hit), `set_fields` with `ids`, type and status, then `tag_artifacts` with those `ids` and `remove: [decided]`. The reply to `set_fields` names any document whose status could not change.
+4. Put each card's topic tag first with `tag_artifacts` and `first: true`, so it takes its section's colour.
+5. Run `search` with `type:none kind:document` and `find_problems` to catch what was missed, then update the Overview's line on types and statuses.
+6. A relation type that changes meaning moves the same way: `list_relations` with `type` lists them all, and `update_relation` with `relations` retypes them (`reverse: true` turns them round).

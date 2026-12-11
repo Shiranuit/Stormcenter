@@ -434,31 +434,39 @@ class _Canvas {
   /// Draws [s] word-wrapped to [maxWidth] from ([x], [y]), stopping above
   /// [bottom]; returns where the next line would start. [bold] is drawn
   /// twice, a pixel apart.
+  /// Draws [s] wrapped to [maxWidth] from ([x], [y]) down to [bottom];
+  /// when it doesn't all fit, the last line shown ends with "...", so cut
+  /// text reads as cut. Returns where it ended.
   int paragraph(String s, int x, int y, int maxWidth, int bottom, img.Color color, {bool bold = false}) {
     if (maxWidth < 20) return y;
     final f = img.arial14;
-    final line = f.lineHeight;
+    final height = f.lineHeight;
+    final lines = <String>[];
     for (final para in s.split('\n')) {
       var current = '';
-      void flush() {
-        if (y + line > bottom) return;
-        img.drawString(image, current, font: f, x: x, y: y, color: color);
-        if (bold) img.drawString(image, current, font: f, x: x + 1, y: y, color: color);
-        y += line;
-      }
-
       for (final word in para.split(' ')) {
         final next = current.isEmpty ? word : '$current $word';
         if (measure(next, f) <= maxWidth || current.isEmpty) {
           current = next;
         } else {
-          flush();
-          if (y + line > bottom) return y;
+          lines.add(current);
           current = word;
         }
       }
-      if (current.isNotEmpty) flush();
-      if (y + line > bottom) return y;
+      if (current.isNotEmpty) lines.add(current);
+    }
+    final fit = math.max(0, (bottom - y) ~/ height);
+    if (fit < lines.length && fit > 0) {
+      var last = lines[fit - 1];
+      while (last.isNotEmpty && measure('$last...', f) > maxWidth) {
+        last = last.substring(0, last.length - 1);
+      }
+      lines[fit - 1] = '${last.trimRight()}...';
+    }
+    for (final l in lines.take(fit)) {
+      img.drawString(image, l, font: f, x: x, y: y, color: color);
+      if (bold) img.drawString(image, l, font: f, x: x + 1, y: y, color: color);
+      y += height;
     }
     return y;
   }

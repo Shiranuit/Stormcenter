@@ -113,7 +113,7 @@ const _tags = '''
 - list_tags gives the tags in use, with counts, colours and descriptions. Two tags that mean the same thing (enemy and enemies) split the project in two; rename_tag onto an existing tag merges them, carrying the colour and the Kanban columns tied to it.
 - Each tag can have a description (describe_tag), shown when the user hovers the tag. It says what belongs under it.
 - Each tag has a colour (set_tag_color, else a stable colour from its name). A card on a whiteboard takes the colour of its first tag, so put the most telling one first; its status shows as a separate badge.
-- tag_artifacts adds and removes tags on many documents in one call, keeping their other tags.
+- tag_artifacts adds and removes tags on many documents in one call, keeping their other tags; with first, the added tags go first (a card takes the colour of its first tag).
 - search tag:x lists everything with a tag; combine with words, kind:x, type:x, status:x or a field (priority:P1).''';
 
 const _fields = '''
@@ -162,7 +162,7 @@ Three kinds of connection, each for its own purpose.
 - Point relations, questions and comments at an anchor when they are about one sentence or section rather than the whole document.
 
 ## Typed relations (the graph)
-- link creates a relation from one artifact (or block) to another, with a type and an optional note. update_relation changes its type or note; unlink removes it. list_relations shows a document's relations and backlinks.
+- link creates a relation from one artifact (or block) to another, with a type and an optional note. update_relation changes its type or note, or turns it round (reverse), for one relation or many (relations); unlink removes it, and the connectors that drew it. list_relations shows a document's relations and backlinks; with type and no id, every relation of that type in the project.
 - Relations are the structure of the brainstorm: they show on the document, and as connectors on whiteboards. Prefer a precise type, and read the direction as a sentence, from → to:
   - A expands B: A develops B in more detail (a sub-idea, a mechanic of a system).
   - A depends-on B: A only works if B exists or holds.
@@ -191,7 +191,7 @@ Open points are first-class: never leave a question buried in prose or a "TODO" 
 ## Answering
 - The answer belongs in the question's own document, below its details. The question document is the record of the discussion and its outcome; do not create a separate "answer" document.
 - answer_question with answer writes the answer into the question document (under ## Answer) and moves it to status answered. If you already wrote the answer into its body with edit_body, call answer_question without answer to mark it.
-- When the answer leads to a decision, or changes an idea, that document holds the design and the question holds the answer that led there. answer_question with shapes links them (question shapes document). Several answers can shape one decision. When the decision would only repeat the answer, there is no decision document: the answered question is the record.
+- When the answer leads to a decision, or changes an idea, that document holds the design and the question holds the answer that led there. answer_question with shapes links them (question shapes document); shapes takes a list when the answer shaped several. Several answers can shape one decision. When the decision would only repeat the answer, there is no decision document: the answered question is the record.
 - A tentative answer goes in the question's document under ## Leaning, and the question moves to status leaning (set_fields): it stays open, and lists show it apart from questions with no answer at all. A passing suggestion fits in a comment instead.
 - When an answer changes another document, that document is updated and linked from the question with shapes, so the reason for the change can be traced.
 - reopen_question puts an answered question back to open.
@@ -238,7 +238,7 @@ A whiteboard is for thinking spatially: how ideas fit together. It is a view: re
 - view_board draws the board (or the part around some nodes) as a picture, with ids and a grid in board units, pictures included, without moving the user's view. Look at it before and after rearranging: overlaps, crossing connectors and lopsided frames show there that coordinates hide.
 - update_board_nodes resizes cards (w, h), or fits a document card to its text (fit).
 - Leave about 40 to 60 units between cards. Group by theme into frames (frame_on_board), one per cluster.
-- arrange_on_board lays nodes out in an even grid; given a single frame, it lays out what the frame holds and fits the frame around it. tidy_board spreads apart whatever overlaps on the whole board (inside frames first, growing them). Use them instead of computing coordinates by hand. tidy_board keeps the layout: inside a frame, nodes stay in their columns; frames keep their rows.
+- arrange_on_board lays nodes out in an even grid; given a single frame, it lays out what the frame holds and fits the frame around it. tidy_board spreads apart whatever overlaps on the whole board (inside frames first, growing them). Use them instead of computing coordinates by hand. tidy_board moves only what overlaps, by the shorter way out (right or down), so a careful layout or a diagram keeps its shape. arrange_on_board with order given follows the order of the ids (or of the frame's members) instead of where they stand.
 - fold_answered_questions lets a whiteboard leave answered questions out: the decided document it shaped stands for it on the board (and says so in a "Shaped by:" line); an answer that only refined an idea keeps its card, and the question stays in the project and the Questions Kanban. A board about the current state of a design reads better folded; one about how the choices were reached reads better with the questions shown.
 - arrange_as_tree lays out what hangs from one card as a tree: the root where it is, each level a column to its right (or a row below it), each parent centred on its children. It suits an idea and the ideas that expand it, a mind map, a hierarchy, a tech or skill tree. Connect first (relations or lines), then arrange.
 - arrange_by_connections lays a board (or one frame) out by its connectors: a question or note with a single link sits right below what it is about, connected cards end up side by side, frames with many links between them end up near each other, and connectors cross less. It reorders things, so it suits a board that grew messy; tidy_board keeps the layout as it is.
@@ -266,7 +266,7 @@ A Kanban is for order: what comes first. Columns left to right, cards top to bot
   - Plain: cards added by hand, for an order that matters on this board only.
 - Scope (set_kanban_scope): a folder, a tag and/or a type, so tied columns only pull in matching documents.
 - set_kanban_columns takes titles left to right; end a title with #tie to tie it ("Open #status:open", "P1 #priority:P1"). Existing titles keep their cards; nothing is lost when columns change.
-- place_on_kanban adds or moves a card (column and position); remove_from_kanban takes it off. read_kanban shows the columns and their cards.
+- create_artifact with kind kanban takes columns and scope, so a tracker is one call. place_on_kanban adds or moves a card (column and position) and answers with that column only; remove_from_kanban takes it off. read_kanban shows the columns and their cards.
 - For questions, answer with answer_question rather than by moving cards: a move doesn't write the answer.
 - A Kanban can sit on a whiteboard as a card (place_on_board with its id), shown live there.
 - See guide planning for tracking a whole project with Kanbans.''';

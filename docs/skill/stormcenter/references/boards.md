@@ -46,9 +46,11 @@ This was tested on a real map: it splits a crowded section frame into subframes.
 1. Run `read_board` and `view_board` around the section frame. Group its cards by subtopic using their relations (`list_relations`): what expands or depends on what. Move strays out (a card from another section, an overview document) with `update_board_nodes` and `frame`.
 2. For each subtopic, run `frame_on_board` with its cards and a title. The new frame nests inside the section frame by itself.
 3. Inside each subframe, run `arrange_by_connections` with `frame`: questions go under their document and linked cards side by side. For a hierarchy, use `arrange_as_tree` from its root instead.
-4. Run `arrange_on_board` with just the section frame and `columns: 2` (or 3). That lays out its subframes in a grid, and the frame fits around them.
-5. Run `tidy_board` to settle the other sections. It can shift whole frames to make room, so look at `view_board` around the whole map afterwards.
-6. For a new section, place its cards with `place_on_board` and `frame` set to the section frame, then continue from step 2.
+4. Run `arrange_on_board` with just the section frame and `columns: 2` (or 3). That lays out its subframes in a grid, and the frame fits around them. With `order: given`, they go in the order you list (or the frame's member order) rather than where they stand.
+5. Run `tidy_board` to settle the other sections. It moves only what overlaps, and it can shift whole frames to make room, so look at `view_board` around the whole map afterwards. Replies to `update_board_nodes` say when a move carried a node into or out of a frame: check those lines.
+6. For a new section, place its cards with `place_on_board` and `frame` set to the section frame. They go in rows as wide as the frame, under what it already holds; the reply says where each one landed. Then continue from step 2.
+
+On a big map, `read_board` with `frames_only` gives the outline (every frame and what it holds), and `read_board` with `frame` lists one section with its connectors.
 
 ## Topic boards
 

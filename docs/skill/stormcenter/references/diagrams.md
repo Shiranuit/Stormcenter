@@ -72,4 +72,4 @@ To add one:
 
 ## Check
 
-Run `view_board` after drawing. Look for text cut off in shapes, arrows crossing, frames overlapping, and nodes that joined the wrong frame. Fix them before reporting.
+Run `view_board` after drawing, with `around` set to the diagram's frames: the picture keeps one text size at every scale, so a whole-board view cuts long text short (it ends in "...") even where the app shows it whole. Close up, look for text that still doesn't fit its shape, arrows crossing, frames overlapping, and nodes that joined the wrong frame. Fix them before reporting.
