@@ -133,6 +133,30 @@ void main() {
     await drain(tester);
   });
 
+  testWidgets('a mermaid block turns into a whiteboard embedded in its place', variant: _linux, (tester) async {
+    final a = project.createArtifact(
+      title: 'Doc',
+      body: 'Intro\n\n```mermaid\nflowchart LR\n  A[Ask] --> B[Answer]\n```\n\nAfter\n',
+    );
+    await pumpApp(tester);
+    ws.open(a.id);
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byIcon(Icons.drag_indicator_rounded).at(1));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Turn into a whiteboard'));
+    await tester.pumpAndSettle();
+
+    final board = project.artifacts.singleWhere((x) => x.kind == ArtifactKind.board);
+    expect(board.title, 'Doc: flowchart');
+    expect(board.parent, a.parent);
+    expect(mermaidIn(board.body), 'flowchart LR\n  A[Ask] --> B[Answer]');
+    expect(project.readBoard(board.id).nodes.map((n) => n.text), ['Ask', 'Answer']);
+    expect(project.require(a.id).body, 'Intro\n\n![[${board.id}|Doc: flowchart]]\n\nAfter\n');
+    expect(ws.undoLabel, 'Turn into a whiteboard');
+    await drain(tester);
+  });
+
   testWidgets('creating a relation from the header', variant: _linux, (tester) async {
     final a = project.createArtifact(title: 'Dragons');
     project.createArtifact(title: 'Caves', body: 'Where dragons sleep.\n');

@@ -11,6 +11,7 @@ export 'src/ids.dart' show newId, slugify;
 export 'src/importer.dart';
 export 'src/kanban.dart';
 export 'src/markdown.dart';
+export 'src/mermaid.dart';
 export 'src/model.dart';
 export 'src/project.dart';
 export 'src/schema.dart';

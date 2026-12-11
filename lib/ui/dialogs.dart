@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
+import '../app/theme.dart';
 import '../state/workspace.dart';
 import 'style.dart';
 import 'toast.dart';
@@ -969,6 +970,7 @@ Future<void> importFlow(BuildContext context) async {
       XTypeGroup(label: 'All supported', extensions: [
         'md', 'markdown', 'txt', 'png', 'jpg', 'jpeg', 'gif', 'webp', 'svg',
         'pdf', 'mp4', 'webm', 'mov', 'mkv', 'mp3', 'wav', 'ogg', 'flac', 'm4a',
+        'mmd', 'mermaid',
       ]),
       XTypeGroup(label: 'Any file'),
     ],
@@ -1050,4 +1052,131 @@ Future<void> importFlow(BuildContext context) async {
     return out;
   });
   if (created != null && created.isNotEmpty) ws.open(created.first.id);
+}
+
+/// Asks for a Mermaid flowchart (prefilled with [source]) and a title, then
+/// makes a whiteboard drawing it, in [parent] (default: where you are),
+/// and opens it. Returns the board's id.
+Future<String?> mermaidFlow(BuildContext context, {String? source, String? title, String? parent}) async {
+  final ws = WorkspaceScope.read(context);
+  final result = await showDialog<(String, String)>(
+    context: context,
+    builder: (_) => _MermaidDialog(source: source, title: title),
+  );
+  if (result == null || !context.mounted) return null;
+  final (text, name) = result;
+  final made = ws.mutate(
+    label: 'New whiteboard from Mermaid',
+    (p) => p.importMermaid(text, title: name, parent: parent ?? defaultPlace(p, ws.current)),
+  );
+  if (made == null) return null;
+  ws.open(made.board.id);
+  if (made.skipped.isNotEmpty && context.mounted) {
+    showToast(context, 'Left out ${made.skipped.length} line${made.skipped.length == 1 ? '' : 's'} not understood: ${made.skipped.first}');
+  }
+  return made.board.id;
+}
+
+class _MermaidDialog extends StatefulWidget {
+  const _MermaidDialog({this.source, this.title});
+  final String? source;
+  final String? title;
+
+  @override
+  State<_MermaidDialog> createState() => _MermaidDialogState();
+}
+
+class _MermaidDialogState extends State<_MermaidDialog> {
+  late final _source = TextEditingController(
+    text: widget.source ?? 'flowchart TD\n  A[Start] --> B{Choice?}\n  B -->|yes| C[Do it]\n  B -->|no| D[Park it]\n',
+  );
+  late final _title = TextEditingController(text: widget.title);
+
+  @override
+  void initState() {
+    super.initState();
+    _source.addListener(() => setState(() {}));
+  }
+
+  @override
+  void dispose() {
+    _source.dispose();
+    _title.dispose();
+    super.dispose();
+  }
+
+  /// What the source draws, or why it can't be read.
+  (String, bool) _summary() {
+    try {
+      final c = MermaidChart.parse(_source.text);
+      final links = c.edges.where((e) => !e.hidden).length;
+      return (
+        [
+          '${c.nodes.length} shape${c.nodes.length == 1 ? '' : 's'}',
+          '$links line${links == 1 ? '' : 's'}',
+          if (c.subgraphs.isNotEmpty) '${c.subgraphs.length} frame${c.subgraphs.length == 1 ? '' : 's'}',
+        ].join(', ') +
+            (c.skipped.isEmpty ? '' : ' · not understood: ${c.skipped.join(' · ')}'),
+        c.nodes.isNotEmpty,
+      );
+    } on FormatException catch (e) {
+      return (e.message, false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final (summary, ok) = _summary();
+    final chartTitle = ok ? MermaidChart.parse(_source.text).title : null;
+    return AlertDialog(
+      title: const Text('Whiteboard from Mermaid'),
+      content: SizedBox(
+        width: 620,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            TextField(
+              controller: _title,
+              decoration: InputDecoration(labelText: 'Title', hintText: chartTitle ?? 'Flowchart', isDense: true),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _source,
+              autofocus: true,
+              minLines: 12,
+              maxLines: 20,
+              style: const TextStyle(fontFamily: monoFont, fontSize: 13, height: 1.4),
+              decoration: const InputDecoration(
+                labelText: 'Flowchart',
+                alignLabelWithHint: true,
+                border: OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              summary,
+              maxLines: 3,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 12.5, color: ok ? scheme.onSurfaceVariant : scheme.error),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              'Shapes and lines are laid out along its direction; subgraphs become frames. '
+              "The whiteboard's notes keep this source.",
+              style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+        FilledButton(
+          onPressed: ok ? () => Navigator.pop(context, (_source.text, _title.text.trim())) : null,
+          child: const Text('Draw it'),
+        ),
+      ],
+    );
+  }
 }
