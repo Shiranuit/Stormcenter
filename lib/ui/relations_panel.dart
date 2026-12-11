@@ -32,6 +32,8 @@ class RelationsPanel extends StatelessWidget {
         .map((l) => l.source)
         .toSet()
         .toList();
+    // Where it is placed: a click opens the board on its card.
+    final shown = a.kind == ArtifactKind.folder ? const <({Artifact view, String? column})>[] : ws.project.shownOn(a.id);
 
     return ColoredBox(
       color: scheme.surfaceContainerLow,
@@ -57,6 +59,17 @@ class RelationsPanel extends StatelessWidget {
           if (backlinks.isEmpty) _Muted('No other document links here.'),
           for (final source in backlinks)
             _ArtifactLink(artifact: source, onTap: () => ws.open(source.id)),
+          if (a.kind != ArtifactKind.folder) ...[
+            const SizedBox(height: 18),
+            _SectionTitle('On boards', count: shown.length),
+            if (shown.isEmpty) _Muted('Not on a whiteboard or Kanban yet.'),
+            for (final (:view, :column) in shown)
+              _ArtifactLink(
+                artifact: view,
+                detail: column,
+                onTap: () => view.kind == ArtifactKind.board ? ws.showOnBoard(view.id, a.id) : ws.open(view.id),
+              ),
+          ],
           const SizedBox(height: 18),
           const _SectionTitle('Details'),
           _Detail('Kind', a.kind.name),
@@ -290,9 +303,12 @@ class _Muted extends StatelessWidget {
 }
 
 class _ArtifactLink extends StatelessWidget {
-  const _ArtifactLink({required this.artifact, required this.onTap});
+  const _ArtifactLink({required this.artifact, required this.onTap, this.detail});
   final Artifact artifact;
   final VoidCallback onTap;
+
+  /// Muted text after the title (a Kanban's column).
+  final String? detail;
 
   @override
   Widget build(BuildContext context) {
@@ -308,6 +324,8 @@ class _ArtifactLink extends StatelessWidget {
             Expanded(
               child: Text(artifact.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13)),
             ),
+            if (detail case final d?)
+              Text(d, style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.onSurfaceVariant)),
           ],
         ),
       ),

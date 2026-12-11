@@ -217,6 +217,10 @@ class Workspace extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Opens whiteboard [boardId] as the page, centred on the card of
+  /// artifact [artifactId] (or the node of that id), selected.
+  void showOnBoard(String boardId, String artifactId) => open(boardId, anchor: artifactId, page: true);
+
   void back() {
     if (_template != null) return closeTemplate();
     if (_type != null) return closeType();

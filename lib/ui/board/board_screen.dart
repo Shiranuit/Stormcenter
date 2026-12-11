@@ -141,6 +141,13 @@ class _BoardScreenState extends State<BoardScreen> {
                   icon: const Icon(Icons.highlight_outlined),
                   selectedIcon: const Icon(Icons.highlight),
                 ),
+                IconButton(
+                  tooltip: 'Find a card on this board (Ctrl+F)',
+                  iconSize: 18,
+                  visualDensity: VisualDensity.compact,
+                  onPressed: () => _c?.findCard(),
+                  icon: const Icon(Icons.search_rounded),
+                ),
                 const _Sep(),
                 IconButton(
                   tooltip: 'Zoom out',
@@ -183,7 +190,7 @@ class _BoardScreenState extends State<BoardScreen> {
             _c?.edgeSelected ?? false
                 ? 'F: go to the card it points to · Shift+F: the card it comes from · Delete: remove it'
                 : 'Wheel: zoom · Drag: select · Middle-drag or Space+drag: pan · Double-click: edit / enter · Drag the ⊕ handle to connect'
-                      ' · L: spotlight the selection',
+                      ' · L: spotlight the selection · Ctrl+F: find a card',
             style: TextStyle(fontSize: 11.5, color: scheme.onSurfaceVariant),
           ),
         ),
