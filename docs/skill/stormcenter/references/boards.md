@@ -37,7 +37,7 @@ A whiteboard per section would only repeat the folders, and relations between se
 - **Inside a subframe:** the source or decided core first, the ideas that expand it beside it, rivals side by side, and each question right below the card it is about.
 - **The section's tracker and its topic boards** go as cards in the section frame. A Kanban card shows its columns at board scale, all of them by default (about 1,550 wide for five). In a section frame, give it `w: 620` to show the first two columns, unless the frame is that wide anyway.
 - **Size.** Keep a subframe to about 15 cards and a section to about 40. Past that, move the detail to a topic board.
-- **Cards too small to read:** cards of one size lay out cleanly. When they show too little, `scale_on_board` on the frame (or the whole map) enlarges them together and keeps the layout, instead of resizing each.
+- **Cards readable as placed:** a document card placed without a size shows its whole title and opening paragraph, which is what a map needs; leave it so rather than forcing every card to one small size. `read_board` marks a card that is cut ("cut:"), and `find_problems` counts them per board: fix them with `update_board_nodes` `fit` and `lead`. To show more of every card in a frame or on the whole map, `scale_on_board` enlarges them together and keeps the layout.
 
 ## Building or reorganising a section frame
 

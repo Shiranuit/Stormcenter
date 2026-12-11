@@ -1219,6 +1219,26 @@ Text about beacons.
     expect(b.node(f2.id)!.x - (b.node(f1.id)!.x + b.node(f1.id)!.w), greaterThanOrEqualTo(40));
   });
 
+  test('a card fitted with lead shows its title and opening; smaller ones are reported cut', () {
+    final long = List.filled(6, 'More text that a card on a map need not show at first.').join(' ');
+    final a = project.createArtifact(
+      title: 'A structure is Program × Layout × Parts × Style × Age × History, with typed sockets on every part',
+      body: 'The program lists the rooms a building needs.\n\n$long\n\n$long\n',
+    );
+    final lead = estimateLeadHeight(a);
+    expect(lead, lessThan(estimateCardHeight(a)));
+    expect(lead, greaterThan(estimateLeadHeight(project.createArtifact(title: 'Short', body: 'One line.\n'))));
+    final board = project.createArtifact(title: 'Board', kind: ArtifactKind.board);
+    final card = project.placeOnBoard(board.id, [
+      BoardNode(id: '', type: BoardNodeType.artifact, artifact: a.id, x: 0, y: 0, w: 320, h: 120),
+    ]).single;
+    expect(project.findProblems()['cut card']?.single.detail, contains(card.id));
+    project.updateBoardNodes(board.id, [{'id': card.id, 'fit': true, 'lead': true}]);
+    final fitted = project.readBoard(board.id).node(card.id)!;
+    expect((fitted.w, fitted.h), (320, lead));
+    expect(project.findProblems()['cut card'], isNull);
+  });
+
   test('a Kanban card is sized to show all its columns at board scale', () {
     final k = project.createArtifact(title: 'K', kind: ArtifactKind.kanban);
     final columns = project.readKanban(k.id).columns.length;

@@ -1157,9 +1157,10 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
             'the title). Without x/y, nodes are laid out to the right of the '
             'existing content. A node placed in the area of a frame, or given '
             'frame, joins that frame. Without w and h, a document card is '
-            'sized to its text (estimated; wider for a long one, up to 640x900: '
-            'fit in update_board_nodes sizes it to all its text), and a Kanban '
-            'card to show all its columns: cards draw their content at board '
+            '320 wide and as tall as its whole title and its opening paragraph '
+            'need (the rest is read by double-clicking it; fit in '
+            'update_board_nodes sizes it to all its text), and a Kanban card '
+            'shows all its columns: cards draw their content at board '
             'scale, so a bigger card shows more of it. To frame '
             'nodes already placed, use '
             'frame_on_board.',
@@ -1463,6 +1464,9 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
                     'Group to put the node in (any id); null takes it out of its group.',
                   ),
                   'fit': Schema.bool(description: 'Size a document card or a shape to its text, a Kanban card to all its columns.'),
+                  'lead': Schema.bool(
+                    description: 'With fit, a document card keeps its width and shows only its whole title and opening paragraph.',
+                  ),
                   'show': _orNull(
                     Schema.list(items: Schema.num()),
                     'A nested board card: the region [x, y, w, h] of its board it shows; null: all of it.',
@@ -1778,6 +1782,16 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
 
   /// Says when a shape's text likely needs more room than it has, at its
   /// width: the app would clip it. Estimated, as fit sizes it.
+  /// A note when document card [n] is too small to show [a]'s whole title
+  /// and opening paragraph.
+  static String _cut(BoardNode n, Artifact a) {
+    if (a.kind != ArtifactKind.document) return '';
+    final needs = estimateLeadHeight(a, width: n.w);
+    return needs > n.h + 12
+        ? ' (cut: its title and opening need about ${n.w.round()}x${needs.round()}; fit with lead sizes it)'
+        : '';
+  }
+
   static String _overflow(BoardNode n) {
     final text = n.text ?? '';
     if (text.trim().isEmpty) return '';
@@ -2635,9 +2649,8 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
       final what = switch (n.type) {
         BoardNodeType.artifact => () {
           final a = project.artifact(n.artifact ?? '');
-          return a == null
-              ? 'missing artifact ${n.artifact}'
-              : _line(a).substring(2);
+          if (a == null) return 'missing artifact ${n.artifact}';
+          return '${_line(a).substring(2)}${_cut(n, a)}';
         }(),
         BoardNodeType.shape =>
           '${n.shape == 'polygon' ? 'polygon (${n.sides} sides)' : n.shape ?? 'rect'}${n.dash == null || n.dash == 'solid' ? '' : ', ${n.dash}'} "${n.text ?? ''}"'
@@ -2719,12 +2732,10 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
               // A Kanban card shows all its columns, at board scale.
               : kanban
               ? estimateKanbanCardSize(project.readKanban(s['artifact'] as String))
+              // A document card shows its whole title and its opening.
               : doc == null
               ? null
-              : switch (estimateCardSize(doc)) {
-                  (final fw, _) when fw > 640 => (640.0, estimateCardHeight(doc, width: 640)),
-                  final size => size,
-                };
+              : (cardWidth, estimateLeadHeight(doc));
           return BoardNode(
             id: '',
             type: type,
@@ -2747,7 +2758,7 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
             w: (s['w'] as num?)?.toDouble() ?? fitted?.$1 ?? w,
             h: (s['h'] as num?)?.toDouble() ??
                 fitted?.$2 ??
-                (doc == null ? h : estimateCardHeight(doc, width: (s['w'] as num).toDouble())),
+                (doc == null ? h : estimateLeadHeight(doc, width: (s['w'] as num).toDouble())),
           );
         }(),
     ];

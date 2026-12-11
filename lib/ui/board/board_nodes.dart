@@ -467,7 +467,7 @@ class _ArtifactCard extends StatelessWidget {
     // Zoomed out, the title grows to stay readable and fills the card.
     // ...but keeps a dozen characters a line, so words do not break.
     final titleSize = compact ? math.min(readable, (node.w - 40) / 6.6).clamp(22.0, 72.0) : 15.0;
-    final titleLines = compact ? math.max(1, ((node.h - 24) / (titleSize * 1.25)).floor()) : 2;
+    final titleLines = compact ? math.max(1, ((node.h - 24) / (titleSize * 1.25)).floor()) : cardTitleLines;
     final badges = cardFieldBadges(ws.project.schema, a);
     final header = Padding(
       padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
