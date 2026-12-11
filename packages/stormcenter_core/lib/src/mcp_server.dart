@@ -1554,6 +1554,7 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
           },
           required: ['board'],
         ),
+        annotations: ToolAnnotations(readOnlyHint: true),
       ),
       _viewBoard,
     ),
