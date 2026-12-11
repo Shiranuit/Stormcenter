@@ -1246,6 +1246,15 @@ class Project {
       } else if (m[6] != null) {
         (not ? exclude : phrases).add(m[6]!.toLowerCase());
       } else if (m[7] != null) {
+        // A property still waiting for its value (`priority:` as it is
+        // typed) asks nothing yet.
+        if (RegExp(r'^[a-z][a-z0-9-]*:$').hasMatch(m[7]!)) {
+          final k = m[7]!.substring(0, m[7]!.length - 1);
+          if (const {'type', 'status', 'tag', 'tags', 'in', 'kind', 'title', 'created', 'updated'}.contains(k) ||
+              _schema.fields.containsKey(k)) {
+            continue;
+          }
+        }
         // A lone "-" is a word like any other.
         if (not || m[7] != '-') (not ? exclude : words).add(not ? m[7]!.toLowerCase() : m[7]!);
       } else {
