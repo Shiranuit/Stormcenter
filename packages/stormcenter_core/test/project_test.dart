@@ -999,6 +999,19 @@ Text about beacons.
     expect(File(p.join(project.root, a.file!)).existsSync(), isTrue);
   });
 
+  test('a template renamed moves to a new key, keeping the rest', () {
+    project.defineTemplate(const DocTemplate(key: 'template', name: 'Untitled', tags: ['combat'], body: '## Why\n'));
+    expect(project.freshTemplateKey('Untitled'), 'untitled');
+    expect(project.freshTemplateKey(''), 'template-2');
+    expect(project.freshTemplateKey('Boss fight!'), 'boss-fight');
+    final moved = project.renameTemplate('template', 'boss-fight');
+    expect((moved.key, moved.body), ('boss-fight', '## Why\n'));
+    expect(moved.tags, ['combat']);
+    expect(project.template('template'), isNull);
+    project.defineTemplate(const DocTemplate(key: 'other'));
+    expect(() => project.renameTemplate('other', 'boss-fight'), throwsA(isA<ProjectException>()));
+  });
+
   test('importBytes stores a pasted picture as an image, and is undone', () {
     final folder = project.createArtifact(title: 'Shots', kind: ArtifactKind.folder);
     final a = project.transaction(

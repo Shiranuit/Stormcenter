@@ -8,6 +8,7 @@ import 'dialogs.dart';
 import 'fields.dart';
 import 'document/document_view.dart';
 import 'side_panel.dart';
+import 'template_page.dart';
 import 'sidebar.dart';
 import 'style.dart';
 
@@ -87,7 +88,16 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
                       _ResizeHandle(
                         onDrag: (dx) => setState(() => _sidebar = sidebar + dx),
                       ),
-                      const Expanded(child: DocumentView()),
+                      // A template's page, or what is open.
+                      Expanded(
+                        child: ListenableBuilder(
+                          listenable: WorkspaceScope.of(context),
+                          builder: (context, _) {
+                            final key = WorkspaceScope.read(context).openedTemplate;
+                            return key == null ? const DocumentView() : TemplatePage(templateKey: key);
+                          },
+                        ),
+                      ),
                       if (_showPanel) ...[
                         _ResizeHandle(
                           onDrag: (dx) => setState(() => _panel = panel - dx),
