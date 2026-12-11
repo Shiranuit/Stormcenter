@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'board.dart';
+import 'card_size.dart';
 
 /// A shape of a Mermaid flowchart.
 class MermaidNode {
@@ -543,37 +544,11 @@ class MermaidChart {
 
   // ---------------------------------------------------------------- layout
 
-  static const _charWidth = 8.2;
-  static const _lineHeight = 20.0;
-  static const _wrapAt = 260.0;
-
   /// A node's size on a board, from its words and shape.
   static (double, double) _size(MermaidNode n) {
-    final lines = n.text.split('\n');
-    var rows = 0;
-    var widest = 0.0;
-    for (final l in lines) {
-      final w = l.length * _charWidth;
-      rows += math.max(1, (w / _wrapAt).ceil());
-      widest = math.max(widest, math.min(w, _wrapAt));
-    }
-    var w = math.max(120.0, widest + 40);
-    var h = math.max(60.0, rows * _lineHeight + 30);
-    switch (n.shape) {
-      case 'diamond':
-        w *= 1.45;
-        h *= 1.6;
-      case 'triangle':
-        w *= 1.5;
-        h *= 1.7;
-      case 'ellipse':
-        w *= 1.2;
-        h *= 1.25;
-      case 'hexagon':
-        w *= 1.25;
-    }
+    var (w, h) = estimateShapeSize(n.text, n.shape);
     if (n.round) w = h = math.max(w, h);
-    return (w.roundToDouble(), h.roundToDouble());
+    return (w, h);
   }
 
   /// The chart as board nodes and lines, laid out from (0, 0): shapes in

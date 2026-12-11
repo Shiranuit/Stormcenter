@@ -11,7 +11,8 @@ The MCP `guide` tool explains each tool. This skill says how to use them well, a
 
 | Task | Read |
 |---|---|
-| Setting up or reorganising folders, the overview, where boards and Kanbans live | [references/project-tree.md](references/project-tree.md) |
+| Setting up or reorganising folders, the overview, where boards, Kanbans and sources live | [references/project-tree.md](references/project-tree.md) |
+| An imported project: states kept in tags (`decided`, `leaning`), relation types to retire, `find_problems` reporting "status in a tag" | [references/project-tree.md](references/project-tree.md), section "Statuses held in tags" |
 | Naming things, keeping the project's vocabulary | [references/glossary.md](references/glossary.md) |
 | Writing ideas, questions, answers and relations | [references/writing.md](references/writing.md) |
 | Milestones, priorities, trackers, reviews | [references/planning.md](references/planning.md) |
@@ -24,7 +25,7 @@ The MCP `guide` tool explains each tool. This skill says how to use them well, a
 2. `list_fields`, `list_tags`, `list_templates`, and the Glossary document if there is one: the project's vocabulary. Reuse it, and never coin a second name for something that already has one.
 3. Before adding to a topic, `search` it with several wordings, then read the closest documents with `list_relations`. An idea already there is extended or linked, never written twice. Search syntax: `"phrase"`, `title:x`, `in:<section>`, `priority:none`, and `-status:dropped` to exclude; `grep` finds exact lines.
 4. Before touching a board or a Kanban, `read_board` and `view_board`, or `read_kanban`.
-5. Run `find_problems` on a project you don't know. Fix the mechanical findings (a broken link whose target is clear, a stale connector, a missing card) and list them in the report. Report the ones that need judgement (documents alone, same titles, missing types) to the user, or fix them only when the task asks for it.
+5. Run `find_problems` on a project you don't know. Fix the mechanical findings (a broken link whose target is clear, a stale connector, a missing card) and list them in the report. Report the ones that need judgement (documents alone, same titles, missing types) to the user, or fix them only when the task asks for it. "Status in a tag" means the project keeps states in tags: convert them as project-tree.md shows, removing the tags.
 
 ## The target shape
 
@@ -35,6 +36,7 @@ The MCP `guide` tool explains each tool. This skill says how to use them well, a
   <Project> map       whiteboard: one frame per section, subframes by subtopic
   Roadmap             Kanban: a column per milestone
   Priorities          Kanban: Now / Next / Later
+  Sources/            raw material the ideas came from (type source): linked, never on a board
   <Section>/          one folder per section, a topic noun ("Story and magic")
     <Section>: tracker   Kanban scoped to the folder, columns by status
     <topic board>        whiteboard, only when a topic needs room: a diagram, a comparison, a tree
@@ -61,6 +63,7 @@ When a project differs from this shape, propose the change, say what moves, and 
 - **Questions are documents, never bullets.** Each is decision-shaped, ends with "?", and is asked about its origin.
 - **Prefer precise relations:** expands, depends-on, alternative-to, contradicts, example-of. Use `related` last.
 - **Tags are themes, fields are values.** A priority, milestone or area is a field, never a tag.
+- **Raw sources stay in their folder.** Once their ideas are drawn out, they aren't worked on: keep them off the whiteboards and out of other documents, and cite them by link.
 - **Folders are topics.** Never use folders for status ("Done", "To sort"), and avoid "Misc". Status lives in statuses, and order lives on Kanbans.
 - **Keep "now" short.** Give "now" to three to five items per section, and clear it when they are done.
 - **Edit in place:** use `edit_body` with exact passages, or with line ranges from `read_artifact` `line_numbers` (pass `if_updated`). Use `outline` and `section` for long documents, and `grep` with `context` to find a passage. Rewrite a whole body (`update_artifact`) only for a new document. An edit that would drop an anchor something links to is refused: keep the ` ^name` at the end of the block, and use `drop_anchors` only when the link should break.

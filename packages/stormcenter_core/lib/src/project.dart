@@ -1252,8 +1252,27 @@ class Project {
       }
       if (a.body.trim().isEmpty) add('empty', a, 'has no text');
     }
-    // Where most documents have a type, the ones without stand out.
     final docs = [for (final a in artifacts) if (a.kind == ArtifactKind.document) a];
+    // A tag named like a status: state kept in tags (an imported project),
+    // or a tag left over once the status was set.
+    final statusOf = <String, String>{
+      for (final t in schema.types.values)
+        for (final s in t.statuses) s.value: t.key,
+    };
+    for (final a in docs) {
+      for (final tag in a.tags) {
+        final type = statusOf[tag];
+        if (type == null) continue;
+        add(
+          'status in a tag',
+          a,
+          a.status == tag
+              ? '#$tag repeats its status: remove the tag'
+              : '#$tag is a status of $type: set_fields type and status, then remove the tag',
+        );
+      }
+    }
+    // Where most documents have a type, the ones without stand out.
     final typed = docs.where((a) => a.type != null).length;
     if (typed * 2 > docs.length) {
       for (final a in docs) {
@@ -2881,10 +2900,16 @@ class Project {
           throw ProjectException('show is [x, y, w, h], a region of the nested board, or null to fit it all');
         }
       }
-      if (u['fit'] == true) {
+      if (u['fit'] == true && node.type == BoardNodeType.shape) {
+        // A shape: as draw_mermaid would size it for its text.
+        final (w, h) = estimateShapeSize(node.text ?? '', node.shape, sides: node.sides, fontSize: node.fontSize);
+        node
+          ..w = w
+          ..h = h;
+      } else if (u['fit'] == true) {
         final a = artifact(node.artifact ?? '');
         if (a == null || a.kind != ArtifactKind.document) {
-          throw ProjectException('Only a document card can be fitted to its text ("$id" is not one)');
+          throw ProjectException('Only a document card or a shape can be fitted to its text ("$id" is neither)');
         }
         final (w, h) = estimateCardSize(a);
         node
@@ -3703,19 +3728,24 @@ class Project {
   /// the rest where they are, so a careful layout (a diagram) keeps its
   /// shape. From the top left, a unit that overlaps one already placed
   /// moves right or down, whichever crosses the smaller overlap, until it
-  /// overlaps none.
+  /// overlaps none. Two frames closer than half of [gap] count as
+  /// overlapping: edge to edge, they read as one.
   void _separate(List<BoardNode> units, double gap, void Function(BoardNode, double, double) move) {
     if (units.length < 2) return;
     final order = [...units]..sort((a, b) => a.y != b.y ? a.y.compareTo(b.y) : a.x.compareTo(b.x));
     final placed = <BoardNode>[];
     for (final n in order) {
       for (var tries = 0; tries < 4 * units.length; tries++) {
-        final hit = placed
-            .where((p) => n.x < p.x + p.w && p.x < n.x + n.w && n.y < p.y + p.h && p.y < n.y + n.h)
-            .firstOrNull;
+        double margin(BoardNode p) =>
+            n.type == BoardNodeType.frame && p.type == BoardNodeType.frame ? gap / 2 : 0;
+        final hit = placed.where((p) {
+          final m = margin(p);
+          return n.x < p.x + p.w + m && p.x < n.x + n.w + m && n.y < p.y + p.h + m && p.y < n.y + n.h + m;
+        }).firstOrNull;
         if (hit == null) break;
-        final across = math.min(n.x + n.w, hit.x + hit.w) - math.max(n.x, hit.x);
-        final down = math.min(n.y + n.h, hit.y + hit.h) - math.max(n.y, hit.y);
+        final m = margin(hit);
+        final across = math.min(n.x + n.w, hit.x + hit.w) + m - math.max(n.x, hit.x);
+        final down = math.min(n.y + n.h, hit.y + hit.h) + m - math.max(n.y, hit.y);
         if (across < down) {
           move(n, hit.x + hit.w + gap - n.x, 0);
         } else {

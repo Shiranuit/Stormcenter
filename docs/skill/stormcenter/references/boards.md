@@ -9,6 +9,8 @@ Whiteboards follow thinking, not folders. A project has **one map**, and **topic
 | The map (root folder) | Every section as a frame, subframes by subtopic, the Start here frame | Always, exactly one |
 | A topic board (section folder) | One topic in depth: a diagram, a comparison, a tree, a timeline, a map of a place | When a subframe passes about 15 cards, or the topic needs a drawing or a layout of its own |
 
+**Raw sources never go on a whiteboard**, the map included: once processed they aren't updated, and the ideas drawn from them are what the boards show. They stay in their Sources folder (see project-tree.md), unless the user asks to see them on a board. When reorganising a map that holds source cards, take them off with `remove_from_board`.
+
 A whiteboard per section would only repeat the folders, and relations between sections would vanish from sight. Each topic board sits as a nested card in its subframe on the map. Use `update_board_nodes` with `show: [x, y, w, h]` to frame its most telling part. The map then keeps the topic's core cards (decided ideas, open questions), and the topic board holds the detail. A card can be on both.
 
 ## The map

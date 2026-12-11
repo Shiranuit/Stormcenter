@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'markdown.dart';
 import 'model.dart';
 
@@ -101,3 +103,32 @@ String _plain(String md) => md
     .replaceAllMapped(RegExp(r'\[([^\]]*)\]\([^)]*\)'), (m) => m[1]!)
     .replaceAll(RegExp(r'\^[a-z0-9]{6}\b'), '')
     .replaceAll(RegExp(r'[*_`]'), '');
+
+/// The size a shape needs to show [text] whole: wrapped at about 260 units
+/// (or, given [width], to that width), with room for its outline. [shape]
+/// is a Mermaid shape name (rect, diamond, triangle, ellipse, hexagon), or
+/// a board's (polygon, with [sides]). [fontSize] is the text's, 15 by
+/// default as in the app. Estimated from the length of the text, as
+/// draw_mermaid sizes its shapes.
+(double, double) estimateShapeSize(String text, String? shape, {int? sides, double? width, double? fontSize}) {
+  final k = (fontSize ?? 15) / 15;
+  final charWidth = 8.2 * k, lineHeight = 20.0 * k;
+  final (fw, fh) = switch (shape == 'polygon' ? 'polygon$sides' : shape) {
+    'diamond' || 'polygon4' => (1.45, 1.6),
+    'triangle' || 'polygon3' => (1.5, 1.7),
+    'ellipse' || 'circle' => (1.2, 1.25),
+    'hexagon' || 'polygon6' => (1.25, 1.0),
+    _ => (1.0, 1.0),
+  };
+  final wrapAt = width == null ? 260.0 : math.max(40.0, width / fw - 40);
+  var rows = 0;
+  var widest = 0.0;
+  for (final l in text.split('\n')) {
+    final w = l.length * charWidth;
+    rows += math.max(1, (w / wrapAt).ceil());
+    widest = math.max(widest, math.min(w, wrapAt));
+  }
+  final w = width ?? math.max(120.0, widest + 40) * fw;
+  final h = math.max(60.0, rows * lineHeight + 30) * fh;
+  return (w.roundToDouble(), h.roundToDouble());
+}

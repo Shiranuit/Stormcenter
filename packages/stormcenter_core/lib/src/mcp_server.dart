@@ -1150,7 +1150,8 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
             'the title). Without x/y, nodes are laid out to the right of the '
             'existing content. A node placed in the area of a frame, or given '
             'frame, joins that frame. Without w and h, a document card is '
-            'sized to its text (estimated; wider for a long one). To frame '
+            'sized to its text (estimated; wider for a long one, up to 640x900: '
+            'fit in update_board_nodes sizes it to all its text). To frame '
             'nodes already placed, use '
             'frame_on_board.',
         inputSchema: Schema.object(
@@ -1429,7 +1430,7 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
                     Schema.string(),
                     'Group to put the node in (any id); null takes it out of its group.',
                   ),
-                  'fit': Schema.bool(description: 'Size a document card to its text.'),
+                  'fit': Schema.bool(description: 'Size a document card, or a shape, to its text.'),
                   'show': _orNull(
                     Schema.list(items: Schema.num()),
                     'A nested board card: the region [x, y, w, h] of its board it shows; null: all of it.',
@@ -1560,14 +1561,19 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
       Tool(
         name: 'remove_from_board',
         description:
-            'Removes nodes or connectors from a board (the artifacts '
-            'themselves are kept).',
+            'Removes nodes or connectors from a board (the artifacts and '
+            'relations themselves are kept): by id, every connector touching '
+            'some nodes (connectors_of), or every connector drawing relations '
+            'of a type (relation_type), e.g. to take a busy kind of link off '
+            'a map.',
         inputSchema: Schema.object(
           properties: {
             'board': Schema.string(),
-            'ids': Schema.list(items: Schema.string()),
+            'ids': Schema.list(items: Schema.string(), description: 'Node or connector ids.'),
+            'connectors_of': Schema.list(items: Schema.string(), description: 'Node ids: their connectors go.'),
+            'relation_type': Schema.string(description: 'Connectors drawing relations of this type go.'),
           },
-          required: ['board', 'ids'],
+          required: ['board'],
         ),
       ),
       _removeFromBoard,
@@ -1722,6 +1728,15 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
       }
     }
     return _text(b.toString());
+  }
+
+  /// Says when a shape's text likely needs more room than it has, at its
+  /// width: the app would clip it. Estimated, as fit sizes it.
+  static String _overflow(BoardNode n) {
+    final text = n.text ?? '';
+    if (text.trim().isEmpty) return '';
+    final (_, needs) = estimateShapeSize(text, n.shape, sides: n.sides, width: n.w, fontSize: n.fontSize);
+    return needs > n.h + 8 ? ' (text needs about ${n.w.round()}x${needs.round()}: fit sizes it)' : '';
   }
 
   /// [schema], or null to clear the value.
@@ -1905,7 +1920,7 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
       }
       final columns = _optStrings(args, 'columns');
       if (columns != null) _setKanbanColumns({'kanban': a.id, 'columns': columns});
-      return _text('Created ${_line(a)}\n${_kanbanText(a.id, project.readKanban(a.id))}');
+      return _text('Created ${_line(a)}\n${_kanbanText(a.id, project.readKanban(a.id), cards: false)}');
     }
     return _text('Created ${_line(a)}');
   }
@@ -1926,16 +1941,22 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
   CallToolResult _setFields(Map<String, Object?> args) {
     final ids = _optStrings(args, 'ids');
     if (ids != null && ids.isNotEmpty) {
-      final out = <String>[];
+      // Short: which changed, and why any failed.
+      final done = <String>[], failed = <String>[];
       for (final id in ids) {
         try {
-          final one = _setFields({...args, 'ids': null, 'id': id});
-          out.add(one.content.whereType<TextContent>().map((c) => c.text).join());
+          _setFields({...args, 'ids': null, 'id': id});
+          done.add(id);
         } on ProjectException catch (e) {
-          out.add('$id failed: ${e.message}');
+          failed.add('$id failed: ${e.message}');
         }
       }
-      return _text(out.join('\n'));
+      return _text(
+        [
+          'Updated ${done.length} of ${ids.length}${done.isEmpty ? '' : ': ${done.join(', ')}'}',
+          ...failed,
+        ].join('\n'),
+      );
     }
     final type = _optString(args, 'type');
     final a = project.setFields(
@@ -2456,7 +2477,9 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
 
   // --------------------------------------------------------------- boards
 
-  String _kanbanText(String id, Kanban k) {
+  /// Kanban [k] as text: its scope, its columns and, unless not [cards],
+  /// their cards (setting a Kanban up answers with the counts only).
+  String _kanbanText(String id, Kanban k, {bool cards = true}) {
     final b = StringBuffer('# ${project.require(id).title} [$id]\n');
     if (!k.scope.isEmpty) {
       final folder = k.scope.folder == null ? null : project.artifact(k.scope.folder!);
@@ -2469,7 +2492,8 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
     }
     for (final c in k.columns) {
       final tied = c.tie == null ? '' : ' tied to #${c.tie}';
-      b.writeln('\n## ${c.title} {${c.id}}$tied (${c.cards.length})');
+      b.writeln('${cards ? '\n' : ''}## ${c.title} {${c.id}}$tied (${c.cards.length})');
+      if (!cards) continue;
       for (final card in c.cards) {
         final a = project.artifact(card);
         b.writeln(a == null ? '- missing artifact $card' : '  ${_line(a)}');
@@ -2519,7 +2543,7 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
         else
           (id: c, title: c, tag: null),
     ]);
-    return _text(_kanbanText(id, k));
+    return _text(_kanbanText(id, k, cards: false));
   }
 
   CallToolResult _setKanbanScope(Map<String, Object?> args) {
@@ -2530,7 +2554,7 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
       tag: _optString(args, 'tag'),
       type: _optString(args, 'type'),
     );
-    return _text(_kanbanText(id, k));
+    return _text(_kanbanText(id, k, cards: false));
   }
 
   CallToolResult _readBoard(Map<String, Object?> args) {
@@ -2567,7 +2591,8 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
               : _line(a).substring(2);
         }(),
         BoardNodeType.shape =>
-          '${n.shape == 'polygon' ? 'polygon (${n.sides} sides)' : n.shape ?? 'rect'}${n.dash == null || n.dash == 'solid' ? '' : ', ${n.dash}'} "${n.text ?? ''}"',
+          '${n.shape == 'polygon' ? 'polygon (${n.sides} sides)' : n.shape ?? 'rect'}${n.dash == null || n.dash == 'solid' ? '' : ', ${n.dash}'} "${n.text ?? ''}"'
+              '${_overflow(n)}',
         BoardNodeType.frame =>
           '"${n.text ?? ''}" ${(n.members ?? const []).isEmpty ? '(empty)' : 'holding ${n.members!.join(', ')}'}',
         _ => '"${n.text ?? ''}"',
@@ -2637,7 +2662,14 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
             final a? when a.kind == ArtifactKind.document => a,
             _ => null,
           };
-          final fitted = doc == null || s['w'] != null ? null : estimateCardSize(doc);
+          // Fitted, but a long document (a glossary) stays a card: 640
+          // wide and 900 tall at most; fit in update_board_nodes shows all.
+          final fitted = doc == null || s['w'] != null
+              ? null
+              : switch (estimateCardSize(doc)) {
+                  (final fw, _) when fw > 640 => (640.0, estimateCardHeight(doc, width: 640)),
+                  final size => size,
+                };
           return BoardNode(
             id: '',
             type: type,
@@ -2934,11 +2966,21 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
   }
 
   CallToolResult _removeFromBoard(Map<String, Object?> args) {
-    project.removeFromBoard(
-      _string(args, 'board'),
-      _optStrings(args, 'ids') ?? [],
-    );
-    return _text('Removed.');
+    final id = _string(args, 'board');
+    final board = project.readBoard(id);
+    final of = {...?_optStrings(args, 'connectors_of')};
+    final type = _optString(args, 'relation_type');
+    final edges = [
+      for (final e in board.edges)
+        if (of.contains(e.from) ||
+            of.contains(e.to) ||
+            (type != null && e.relation != null && project.relation(e.relation!)?.type == type))
+          e.id,
+    ];
+    final ids = {...?_optStrings(args, 'ids'), ...edges};
+    if (ids.isEmpty) return _text('Nothing to remove.');
+    project.removeFromBoard(id, ids.toList());
+    return _text('Removed ${ids.length}: ${ids.join(', ')}');
   }
 
   // ------------------------------------------------------------ rendering
