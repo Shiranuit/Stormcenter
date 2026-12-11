@@ -96,7 +96,14 @@ Five structures, one job each:
 - New things go in the folder of their topic. Something created from a whiteboard or a Kanban goes in that board's folder.
 - Long markdown can be split: promote turns a heading section or a block into its own document and leaves an embed (or, with as_link, a link) in its place. Relations and comments on the moved blocks follow it.
 - delete_artifact moves an artifact (and, recursive, a folder's contents) to the project's trash, with its relations, comments and board placements; links to it elsewhere then show as broken. A rejected idea is usually better tagged dropped: it stays visible as history and keeps its links.
-- edit_body changes an exact passage and leaves the rest of the document, its anchors and the comments on it untouched; update_artifact with body replaces everything.''';
+- edit_body changes a document in place and leaves the rest, its anchors and the comments on it untouched: an exact passage (old_text, once, or replace_all), several passages at once (edits, all or none), a range of lines (start_line, end_line, as read_artifact line_numbers shows them), or text appended at the end. update_artifact with body replaces everything. Pass if_updated (the stamp read_artifact gives) when editing by lines, so an edit made in the app meanwhile is not overwritten.
+
+## Finding and reading
+- search finds documents: words anywhere, "a phrase", title:word, filters (kind:, tag: or #tag, type:, status:, a field), key:none for an empty field, in:<folder> for a section, and -to exclude (-status:dropped). sort: updated lists what changed lately. The reply says how many match in all.
+- grep finds lines (text or a regular expression) with their line numbers, in the project, a folder or one document: the way to find every mention of a name before renaming it, or the exact lines to edit.
+- read_artifact reads one document, or several (ids). For a long one: outline (its headings with line numbers), section (one heading's section), offset and limit (a range of lines). Its header lists the links in its text (broken ones marked) and the boards and Kanbans showing it.
+- find_problems is a checkup: broken links, documents alone, questions about nothing, twins, empty documents.
+- link (links) and set_fields (ids) take many at once.''';
 
 const _tags = '''
 # Tags

@@ -144,15 +144,11 @@ class _ArtifactSearchState extends State<ArtifactSearch> {
   }
 
   List<SearchHit> _hits(Project project) {
-    // `#tag`, `status:open`, `priority:P1`... filter; the rest is searched.
+    // `#tag`, `status:open`, `priority:none`, `in:Folder`, `title:x`,
+    // `"a phrase"`, `-word`... (see Project.parseQuery); filters alone list
+    // the latest changed first.
     final q = project.parseQuery(_query.text);
-    final hits = q.words.isEmpty
-        ? [
-            for (final a in project.artifacts.toList()..sort((a, b) => b.updated.compareTo(a.updated)))
-              if ((q.kind == null || a.kind == q.kind) && q.filters.every((f) => Project.carries(a, f.$1, f.$2)))
-                SearchHit(a, 0, null, null),
-          ]
-        : project.search(q.words, kind: q.kind, filters: q.filters, limit: 200);
+    final hits = project.find(q, limit: 200, sort: q.filtersOnly ? 'updated' : 'relevance').hits;
     return hits.where((h) => !widget.exclude.contains(h.artifact.id)).take(40).toList();
   }
 
