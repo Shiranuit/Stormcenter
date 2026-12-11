@@ -41,6 +41,7 @@ class Sidebar extends StatelessWidget {
                 ),
                 const _TabButton(tab: SidebarTab.tags, icon: Icons.sell_outlined, label: 'Tags'),
                 const _TabButton(tab: SidebarTab.templates, icon: Icons.file_copy_outlined, label: 'Templates'),
+                const _TabButton(tab: SidebarTab.types, icon: Icons.category_outlined, label: 'Types and statuses'),
               ],
             ),
           ),
@@ -52,6 +53,7 @@ class Sidebar extends StatelessWidget {
               SidebarTab.parked => const IdeaList(which: ProjectSchema.parked),
               SidebarTab.tags => const TagList(),
               SidebarTab.templates => const TemplateList(),
+              SidebarTab.types => const TypeList(),
             },
           ),
         ],
@@ -234,6 +236,7 @@ class _ArtifactTreeState extends State<ArtifactTree> {
                       (ArtifactKind.document, 'Create a document'),
                       (ArtifactKind.board, 'Create a whiteboard'),
                       (ArtifactKind.kanban, 'Create a Kanban'),
+                      (ArtifactKind.web, 'Create a web page'),
                     ])
                       TextButton.icon(
                         onPressed: () => createFlow(context, kind: kind, topLevel: true),
@@ -274,6 +277,7 @@ class _ArtifactTreeState extends State<ArtifactTree> {
           (ArtifactKind.document, 'New document'),
           (ArtifactKind.board, 'New whiteboard'),
           (ArtifactKind.kanban, 'New Kanban'),
+          (ArtifactKind.web, 'New web page'),
         ])
           PopupMenuItem(
             value: kind,
@@ -464,6 +468,7 @@ class _ArtifactTreeState extends State<ArtifactTree> {
           item('new:document', Icons.note_add_outlined, 'New document inside'),
           item('new:board', Icons.dashboard_customize_outlined, 'New whiteboard inside'),
           item('new:kanban', Icons.view_kanban_outlined, 'New Kanban inside'),
+          item('new:web', Icons.public_rounded, 'New web page inside'),
         ],
         item(
           'question',

@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../state/workspace.dart';
 import '../dialogs.dart';
+import '../web_page.dart' show askWebAddress;
 import 'board_canvas.dart';
 
 /// A top-level whiteboard with its tool palette and zoom controls.
@@ -94,6 +95,16 @@ class _BoardScreenState extends State<BoardScreen> {
                   visualDensity: VisualDensity.compact,
                   onPressed: () => _c?.addMediaFromDisk(),
                   icon: const Icon(Icons.add_photo_alternate_outlined),
+                ),
+                IconButton(
+                  tooltip: 'Web page: a site shown live on the board (or paste a link)',
+                  iconSize: 19,
+                  visualDensity: VisualDensity.compact,
+                  onPressed: () async {
+                    final url = await askWebAddress(context);
+                    if (url != null) _c?.addWebPage(url);
+                  },
+                  icon: const Icon(Icons.public_rounded),
                 ),
                 const _Sep(),
                 toolButton(BoardTool.frame, Icons.crop_free_rounded, 'Group: drag around cards to group them, or click for an empty group (Ctrl+G groups the selection)'),

@@ -327,8 +327,15 @@ class _WebBrowserState extends State<WebBrowser> {
 }
 
 /// Asks for a web address and a title, then makes a web page in [parent]
-/// (default: where you are) and opens it.
-Future<void> newWebPageFlow(BuildContext context, {String? parent, String? url}) async {
+/// (default: where you are; [topLevel]: outside any folder) and, when
+/// [open], opens it.
+Future<Artifact?> newWebPageFlow(
+  BuildContext context, {
+  String? parent,
+  bool topLevel = false,
+  String? url,
+  bool open = true,
+}) async {
   final ws = WorkspaceScope.read(context);
   final address = TextEditingController(text: url);
   final title = TextEditingController();
@@ -366,10 +373,46 @@ Future<void> newWebPageFlow(BuildContext context, {String? parent, String? url})
   final name = title.text.trim();
   address.dispose();
   title.dispose();
-  if (go != true) return;
+  if (go != true) return null;
   final made = ws.mutate(
     label: 'New web page',
-    (p) => p.createArtifact(title: name, kind: ArtifactKind.web, url: text, parent: parent ?? defaultPlace(p, ws.current)),
+    (p) => p.createArtifact(
+      title: name,
+      kind: ArtifactKind.web,
+      url: text,
+      parent: topLevel ? null : parent ?? defaultPlace(p, ws.current),
+    ),
   );
-  if (made != null) ws.open(made.id);
+  if (made != null && open) ws.open(made.id);
+  return made;
+}
+
+/// Asks for a web address (and nothing else), or null.
+Future<String?> askWebAddress(BuildContext context) async {
+  final address = TextEditingController();
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: const Text('Web page'),
+      content: SizedBox(
+        width: 480,
+        child: TextField(
+          controller: address,
+          autofocus: true,
+          decoration: const InputDecoration(labelText: 'Address', hintText: 'https://…', isDense: true),
+          onSubmitted: (_) => Navigator.pop(context, true),
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+        FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Add')),
+      ],
+    ),
+  );
+  final text = address.text;
+  address.dispose();
+  if (ok != true) return null;
+  final url = webAddress(text);
+  if (url == null && context.mounted) showToast(context, 'Not a web address: $text');
+  return url;
 }
