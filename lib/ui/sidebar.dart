@@ -512,8 +512,8 @@ class _ArtifactTreeState extends State<ArtifactTree> {
           context,
           title: 'Delete "${a.title}"?',
           message: descendants == 0
-              ? 'It moves to the project trash (.stormcenter/trash) with its relations and comments.'
-              : 'It and its $descendants descendant(s) move to the project trash (.stormcenter/trash) with their relations and comments.',
+              ? 'It moves to the trash (project menu › Trash) with its relations and comments, and can be restored from there.'
+              : 'It and its $descendants descendant(s) move to the trash (project menu › Trash) with their relations and comments, and can be restored from there.',
           action: 'Delete',
           destructive: true,
         );
