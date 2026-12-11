@@ -1,10 +1,12 @@
 import 'package:flutter/gestures.dart' show kDoubleTapTimeout;
+import 'package:path/path.dart' as p;
 import 'package:stormcenter_core/stormcenter_core.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../state/workspace.dart';
 import 'dialogs.dart';
 import 'fields.dart';
+import 'media.dart' show withMediaClosed;
 import 'style.dart';
 import 'toast.dart';
 
@@ -517,7 +519,15 @@ class _ArtifactTreeState extends State<ArtifactTree> {
           destructive: true,
         );
         if (!ok) return;
-        final result = ws.mutate(label: 'Delete', (p) => p.deleteArtifact(a.id, recursive: true));
+        // Players and PDF views showing its files let go of them first.
+        final files = [
+          for (final x in [a, ...ws.project.descendants(a.id)])
+            if (x.file != null) p.join(ws.project.root, x.file!),
+        ];
+        final result = await withMediaClosed(
+          files,
+          () => ws.mutate(label: 'Delete', (project) => project.deleteArtifact(a.id, recursive: true)),
+        );
         if (result != null && result.danglingIn.isNotEmpty && context.mounted) {
           showToast(context, 'Still linked from ${result.danglingIn.length} artifact(s); those links now show in red.');
         }

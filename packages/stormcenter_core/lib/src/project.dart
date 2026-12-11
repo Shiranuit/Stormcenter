@@ -1345,6 +1345,20 @@ class Project {
     return a;
   }
 
+  /// Renames [file] to [to], trying again for about a second while it is
+  /// held open (a player letting go of it closes it a moment later).
+  static void _renamePatiently(File file, String to) {
+    for (var tries = 0; ; tries++) {
+      try {
+        file.renameSync(to);
+        return;
+      } on FileSystemException {
+        if (tries >= 10) rethrow;
+        sleep(const Duration(milliseconds: 100));
+      }
+    }
+  }
+
   /// Moves the artifact (and its subtree when [recursive]) into
   /// `.stormcenter/trash`, together with its payload, relations and comment
   /// threads, and removes it from boards. Returns the ids of artifacts whose
@@ -1369,17 +1383,47 @@ class Project {
       '${nowIso().replaceAll(':', '-')}-$id',
     );
 
+    String trashed(String absolute) {
+      final target = p.join(trash, p.relative(absolute, from: root));
+      Directory(p.dirname(target)).createSync(recursive: true);
+      return target;
+    }
+
+    // Payloads first, all or none: Windows will not move a file that a
+    // program (a player, a PDF viewer) has open. Nothing else has changed
+    // yet when one cannot move.
+    final moved = <(String, String)>[];
+    for (final x in doomed) {
+      if (x.file == null) continue;
+      final from = p.join(root, x.file!);
+      if (!File(from).existsSync()) continue;
+      final to = trashed(from);
+      try {
+        _renamePatiently(File(from), to);
+      } on FileSystemException {
+        for (final (back, there) in moved.reversed) {
+          File(there).renameSync(back);
+        }
+        throw ProjectException(
+          '"${x.title}" cannot be deleted while its file (${p.basename(from)}) is open in another program: '
+          'close it there and delete again',
+        );
+      }
+      moved.add((from, to));
+    }
+    for (final (from, to) in moved) {
+      _journal.rememberMove(from, to);
+    }
+
     void toTrash(String absolute) {
       final file = File(absolute);
       if (!file.existsSync()) return;
-      final target = p.join(trash, p.relative(absolute, from: root));
-      Directory(p.dirname(target)).createSync(recursive: true);
-      _journal.rememberMove(absolute, target);
+      final target = trashed(absolute);
       file.renameSync(target);
+      _journal.rememberMove(absolute, target);
     }
 
     for (final x in doomed) {
-      if (x.file != null) toTrash(p.join(root, x.file!));
       toTrash(_items.pathOf[x.id]!);
       _items.forget(x.id);
     }
