@@ -1290,10 +1290,8 @@ class Project {
           if (n.artifact != null && ids.contains(n.artifact)) n.id,
       };
       if (gone.isEmpty) continue;
+      data.dropEnds(gone);
       data.nodes.removeWhere((n) => gone.contains(n.id));
-      data.edges.removeWhere(
-        (e) => gone.contains(e.from) || gone.contains(e.to),
-      );
       writeBoard(board.id, data);
     }
     for (final k in artifacts.where((x) => x.kind == ArtifactKind.kanban)) {
@@ -1912,6 +1910,96 @@ class Project {
     return edge;
   }
 
+  /// Draws a line on board [boardId], as the Line and Arrow tools do: from
+  /// node [from] or free point [fromAt], to node [to] or point [toAt]. A
+  /// drawing: it stands for no relation, whatever it joins. [heads] is one
+  /// of [BoardEdge.headKinds].
+  BoardEdge drawLine(
+    String boardId, {
+    String? from,
+    BoardPoint? fromAt,
+    String? to,
+    BoardPoint? toAt,
+    String heads = 'end',
+    String? label,
+    String? color,
+  }) {
+    final board = readBoard(boardId);
+    for (final id in [?from, ?to]) {
+      if (board.node(id) == null) throw ProjectException('No node "$id" on this board');
+    }
+    if ((from == null && fromAt == null) || (to == null && toAt == null)) {
+      throw ProjectException('A line runs from a node or a point, to a node or a point');
+    }
+    if (!BoardEdge.headKinds.contains(heads)) {
+      throw ProjectException('No arrowheads "$heads": ${BoardEdge.headKinds.join(', ')}');
+    }
+    if (color != null && !isBoardColor(color)) {
+      throw ProjectException('No colour "$color": one of ${boardColors.join(', ')}, or #rrggbb');
+    }
+    final edge = BoardEdge(
+      id: _freshKey({for (final e in board.edges) e.id}, 'e'),
+      from: from ?? '',
+      to: to ?? '',
+      fromAt: from == null ? fromAt : null,
+      toAt: to == null ? toAt : null,
+      kind: BoardEdge.line,
+      heads: heads,
+      label: label,
+      color: color,
+    );
+    board.edges.add(edge);
+    writeBoard(boardId, board);
+    return edge;
+  }
+
+  /// Turns drawn line [edgeId] between two cards into a connector for a
+  /// relation of [type] between their documents (the one already joining
+  /// them, if any). Its label becomes the relation's note.
+  BoardEdge lineToRelation(String boardId, String edgeId, {String type = 'related'}) {
+    final board = readBoard(boardId);
+    final edge = board.edges.where((e) => e.id == edgeId).firstOrNull;
+    if (edge == null) throw ProjectException('No connector "$edgeId" on this board');
+    final a = board.node(edge.from)?.artifact, b = board.node(edge.to)?.artifact;
+    if (a == null || b == null) throw ProjectException('Only a line between two cards can stand for a relation');
+    var r = _relationBetween(a, b, type);
+    r ??= link(Endpoint(a), Endpoint(b), type: type, note: edge.label);
+    final i = board.edges.indexOf(edge);
+    final forward = r.from.artifact == a;
+    board.edges[i] = BoardEdge(
+      id: edge.id,
+      from: forward ? edge.from : edge.to,
+      to: forward ? edge.to : edge.from,
+      relation: r.id,
+      color: edge.color,
+      points: forward ? edge.points : edge.points.reversed.toList(),
+    );
+    // The same relation is drawn once per board.
+    board.edges.removeWhere((e) => e.id != edge.id && e.relation == r!.id);
+    writeBoard(boardId, board);
+    return board.edges[i];
+  }
+
+  /// Turns connector [edgeId] into a drawn line (an arrow) that stands for
+  /// nothing. Its relation goes, as when the connector is deleted, unless
+  /// another connector on this board still draws it.
+  BoardEdge connectorToLine(String boardId, String edgeId) {
+    final board = readBoard(boardId);
+    final edge = board.edges.where((e) => e.id == edgeId).firstOrNull;
+    if (edge == null) throw ProjectException('No connector "$edgeId" on this board');
+    final r = edge.relation;
+    final label = edge.label ?? (r == null ? null : relation(r)?.note);
+    edge
+      ..kind = BoardEdge.line
+      ..relation = null
+      ..heads = 'end'
+      ..label = label
+      ..style ??= board.edgeStyle;
+    writeBoard(boardId, board);
+    if (r != null && !board.edges.any((e) => e.relation == r) && relation(r) != null) unlink(r);
+    return edge;
+  }
+
   /// A relation between artifacts [x] and [y], either way round, of
   /// [type] when given; one from [x] to [y] first.
   Relation? _relationBetween(String x, String y, String? type) {
@@ -2020,7 +2108,22 @@ class Project {
       if (u['w'] is num) node.w = (u['w'] as num).toDouble();
       if (u['h'] is num) node.h = (u['h'] as num).toDouble();
       if (u.containsKey('text')) node.text = u['text'] as String?;
-      if (u.containsKey('color')) node.color = u['color'] as String?;
+      if (u.containsKey('color')) {
+        final c = u['color'] as String?;
+        if (c != null && !isBoardColor(c) && !(c == BoardNode.noFill && node.type == BoardNodeType.shape)) {
+          throw ProjectException('No colour "$c": one of ${boardColors.join(', ')}, #rrggbb, or none (shapes)');
+        }
+        node.color = c;
+      }
+      if (u.containsKey('stroke')) {
+        final c = u['stroke'] as String?;
+        if (c != null && !isBoardColor(c)) {
+          throw ProjectException('No colour "$c": one of ${boardColors.join(', ')}, or #rrggbb');
+        }
+        node.stroke = c;
+      }
+      if (u.containsKey('fontSize')) node.fontSize = _size(u['fontSize'], 6, 400, 'fontSize');
+      if (u.containsKey('strokeWidth')) node.strokeWidth = _size(u['strokeWidth'], 0.5, 40, 'strokeWidth');
       if (u.containsKey('shape')) node.shape = u['shape'] as String?;
       if (u['fit'] == true) {
         final a = artifact(node.artifact ?? '');
@@ -2044,8 +2147,11 @@ class Project {
 
   /// Changes connectors of board [boardId]. Each update names one by `id`
   /// and sets any of `label`, `color` (a [boardColors] name or `#rrggbb`),
-  /// `style` ([BoardEdge.styles]) and `points` (where it bends, as
-  /// `[x, y]` pairs); null or empty clears one. [edgeStyle] sets how the
+  /// `style` ([BoardEdge.styles]), `points` (where it bends, as `[x, y]`
+  /// pairs), `heads` ([BoardEdge.headKinds]), `dash`
+  /// ([BoardEdge.dashKinds]) and `width`; null or empty clears one. A
+  /// drawn line's ends move with `from`/`to` (a node id) or
+  /// `fromAt`/`toAt` (a free `[x, y]` point). [edgeStyle] sets how the
   /// board's connectors run when they have no style of their own.
   void updateBoardEdges(String boardId, List<Map<String, Object?>> updates, {String? edgeStyle}) {
     final board = readBoard(boardId);
@@ -2074,6 +2180,37 @@ class Project {
           throw ProjectException('No connector style "$st": ${BoardEdge.styles.join(' or ')}');
         }
         edge.style = st;
+      }
+      if (u.containsKey('heads')) {
+        final h = blank(u['heads']);
+        if (h != null && !BoardEdge.headKinds.contains(h)) {
+          throw ProjectException('No arrowheads "$h": ${BoardEdge.headKinds.join(', ')}');
+        }
+        edge.heads = h;
+      }
+      if (u.containsKey('dash')) {
+        final d = blank(u['dash']);
+        if (d != null && !BoardEdge.dashKinds.contains(d)) {
+          throw ProjectException('No line "$d": ${BoardEdge.dashKinds.join(', ')}');
+        }
+        edge.dash = d;
+      }
+      if (u.containsKey('width')) edge.width = _size(u['width'], 0.5, 40, 'width');
+      for (final start in [true, false]) {
+        final key = start ? 'from' : 'to', at = start ? 'fromAt' : 'toAt';
+        if (!u.containsKey(key) && !u.containsKey(at)) continue;
+        if (!edge.isLine) throw ProjectException('Only a drawn line\'s ends move; a connector joins its two cards');
+        final id = blank(u[key]);
+        final point = u[at];
+        if (id != null) {
+          if (board.node(id) == null) throw ProjectException('No node "$id" on this board');
+          start ? (edge..from = id..fromAt = null) : (edge..to = id..toAt = null);
+        } else if (point is List && point.length == 2 && point[0] is num && point[1] is num) {
+          final p = ((point[0] as num).toDouble(), (point[1] as num).toDouble());
+          start ? (edge..from = ''..fromAt = p) : (edge..to = ''..toAt = p);
+        } else {
+          throw ProjectException('A line\'s end is a node id or an [x, y] point');
+        }
       }
       if (u.containsKey('points')) {
         final raw = u['points'];
@@ -2196,10 +2333,10 @@ class Project {
       frames.add(s);
     }
     if (frames.isEmpty) return frames;
+    board.dropEnds(gone);
     board.nodes
       ..removeWhere((n) => gone.contains(n.id) || frames.contains(n))
       ..insertAll(0, frames);
-    board.edges.removeWhere((e) => gone.contains(e.from) || gone.contains(e.to));
     // Each takes in what lies in it and is in no frame yet (smaller frames
     // first, so a frame drawn inside another holds its own).
     for (final f in frames) {
@@ -2776,16 +2913,13 @@ class Project {
       }
       parent?.members!.addAll(f.members ?? const []);
     }
-    final removedEdges = board.edges
-        .where(
-          (e) =>
-              targets.contains(e.id) ||
-              targets.contains(e.from) ||
-              targets.contains(e.to),
-        )
-        .toList();
-    board.nodes.removeWhere((n) => targets.contains(n.id));
+    final removedEdges = [
+      ...board.edges.where((e) => targets.contains(e.id)),
+    ];
     board.edges.removeWhere(removedEdges.contains);
+    // Drawn lines keep a removed node's end as a free point.
+    removedEdges.addAll(board.dropEnds({for (final n in board.nodes) if (targets.contains(n.id)) n.id}));
+    board.nodes.removeWhere((n) => targets.contains(n.id));
     final stillUsed = {for (final e in board.edges) ?e.relation};
     // Deleting a connector deletes its relation; taking a card off the
     // board takes its connectors away but keeps the relations.
@@ -3399,4 +3533,11 @@ class _Store<T> {
       _idAt.remove(path);
     }
   }
+}
+
+/// [value] as a size between [min] and [max], or null to clear it.
+double? _size(Object? value, double min, double max, String what) {
+  if (value == null) return null;
+  if (value is! num || value < min || value > max) throw ProjectException('$what is a number from $min to $max');
+  return value.toDouble();
 }

@@ -29,6 +29,17 @@ const stickyColors = {
 /// A colour by name (see [stickyColors]); anything else is no colour.
 Color? namedColor(String? name) => stickyColors[name];
 
+/// A fill: a colour name (pastel) or `#rrggbb`; anything else is none.
+Color? fillColor(String? value) => stickyColors[value] ?? hexColor(value);
+
+/// An ink (an outline, a text, a line): a colour name (strong, as
+/// connectors are drawn) or `#rrggbb`; anything else is none.
+Color? inkColor(String? value) => hexColor(boardStrokeColors[value] ?? value);
+
+/// Text that reads on [fill]: dark on a light fill.
+Color textOn(Color fill, Color fallback) =>
+    fill.a < 0.5 ? fallback : (fill.computeLuminance() > 0.45 ? const Color(0xFF2A2A26) : const Color(0xFFF2F2EE));
+
 /// A font size, in board units, that reads as about 13 px on screen at
 /// [zoom] (between 11 and 16 px); in steps of 1.5x, so cards are rebuilt
 /// only a few times over a whole zoom.
@@ -144,16 +155,26 @@ class BoardNodeView extends StatelessWidget {
           child: _NodeText(
             text: node.text ?? '',
             editing: editing,
-            style: const TextStyle(fontSize: 16, height: 1.35, color: Color(0xFF2A2A26)),
+            style: TextStyle(fontSize: node.fontSize ?? 16, height: 1.35, color: const Color(0xFF2A2A26)),
             onCommit: onCommitText,
             onCancel: onCancelEdit,
           ),
         );
       case BoardNodeType.shape:
-        final fill = namedColor(node.color) ?? scheme.surfaceContainerLowest;
-        final textColor = namedColor(node.color) != null ? const Color(0xFF2A2A26) : scheme.onSurface;
+        final fill = node.color == BoardNode.noFill
+            ? Colors.transparent
+            : fillColor(node.color) ?? scheme.surfaceContainerLowest;
+        final ink = inkColor(node.stroke);
+        final textColor = node.color == BoardNode.noFill || fillColor(node.color) == null
+            ? ink ?? scheme.onSurface
+            : textOn(fill, scheme.onSurface);
         return CustomPaint(
-          painter: ShapePainter(shape: node.shape ?? 'rect', fill: fill, stroke: scheme.onSurfaceVariant),
+          painter: ShapePainter(
+            shape: node.shape ?? 'rect',
+            fill: fill,
+            stroke: ink ?? scheme.onSurfaceVariant,
+            width: node.strokeWidth ?? 1.6,
+          ),
           child: Padding(
             // Text stays inside the outline: a diamond's middle, a
             // triangle's lower part.
@@ -167,7 +188,7 @@ class BoardNodeView extends StatelessWidget {
                 text: node.text ?? '',
                 editing: editing,
                 center: true,
-                style: TextStyle(fontSize: 15, fontWeight: FontWeight.w500, height: 1.3, color: textColor),
+                style: TextStyle(fontSize: node.fontSize ?? 15, fontWeight: FontWeight.w500, height: 1.3, color: textColor),
                 onCommit: onCommitText,
                 onCancel: onCancelEdit,
               ),
@@ -202,11 +223,11 @@ class BoardNodeView extends StatelessWidget {
               : null,
         );
       case BoardNodeType.text:
-        final (shown, style) = boardTextLook(node.text ?? '');
+        final (shown, style) = boardTextLook(node.text ?? '', fontSize: node.fontSize);
         return _NodeText(
           text: editing ? node.text ?? '' : shown,
           editing: editing,
-          style: style.copyWith(color: scheme.onSurface),
+          style: style.copyWith(color: inkColor(node.stroke) ?? scheme.onSurface),
           onCommit: onCommitText,
           onCancel: onCancelEdit,
         );
@@ -215,14 +236,16 @@ class BoardNodeView extends StatelessWidget {
 }
 
 /// How a text node's [text] reads on a board: "# Title" and "## Title" as
-/// headings, without the marks.
-(String, TextStyle) boardTextLook(String text) {
+/// headings, without the marks. A [fontSize] of its own sets the size of
+/// plain text, and headings scale with it.
+(String, TextStyle) boardTextLook(String text, {double? fontSize}) {
   final heading = RegExp(r'^(#{1,6})\s+').firstMatch(text);
   final level = heading?[1]!.length ?? 0;
+  final scale = (fontSize ?? 18) / 18;
   return (
     heading == null ? text : text.substring(heading.end),
     TextStyle(
-      fontSize: switch (level) { 1 => 34, 2 => 28, 3 => 23, _ => 18 },
+      fontSize: scale * switch (level) { 1 => 34, 2 => 28, 3 => 23, _ => 18 },
       fontWeight: level == 0 ? FontWeight.w500 : FontWeight.w700,
       height: 1.3,
     ),
@@ -233,7 +256,7 @@ class BoardNodeView extends StatelessWidget {
 /// [base]'s font: its box then ends where its words do, and so do the
 /// connectors that reach it.
 double boardTextHeight(BoardNode n, TextStyle base) {
-  final (shown, style) = boardTextLook(n.text ?? '');
+  final (shown, style) = boardTextLook(n.text ?? '', fontSize: n.fontSize);
   final painter = TextPainter(
     text: TextSpan(text: shown.isEmpty ? ' ' : shown, style: base.merge(style)),
     textDirection: TextDirection.ltr,

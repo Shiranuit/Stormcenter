@@ -1,3 +1,5 @@
+import 'connector_route.dart';
+
 class BoardViewport {
   const BoardViewport({this.x = 0, this.y = 0, this.zoom = 1});
 
@@ -42,6 +44,9 @@ class BoardNode {
     this.text,
     this.shape,
     this.color,
+    this.stroke,
+    this.fontSize,
+    this.strokeWidth,
     this.view,
     this.members,
   });
@@ -57,7 +62,25 @@ class BoardNode {
 
   /// `rect`, `ellipse`, `diamond`, `triangle` for shape nodes.
   String? shape;
+
+  /// The fill of a shape, sticky or card: a colour name ([boardColors]),
+  /// `#rrggbb`, or [noFill] (a shape drawn as an outline only). Null: the
+  /// node's usual fill.
   String? color;
+
+  /// A shape's outline, or a text's colour: a colour name or `#rrggbb`.
+  /// Null: the usual ink.
+  String? stroke;
+
+  /// The size of a text's, shape's or sticky's words, in board units.
+  /// Null: the usual size for the node.
+  double? fontSize;
+
+  /// How thick a shape's outline is, in board units. Null: 1.6.
+  double? strokeWidth;
+
+  /// [color] for a shape with no fill.
+  static const noFill = 'none';
 
   /// Inner viewport when this node renders another board.
   BoardViewport? view;
@@ -79,6 +102,9 @@ class BoardNode {
     text: json['text'] as String?,
     shape: json['shape'] as String?,
     color: json['color'] as String?,
+    stroke: json['stroke'] as String?,
+    fontSize: (json['fontSize'] as num?)?.toDouble(),
+    strokeWidth: (json['strokeWidth'] as num?)?.toDouble(),
     view: json['view'] == null
         ? null
         : BoardViewport.fromJson((json['view'] as Map).cast()),
@@ -92,6 +118,9 @@ class BoardNode {
     if (text != null) 'text': text,
     if (shape != null) 'shape': shape,
     if (color != null) 'color': color,
+    if (stroke != null) 'stroke': stroke,
+    if (fontSize != null) 'fontSize': fontSize,
+    if (strokeWidth != null) 'strokeWidth': strokeWidth,
     'x': x,
     'y': y,
     'w': w,
@@ -114,7 +143,23 @@ class BoardEdge {
     this.color,
     this.style,
     List<BoardPoint>? points,
+    this.kind,
+    this.heads,
+    this.dash,
+    this.width,
+    this.fromAt,
+    this.toAt,
   }) : points = points ?? [];
+
+  /// [kind] of a line drawn with the Line or Arrow tool: a drawing, which
+  /// stands for no relation, between any nodes or free points.
+  static const line = 'line';
+
+  /// Where a connector has arrowheads ([heads]).
+  static const headKinds = ['none', 'end', 'start', 'both'];
+
+  /// How a connector's line is drawn ([dash]).
+  static const dashKinds = ['solid', 'dashed', 'dotted'];
 
   /// How a connector runs: a [straight] line (or one bent at its points),
   /// or a [curved] one (smooth through its points).
@@ -140,6 +185,36 @@ class BoardEdge {
   /// Where the connector bends, in order from [from] to [to].
   List<BoardPoint> points;
 
+  /// Null for a connector between nodes (a relation's, or a plain one);
+  /// [line] for a drawn line, whose ends may be free points.
+  String? kind;
+
+  /// One of [headKinds]. Null: an arrowhead at the end, except on a drawn
+  /// line made with the Line tool ('none' is stored for those).
+  String? heads;
+
+  /// One of [dashKinds]. Null: solid for a relation or a drawn line,
+  /// dashed for a plain connector.
+  String? dash;
+
+  /// The line's thickness at 100%, in board units. Null: the usual.
+  double? width;
+
+  /// A free end, where [from] (or [to]) is empty: a point on the board.
+  BoardPoint? fromAt;
+  BoardPoint? toAt;
+
+  /// Whether this is a drawn line rather than a connector.
+  bool get isLine => kind == line;
+
+  /// The arrowheads it shows: at its start, at its end.
+  (bool, bool) get arrowheads => switch (heads) {
+    'none' => (false, false),
+    'start' => (true, false),
+    'both' => (true, true),
+    _ => (false, true),
+  };
+
   factory BoardEdge.fromJson(Map<String, Object?> json) => BoardEdge(
     id: json['id'] as String,
     from: json['from'] as String,
@@ -152,6 +227,12 @@ class BoardEdge {
       for (final p in json['points'] as List? ?? const [])
         if (p is List && p.length == 2) (_num(p[0]), _num(p[1])),
     ],
+    kind: json['kind'] as String?,
+    heads: json['heads'] as String?,
+    dash: json['dash'] as String?,
+    width: (json['width'] as num?)?.toDouble(),
+    fromAt: _point(json['fromAt']),
+    toAt: _point(json['toAt']),
   );
 
   Map<String, Object?> toJson() => {
@@ -163,8 +244,18 @@ class BoardEdge {
     if (color != null) 'color': color,
     if (style != null) 'style': style,
     if (points.isNotEmpty) 'points': [for (final (x, y) in points) [x, y]],
+    if (kind != null) 'kind': kind,
+    if (heads != null) 'heads': heads,
+    if (dash != null) 'dash': dash,
+    if (width != null) 'width': width,
+    if (fromAt case (final x, final y)) 'fromAt': [x, y],
+    if (toAt case (final x, final y)) 'toAt': [x, y],
   };
 }
+
+BoardPoint? _point(Object? json) => json is List && json.length == 2 && json[0] is num && json[1] is num
+    ? ((json[0] as num).toDouble(), (json[1] as num).toDouble())
+    : null;
 
 /// Colour names a node or connector can take.
 const boardColors = ['yellow', 'orange', 'pink', 'purple', 'blue', 'green', 'gray'];
@@ -297,6 +388,63 @@ class Board {
 
   /// A frame's place, as `(left, top, right, bottom)`.
   static Box boxOf(BoardNode n) => (left: n.x, top: n.y, right: n.x + n.w, bottom: n.y + n.h);
+
+  /// The box connector [e] runs from ([start]) or to: its node's, or a
+  /// point for a free end. Null when that end is gone.
+  Box? endOf(BoardEdge e, {required bool start}) {
+    final id = start ? e.from : e.to;
+    if (id.isNotEmpty) {
+      final n = node(id);
+      return n == null ? null : boxOf(n);
+    }
+    final p = start ? e.fromAt : e.toAt;
+    return p == null ? null : (left: p.$1, top: p.$2, right: p.$1, bottom: p.$2);
+  }
+
+  /// The way connector [e] runs, as drawn: a drawn line straight unless
+  /// it says otherwise, any other connector as the board's style. Null
+  /// when an end is gone.
+  List<BoardPoint>? routeOf(BoardEdge e) {
+    final a = endOf(e, start: true), b = endOf(e, start: false);
+    if (a == null || b == null) return null;
+    final from = node(e.from), to = node(e.to);
+    return connectorRoute(
+      a,
+      b,
+      points: e.points,
+      curved: (e.style ?? (e.isLine ? BoardEdge.straight : edgeStyle)) == BoardEdge.curved,
+      fromShape: from == null ? null : outlineOf(from),
+      toShape: to == null ? null : outlineOf(to),
+    );
+  }
+
+  /// Takes nodes [gone] away from the connectors, before the nodes go: a
+  /// drawn line keeps its end where it met the node, as a free point; any
+  /// other connector touching one is removed. Returns the removed ones.
+  List<BoardEdge> dropEnds(Set<String> gone) {
+    final removed = <BoardEdge>[];
+    for (final e in edges) {
+      final a = gone.contains(e.from), b = gone.contains(e.to);
+      if (!a && !b) continue;
+      final route = e.isLine ? routeOf(e) : null;
+      if (route == null) {
+        removed.add(e);
+        continue;
+      }
+      if (a) {
+        e
+          ..fromAt = route.first
+          ..from = '';
+      }
+      if (b) {
+        e
+          ..toAt = route.last
+          ..to = '';
+      }
+    }
+    edges.removeWhere(removed.contains);
+    return removed;
+  }
 
   /// The outline drawn in [n]'s box, for connectors to stop at: a shape's
   /// own (`ellipse`, `diamond`, `triangle`, `rect`); null for the box.

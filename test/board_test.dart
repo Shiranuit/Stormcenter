@@ -37,13 +37,16 @@ void main() {
 
   tearDown(() => dir.deleteSync(recursive: true));
 
-  Future<Offset> pumpBoard(WidgetTester tester) async {
+  /// Pumps the app on the board, its view the identity. The properties
+  /// panel starts closed (it would cover the cards) unless [inspector].
+  Future<Offset> pumpBoard(WidgetTester tester, {bool inspector = false}) async {
     tester.view.physicalSize = const Size(1600, 1000);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     // Undo reports what it undid through onError: that is no failure.
     ws = Workspace(project, onError: (m) => m.startsWith('Undid') ? null : fail(m));
     addTearDown(ws.dispose);
+    ws.inspectorOpen = inspector;
     // Identity view: world coordinates equal canvas coordinates.
     ws.boardViews[board.id] = const BoardViewport();
     ws.open(board.id);
@@ -109,16 +112,16 @@ void main() {
     final alpha = saved().nodes.firstWhere((n) => n.artifact == a.id);
     await tester.tapAt(origin + const Offset(200, 160));
     await tester.pumpAndSettle();
-    // Alpha is 100,100 240×160: drag its top-left corner up and left.
-    final gesture = await tester.startGesture(origin + const Offset(100, 100));
-    await gesture.moveBy(const Offset(-10, -10));
+    // Alpha is 100,100 240×160: drag its top-right corner up and right.
+    final gesture = await tester.startGesture(origin + const Offset(340, 100));
+    await gesture.moveBy(const Offset(10, -10));
     await tester.pump();
-    await gesture.moveTo(origin + const Offset(60, 40));
+    await gesture.moveTo(origin + const Offset(380, 40));
     await tester.pump();
     await gesture.up();
     await tester.pumpAndSettle();
     final n = saved().node(alpha.id)!;
-    expect((n.x, n.y, n.w, n.h), (60.0, 40.0, 280.0, 220.0));
+    expect((n.x, n.y, n.w, n.h), (100.0, 40.0, 280.0, 220.0));
     expect(ws.undoLabel, 'Resize');
   });
 
@@ -149,6 +152,110 @@ void main() {
     expect(saved().node(text.id)!.h, greaterThan(one * 2.5));
   });
 
+  testWidgets('a left drag on the background selects; the middle button pans', (tester) async {
+    final origin = await pumpBoard(tester);
+    // Around both cards (100..340 and 500..740, y 100..260).
+    final box = await tester.startGesture(origin + const Offset(60, 300), kind: PointerDeviceKind.mouse);
+    await box.moveTo(origin + const Offset(400, 200));
+    await box.moveTo(origin + const Offset(780, 80));
+    await box.up();
+    await tester.pumpAndSettle();
+    expect(ws.boardViews[board.id], const BoardViewport(), reason: 'the view did not move');
+    // Both are selected: Delete takes both off the board.
+    await tester.sendKeyEvent(LogicalKeyboardKey.delete);
+    await tester.pumpAndSettle();
+    expect(saved().nodes, isEmpty);
+    ws.undo();
+    await tester.pumpAndSettle();
+
+    final pan = await tester.startGesture(
+      origin + const Offset(400, 500),
+      kind: PointerDeviceKind.mouse,
+      buttons: kMiddleMouseButton,
+    );
+    await pan.moveBy(const Offset(30, 0));
+    await pan.moveBy(const Offset(30, 40));
+    await pan.up();
+    await tester.pumpAndSettle();
+    final view = ws.boardViews[board.id]!;
+    expect((view.x, view.y), (60.0, 40.0));
+    expect(saved().nodes, hasLength(2), reason: 'panning moves no card');
+  });
+
+  testWidgets('the Arrow tool draws a drawing between cards, or to a free point', (tester) async {
+    final origin = await pumpBoard(tester);
+    final before = project.relations.length;
+    Future<void> drag(Offset from, Offset to) async {
+      final g = await tester.startGesture(origin + from, kind: PointerDeviceKind.mouse);
+      await g.moveBy(const Offset(20, 0));
+      await tester.pump();
+      await g.moveTo(origin + to);
+      await tester.pump();
+      await g.up();
+      await tester.pumpAndSettle();
+    }
+
+    await tester.tap(find.byTooltip('Arrow: drag from a shape or card to another, or anywhere'));
+    await tester.pump();
+    await drag(const Offset(200, 180), const Offset(600, 180));
+    final arrow = saved().edges.single;
+    expect((arrow.isLine, arrow.relation, arrow.arrowheads), (true, null, (false, true)));
+    expect(project.relations, hasLength(before), reason: 'a drawing, not a relation');
+
+    await tester.tap(find.byTooltip('Line: drag from a shape or card to another, or anywhere'));
+    await tester.pump();
+    await drag(const Offset(600, 500), const Offset(800, 600));
+    final line = saved().edges.last;
+    expect((line.from, line.to, line.fromAt, line.toAt, line.arrowheads), ('', '', (600.0, 500.0), (800.0, 600.0), (false, false)));
+
+    // The selected line's end drags onto a card.
+    await drag(const Offset(800, 600), const Offset(620, 200));
+    final moved = saved().edges.last;
+    expect((moved.to, moved.toAt), (saved().nodes.firstWhere((n) => n.artifact == b.id).id, null));
+  });
+
+  testWidgets('the properties panel styles a shape and makes a line a relation', (tester) async {
+    final origin = await pumpBoard(tester, inspector: true);
+    await tester.tap(find.byTooltip('Rectangle'));
+    await tester.pump();
+    final g = await tester.startGesture(origin + const Offset(500, 450), kind: PointerDeviceKind.mouse);
+    await g.moveBy(const Offset(20, 10));
+    await tester.pump();
+    await g.moveTo(origin + const Offset(700, 560));
+    await tester.pump();
+    await g.up();
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('None: an outline only'));
+    await tester.pumpAndSettle();
+    // Fill comes first, then the outline.
+    await tester.tap(find.byTooltip('Blue').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Bold'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Large'));
+    await tester.pumpAndSettle();
+    final shape = saved().nodes.singleWhere((n) => n.type == BoardNodeType.shape);
+    expect((shape.color, shape.stroke, shape.strokeWidth, shape.fontSize), ('none', 'blue', 3.5, 23.0));
+    ws.undo();
+    await tester.pumpAndSettle();
+    expect(saved().nodes.singleWhere((n) => n.type == BoardNodeType.shape).fontSize, isNull, reason: 'one step each');
+
+    final ids = [for (final n in saved().nodes) if (n.artifact != null) n.id];
+    final line = ws.mutate(label: 'Draw line', (p) => p.drawLine(board.id, from: ids[0], to: ids[1]))!;
+    await tester.pumpAndSettle();
+    await tester.tapAt(origin + const Offset(420, 180));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Make it a relation…'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('depends-on'));
+    await tester.pumpAndSettle();
+    final tied = saved().edges.singleWhere((e) => e.id == line.id);
+    expect((tied.isLine, project.relation(tied.relation!)!.type), (false, 'depends-on'));
+    await tester.tap(find.text('Turn into a drawing'));
+    await tester.pumpAndSettle();
+    expect(saved().edges.singleWhere((e) => e.id == line.id).isLine, isTrue);
+  });
+
   testWidgets('dragging a node moves it', (tester) async {
     final origin = await pumpBoard(tester);
     await tester.dragFrom(origin + const Offset(200, 150), const Offset(60, 40));
@@ -174,7 +281,10 @@ void main() {
     final r = project.relation(edge.relation!)!;
     expect(r.from.artifact, a.id);
     expect(r.to.artifact, b.id);
-    expect(find.text('related'), findsOneWidget, reason: 'relation type in the selection bar');
+    // The new connector is selected; the properties name its relation's type.
+    ws.inspectorOpen = true;
+    await tester.pumpAndSettle();
+    expect(find.text('related'), findsOneWidget, reason: 'relation type in the properties');
   });
 
   testWidgets('Ctrl+G frames the selection; dragging the frame by its title moves what it holds', (tester) async {
@@ -209,7 +319,7 @@ void main() {
     await tester.pumpAndSettle();
     expect([for (final n in saved().nodes) n.y], [-20.0, 100.0, 100.0]);
 
-    // Inside the frame, away from its title, a drag pans instead.
+    // Inside the frame, away from its title, a drag selects instead of moving it.
     await tester.dragFrom(origin + const Offset(400, 230), const Offset(0, 100));
     await tester.pumpAndSettle();
     expect([for (final n in saved().nodes) n.y], [-20.0, 100.0, 100.0]);
@@ -311,14 +421,14 @@ void main() {
   testWidgets('a selected connector can be straightened, coloured and bent', (tester) async {
     final ids = [for (final n in saved().nodes) n.id];
     project.connectOnBoard(board.id, ids[0], ids[1], relationType: 'expands');
-    final origin = await pumpBoard(tester);
+    final origin = await pumpBoard(tester, inspector: true);
     // Curved by default, it still runs straight between side-by-side cards.
     await tester.tapAt(origin + const Offset(420, 180));
     await tester.pump();
     await tester.tap(find.byTooltip('Straight'));
     await tester.pumpAndSettle();
     expect(saved().edges.single.style, BoardEdge.straight);
-    await tester.tap(find.byTooltip('Colour of its relation type'));
+    await tester.tap(find.byTooltip("Usual: Its relation type's"));
     await tester.pumpAndSettle();
     expect(saved().edges.single.color, isNull);
 
@@ -480,7 +590,12 @@ void main() {
     final origin = tester.getTopLeft(find.byType(BoardCanvas).first);
     await tester.tapAt(origin + const Offset(200, 150));
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Colour from its tags'));
+    ws.inspectorOpen = true;
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Blue'));
+    await tester.pumpAndSettle();
+    expect(saved().nodes.firstWhere((n) => n.artifact == a.id).color, 'blue');
+    await tester.tap(find.byTooltip('Usual: From its tags'));
     await tester.pumpAndSettle();
     expect(saved().nodes.firstWhere((n) => n.artifact == a.id).color, isNull);
   });

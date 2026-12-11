@@ -193,16 +193,8 @@ BoardSnapshot renderBoardSnapshot(
   final defaultStroke = _rgb('#6E6A63');
   final labels = <(int, int, String, img.Color)>[];
   for (final e in board.edges) {
-    final a = board.node(e.from), b = board.node(e.to);
-    if (a == null || b == null) continue;
-    final route = connectorRoute(
-      Board.boxOf(a),
-      Board.boxOf(b),
-      points: e.points,
-      curved: (e.style ?? board.edgeStyle) == BoardEdge.curved,
-      fromShape: Board.outlineOf(a),
-      toShape: Board.outlineOf(b),
-    );
+    final route = board.routeOf(e);
+    if (route == null || route.length < 2) continue;
     final hex = connectorColor(project, e);
     final color = hex == null ? defaultStroke : _rgb(hex);
     final thick = (2.2 * scale).clamp(1.5, 4.0);
@@ -218,21 +210,27 @@ BoardSnapshot renderBoardSnapshot(
         antialias: true,
       );
     }
-    // Arrowhead.
-    final (ex, ey) = route.last;
-    final (bx, by) = route[math.max(0, route.length - 2)];
-    final angle = math.atan2(ey - by, ex - bx);
-    final size = (14 * scale).clamp(8.0, 18.0);
-    final tip = (canvas.xd(ex), canvas.yd(ey));
-    img.fillPolygon(
-      canvas.image,
-      vertices: [
-        img.Point(tip.$1, tip.$2),
-        img.Point(tip.$1 - size * math.cos(angle - 0.45), tip.$2 - size * math.sin(angle - 0.45)),
-        img.Point(tip.$1 - size * math.cos(angle + 0.45), tip.$2 - size * math.sin(angle + 0.45)),
-      ],
-      color: color,
-    );
+    // Arrowheads.
+    final (atStart, atEnd) = e.arrowheads;
+    for (final (tipAt, before) in [
+      if (atEnd) (route.last, route[route.length - 2]),
+      if (atStart) (route.first, route[1]),
+    ]) {
+      final (ex, ey) = tipAt;
+      final (bx, by) = before;
+      final angle = math.atan2(ey - by, ex - bx);
+      final size = (14 * scale).clamp(8.0, 18.0);
+      final tip = (canvas.xd(ex), canvas.yd(ey));
+      img.fillPolygon(
+        canvas.image,
+        vertices: [
+          img.Point(tip.$1, tip.$2),
+          img.Point(tip.$1 - size * math.cos(angle - 0.45), tip.$2 - size * math.sin(angle - 0.45)),
+          img.Point(tip.$1 - size * math.cos(angle + 0.45), tip.$2 - size * math.sin(angle + 0.45)),
+        ],
+        color: color,
+      );
+    }
     for (final (px, py) in e.points) {
       img.fillCircle(canvas.image, x: canvas.x(px), y: canvas.y(py), radius: 3, color: color);
     }
@@ -282,7 +280,8 @@ BoardSnapshot renderBoardSnapshot(
         img.fillRect(canvas.image, x1: x1, y1: y1, x2: x2, y2: y2, color: _rgb(_stickyFill[n.color] ?? '#FFF0A3'), radius: 3);
         canvas.paragraph(_ascii([n.text ?? '', if (ids) '[${n.id}]'].join('  ')), x1 + 6, y1 + 5, w - 10, y2 - 4, _rgb('#2A2720'));
       case BoardNodeType.shape:
-        final c = _rgb(boardStrokeColors[n.color] ?? '#6E6A63');
+        final ink = n.stroke ?? n.color;
+        final c = _rgb(boardStrokeColors[ink] ?? (ink != null && ink.startsWith('#') ? ink : '#6E6A63'));
         if (n.shape == 'diamond' || n.shape == 'triangle') {
           final (cx, cy) = ((x1 + x2) / 2, (y1 + y2) / 2);
           final pts = n.shape == 'diamond'
