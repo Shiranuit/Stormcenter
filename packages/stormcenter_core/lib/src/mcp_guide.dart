@@ -301,7 +301,7 @@ const _diagrams = '''
 A whiteboard draws as well as it arranges: processes, decision trees, maps of a system, timelines, schemas of a place. Drawn parts (shapes, text, lines) stand for nothing in the graph; cards and their connectors are the documents and their relations. A diagram usually mixes both: the drawing explains, the cards it points at hold the design.
 
 ## Quickest: Mermaid
-- draw_mermaid turns a Mermaid flowchart (graph TD / LR, with nodes, labelled edges and subgraphs) into shapes, arrows and frames, laid out. Use it for anything that is boxes and arrows: a game loop, a quest flow, a state machine, a decision tree. The source is kept in the new board's notes.
+- draw_mermaid turns a Mermaid flowchart (graph TD / LR, with nodes, labelled edges and subgraphs) into shapes, arrows and frames, laid out. Its shapes follow the same meanings: ([start or end]) an oval, [step] a rect, {decision} a diamond, {{system}} a hexagon. Use it for anything that is boxes and arrows: a game loop, a quest flow, a state machine, a decision tree. The source is kept in the new board's notes.
 
 ## By hand
 - Shapes: rect for a step or a thing, ellipse for a start, an end or an event, diamond (a polygon of 4) for a decision, triangle for a warning or a direction, hexagon for a system or a resource. Size them for their text: at the default size (fontSize 15) a character takes about 8 board units and a line about 20, so a 200x100 rect holds three lines of some 22 characters; a diamond or an ellipse needs about half again as much, since its text sits in its middle. Keep labels short: a step, not a sentence.

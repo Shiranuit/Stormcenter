@@ -28,11 +28,16 @@ flowchart LR
         'A': 'rect',
         'B': 'diamond',
         'C': 'ellipse',
-        'D': 'rect',
+        'D': 'ellipse',
         'E': 'rect',
         'F': 'rect',
         'G': 'rect',
       });
+      expect(c.nodes['D']!.round, isFalse, reason: 'a stadium is an oval, not a circle');
+      final hex = MermaidChart.parse('graph TD\n  H{{Hub}} --> I@{ shape: hex, label: "Store" }');
+      expect([for (final n in hex.nodes.values) n.shape], ['hexagon', 'hexagon']);
+      final drawn = hex.toBoard().nodes.where((n) => n.type == BoardNodeType.shape);
+      expect([for (final n in drawn) (n.shape, n.sides)], [('polygon', 6), ('polygon', 6)]);
       expect(c.nodes['C']!.round, isTrue);
       expect(c.nodes['D']!.text, 'Ask again\nlater');
       expect(c.nodes['E']!.text, 'Archive');
