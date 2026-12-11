@@ -1397,20 +1397,26 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
     ),
     (
       Tool(
-        name: 'fold_answered_questions',
+        name: 'set_board_options',
         description:
-            'Sets whether a whiteboard shows answered questions as cards. '
-            'Folded: an answered question that shaped a decided document with '
-            'a card on the board leaves it (that card stands for it), now and whenever '
-            'one gets answered; the question stays in the project and its Kanban. '
-            'Unfolded: they come back under the decision they shaped, and '
-            'their frames are arranged by connections.',
+            'Sets what a whiteboard leaves out; give only what changes. hide (the search syntax, e.g. '
+            '"status:dropped,parked" or "#archived"; null or "" for none): the cards of the documents it matches '
+            'leave the board, now and whenever a document comes to match, and their gaps close; when one no longer '
+            'matches (or hide changes) its card comes back into the frame that held it, under what it holds, with '
+            'its connectors. The documents stay in the project. fold_answered: an answered question that shaped a '
+            'decided document with a card on the board leaves it (that card stands for it), now and whenever one '
+            'gets answered; false brings them back under the decision they shaped, and their frames are arranged '
+            'by connections.',
         inputSchema: Schema.object(
-          properties: {'board': Schema.string(), 'fold': Schema.bool()},
-          required: ['board', 'fold'],
+          properties: {
+            'board': Schema.string(),
+            'hide': _orNull(Schema.string(), 'Cards to leave out, as a search.'),
+            'fold_answered': Schema.bool(),
+          },
+          required: ['board'],
         ),
       ),
-      _foldAnswered,
+      _boardOptions,
     ),
     (
       Tool(
@@ -2720,6 +2726,10 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
     final id = _string(args, 'id');
     final board = project.readBoard(id);
     final b = StringBuffer('# ${project.require(id).title} [$id]\n');
+    if (board.hide != null || board.hidden.isNotEmpty) {
+      b.writeln('hides ${board.hide == null ? 'nothing now' : '"${board.hide}"'}: ${board.hidden.length} card(s) off the board');
+    }
+    if (board.foldAnswered) b.writeln('answered questions fold into what they shaped');
     if (board.nodes.isEmpty) b.writeln('(empty board)');
     // Only the frames, or only what one frame holds (at any depth).
     final framesOnly = args['frames_only'] == true;
@@ -3024,12 +3034,25 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
     return _text(n == 0 ? 'Nothing to scale.' : 'Scaled $n node(s) by $factor.');
   }
 
-  CallToolResult _foldAnswered(Map<String, Object?> args) {
-    final fold = args['fold'] == true;
-    final n = project.foldAnswered(_string(args, 'board'), fold);
-    return _text(
-      fold ? 'Answered questions fold into what they shaped: $n card(s) left the board.' : 'Answered questions show as cards: $n came back.',
-    );
+  CallToolResult _boardOptions(Map<String, Object?> args) {
+    final board = _string(args, 'board');
+    final out = <String>[];
+    if (args.containsKey('hide')) {
+      final hide = (args['hide'] as String?)?.trim();
+      final n = project.setBoardHide(board, hide);
+      out.add(
+        '${hide == null || hide.isEmpty ? 'Hides nothing' : 'Hides the cards of "$hide"'}: '
+        '${n.hidden} card(s) left the board, ${n.shown} came back.',
+      );
+    }
+    if (args['fold_answered'] is bool) {
+      final fold = args['fold_answered'] as bool;
+      final n = project.foldAnswered(board, fold);
+      out.add(
+        fold ? 'Answered questions fold into what they shaped: $n card(s) left the board.' : 'Answered questions show as cards: $n came back.',
+      );
+    }
+    return _text(out.isEmpty ? 'Nothing to change: give hide or fold_answered.' : out.join('\n'));
   }
 
   CallToolResult _arrangeByLinks(Map<String, Object?> args) {
