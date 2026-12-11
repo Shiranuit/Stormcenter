@@ -12,6 +12,8 @@ const guideTopics = <String, String>{
   'questions': _questions,
   'whiteboards': _whiteboards,
   'kanbans': _kanbans,
+  'planning': _planning,
+  'diagrams': _diagrams,
   'comments': _comments,
   'code': _code,
 };
@@ -26,9 +28,11 @@ Stormcenter guide. Call guide with one of these topics (or "all"):
 - tags: free labels, colours, descriptions.
 - links: inline links, embeds, block anchors, typed relations and what each type means.
 - questions: asking, answering, parking and deciding. The answer lives in the question's own document.
-- whiteboards: cards, frames, connectors and relations, arranging and tidying, pinned comments.
+- whiteboards: cards, frames, groups, connectors and relations, pictures, nested boards, arranging and tidying, pinned comments.
 - kanbans: tied and plain columns, templates, scope.
-- comments: threads, replying, resolving.
+- planning: tracking the work: milestones, priorities, a project Kanban and one per section.
+- diagrams: flowcharts, maps and schemas with shapes, lines, arrows, frames within frames, groups and pictures.
+- comments: threads, replying, resolving, deleting.
 - code: working from a codebase alongside the design.''';
 
 const _brainstorming = '''
@@ -198,9 +202,9 @@ const _whiteboards = '''
 A whiteboard is for thinking spatially: how ideas fit together. It is a view: removing a card removes it from the board, never the document.
 
 ## Nodes
-- artifact: a card showing a document (its title, tags and text), an image, a PDF page, a player, or another board (boards nest, each with its own pan and zoom). Default size 320x220.
+- artifact: a card showing a document (its title, tags and text), an image, a PDF page, a player, a web page, a Kanban, or another board (boards nest, each with its own pan and zoom; show in update_board_nodes sets the region of the nested board its card shows). Default size 320x220. In the app, a nested board, a Kanban or a web page can be used in place on its card.
 - sticky: a short note in colour, for quick thoughts that do not deserve a document yet. Default 180x180.
-- frame: a titled group of nodes, its members (frame_on_board makes one around nodes already placed; read_board lists each frame's members). It is drawn under everything, its title stays readable at any zoom, and it always fits around its members, growing and shrinking as they move or resize; a size or place given to a frame that holds something is replaced by that fit. Moving it moves its members. A node placed or moved into a frame's area joins it, and one moved out of it leaves; frame in place_on_board and update_board_nodes sets it outright. Its colour is the topic most of its cards share unless one is set. An empty frame is 800x600 by default.
+- frame: a titled group of nodes, its members (frame_on_board makes one around nodes already placed; read_board lists each frame's members). Frames nest: frame_on_board given frames makes a frame around them, so a topic frame can hold one subframe per subtopic. It is drawn under everything, its title stays readable at any zoom, and it always fits around its members, growing and shrinking as they move or resize; a size or place given to a frame that holds something is replaced by that fit. Moving it moves its members. A node placed or moved into a frame's area joins it, and one moved out of it leaves; frame in place_on_board and update_board_nodes sets it outright. Its colour is the topic most of its cards share unless one is set. An empty frame is 800x600 by default.
 - group: nodes that share a group id (group in update_board_nodes; read_board shows it) are picked, moved and scaled as one in the app. A group draws nothing and holds no place: a frame shows a cluster, a group keeps a drawing together (a shape with its label, say).
 - text: a free label. Default 240x60. A leading # or ## makes it a heading; other markdown shows as typed.
 - shape: rect, ellipse or polygon (sides 3 to 12, a corner at the top: 3 a triangle, 4 a diamond, for a decision; "triangle" and "diamond" are taken as names too), with optional text, for flow diagrams; its outline solid, dashed or dotted (dash). Default 160x100. A shape does not hold anything: group with a frame, not a rectangle (a rectangle drawn over cards hides their connectors).
@@ -224,7 +228,7 @@ A whiteboard is for thinking spatially: how ideas fit together. It is a view: re
 
 ## Layout
 - Read the board first (read_board) and work with its existing arrangement: place new cards near what they relate to, in free space, never on top of other nodes.
-- view_board draws the board (or the part around some nodes) as a picture, with ids and a grid in board units, without moving the user's view. Look at it before and after rearranging: overlaps, crossing connectors and lopsided frames show there that coordinates hide.
+- view_board draws the board (or the part around some nodes) as a picture, with ids and a grid in board units, pictures included, without moving the user's view. Look at it before and after rearranging: overlaps, crossing connectors and lopsided frames show there that coordinates hide.
 - update_board_nodes resizes cards (w, h), or fits a document card to its text (fit).
 - Leave about 40 to 60 units between cards. Group by theme into frames (frame_on_board), one per cluster.
 - arrange_on_board lays nodes out in an even grid; given a single frame, it lays out what the frame holds and fits the frame around it. tidy_board spreads apart whatever overlaps on the whole board (inside frames first, growing them). Use them instead of computing coordinates by hand. tidy_board keeps the layout: inside a frame, nodes stay in their columns; frames keep their rows.
@@ -232,12 +236,16 @@ A whiteboard is for thinking spatially: how ideas fit together. It is a view: re
 - arrange_by_connections lays a board (or one frame) out by its connectors: a question or note with a single link sits right below what it is about, connected cards end up side by side, frames with many links between them end up near each other, and connectors cross less. It reorders things, so it suits a board that grew messy; tidy_board keeps the layout as it is.
 - Put the source idea at the centre or on the left, the ideas that expand it around or to its right, rival alternatives side by side at the same height, and each question right next to the card it is about.
 - Without x/y, place_on_board lays the new nodes out in rows to the right of the existing content: fine for a quick drop, then frame and arrange them.
+- A document card's height is only known once placed: rather than giving cards coordinates by hand, put them in a frame and let arrange_on_board lay the frame out. Frames grow as they are arranged: read the board again before placing anything beside them.
+- copy_on_board copies nodes, with their frames' contents and the lines among them, on the same board or onto another: a legend, a diagram, a layout to reuse.
 - Without w and h, a document card is sized to its text (estimated): 320 wide and as tall as it needs, or, for a long document, wider (up to 1280) so it is not a tall ribbon. Give w and h only to override that.
 - A card's text is cut off (faded) when it is longer than the card; the user can fit cards to their content in the app, or open them by double-clicking. Keep cards to the point.
 - Keep a board to one topic. For a large topic, nest smaller boards inside a main one.
 
 ## Comments on a board
-- A thread on a document card is that document's thread. A thread can also be pinned to a node (comment with node) or to a point (x, y) on the board.''';
+- A thread on a document card is that document's thread. A thread can also be pinned to a node (comment with node) or to a point (x, y) on the board.
+
+See guide diagrams for drawing with shapes, lines and pictures.''';
 
 const _kanbans = '''
 # Kanbans
@@ -251,7 +259,68 @@ A Kanban is for order: what comes first. Columns left to right, cards top to bot
 - Scope (set_kanban_scope): a folder, a tag and/or a type, so tied columns only pull in matching documents.
 - set_kanban_columns takes titles left to right; end a title with #tie to tie it ("Open #status:open", "P1 #priority:P1"). Existing titles keep their cards; nothing is lost when columns change.
 - place_on_kanban adds or moves a card (column and position); remove_from_kanban takes it off. read_kanban shows the columns and their cards.
-- For questions, answer with answer_question rather than by moving cards: a move doesn't write the answer.''';
+- For questions, answer with answer_question rather than by moving cards: a move doesn't write the answer.
+- A Kanban can sit on a whiteboard as a card (place_on_board with its id), shown live there.
+- See guide planning for tracking a whole project with Kanbans.''';
+
+const _planning = '''
+# Planning: what is left, what comes first, by when
+
+Statuses say where each document stands; fields and Kanbans turn that into a plan. Tracking lives in tied columns, so a board stays right by itself: answering a question or deciding an idea moves its card.
+
+## The pieces
+- Priority: a choice field (define_field priority, on_cards: true), with few options, each described: now / next / later, or P1 / P2 / P3. It applies to the types that are worked on (idea, question, and any task type).
+- Milestone: a choice field whose options are the milestones in order (m1-prototype, m2-vertical-slice...), each described by what it delivers. If the project already has such a field (a phase, a release, a build plan step: list_fields), use it rather than adding a second one.
+- Work that is neither an idea nor a question ("Write the biome catalogue", "Draw the region map") can be a type of its own: define_type task with statuses todo, doing, done (and dropped), each described. Ideas and questions remain the main units: a task is for doing something, not for deciding it.
+- Folders are the sections of the project (Story, Biomes...). Section Kanbans are scoped to them.
+
+## A Kanban per section
+In each section folder, one Kanban scoped to the folder (set_kanban_scope folder) that shows its whole state, columns left to right from undecided to settled, for instance:
+  Open questions #status:open | Leaning #status:leaning | Proposals #status:proposal | Favoured #status:favoured | Decided #status:decided
+and, with tasks: To do #status:todo | Doing #status:doing | Done #status:done.
+- Within a column, the order is the priority: place_on_kanban with position puts the most pressing first. Priority and milestone show on the cards (on_cards).
+- A question that blocks progress is marked priority now and placed at the top of its column.
+- Name it after its section ("Story and magic: tracker") and keep it next to the section's whiteboard.
+
+## The project Kanbans
+At the top of the project, scoped to its root folder, for the macro view:
+- Roadmap: one column per milestone, tied to its value (M1 #milestone:m1, M2 #milestone:m2...). It shows what each milestone still needs, across sections. Cards keep their status badge, so what is still open within a milestone reads at a glance.
+- Priorities: Now #priority:now | Next #priority:next | Later #priority:later: what to work on, across sections.
+- A scope with a type (set_kanban_scope type question) gives a project-wide view of one kind: all the open questions, say.
+- A card shows in only one column per Kanban (the leftmost it matches), and the same document shows on every Kanban whose columns match it: section Kanbans and project Kanbans never need copies.
+
+## Keeping it current
+- Moving a card on a tied column sets the value (a milestone, a priority, a status by its transitions); set_fields does the same from anywhere.
+- When a question is answered or an idea decided, its card moves by itself. Review the "now" column and promote the next items when it empties.
+- A milestone that is reached is a decision about the project: say so in a comment on the roadmap, or in an overview document, rather than deleting its column while cards remain in it.''';
+
+const _diagrams = '''
+# Diagrams
+
+A whiteboard draws as well as it arranges: processes, decision trees, maps of a system, timelines, schemas of a place. Drawn parts (shapes, text, lines) stand for nothing in the graph; cards and their connectors are the documents and their relations. A diagram usually mixes both: the drawing explains, the cards it points at hold the design.
+
+## Quickest: Mermaid
+- draw_mermaid turns a Mermaid flowchart (graph TD / LR, with nodes, labelled edges and subgraphs) into shapes, arrows and frames, laid out. Use it for anything that is boxes and arrows: a game loop, a quest flow, a state machine, a decision tree. The source is kept in the new board's notes.
+
+## By hand
+- Shapes: rect for a step or a thing, ellipse for a start, an end or an event, diamond (a polygon of 4) for a decision, triangle for a warning or a direction, hexagon for a system or a resource. Size them for their text: at the default size (fontSize 15) a character takes about 8 board units and a line about 20, so a 200x100 rect holds three lines of some 22 characters; a diamond or an ellipse needs about half again as much, since its text sits in its middle. Keep labels short: a step, not a sentence.
+- Colour carries meaning, kept to a few: a fill per kind of step, "none" for an outline, dash: dashed for what is optional or uncertain, dotted for what is planned. Say what the colours mean in a legend (a small frame holding a sample of each with a text beside it), once per board.
+- Lines: connect_on_board with line: true and heads (end for an arrow, both, none for a plain line); a label on each branch of a decision (yes / no). Ends can be free points ([x, y]) to point at an area rather than a node. update_board_edges bends a line through points and makes it straight or curved.
+- Text nodes for titles (# Heading) and notes on the drawing.
+- Groups: a shape and the texts or small shapes that belong to it share a group (group in place_on_board or update_board_nodes; a line too, in update_board_edges), so they move and scale as one.
+- Frames for structure: one frame per part of the diagram (a phase of a loop, a region of a map), and frames within frames for parts of parts. A rectangle drawn around things can become a frame (update_board_nodes to_frame).
+
+## Diagrams and documents together
+- Put the cards a diagram is about beside it, in their own frame, and point at them: a line from a step to the card that designs it. When a line between two cards does stand for a relation, update_board_edges relation_type turns it into one (and drawing: true turns a connector back into a drawing).
+- A diagram worth reusing (a legend, a standard loop) is copied with copy_on_board.
+
+## Pictures
+- Images are artifacts: import_file brings in a local picture (png, jpg, gif, webp, bmp), then update_artifact writes in its body what it shows, so it can be searched and reasoned about. read_artifact returns it as an image.
+- Place it on a board as a card (place_on_board with its id), sized to its proportions (w and h), with a text caption grouped with it, in the frame of what it illustrates: a mood picture beside the biome it sets, a sketch beside the mechanic, a reference beside the question it informs.
+- view_board shows pictures as they lie on the board.
+
+## Check the result
+- view_board after drawing: text cut off in a shape, arrows crossing, frames overlapping and nodes that joined the wrong frame show there. Fix them (update_board_nodes w/h, update_board_edges points, tidy_board) before moving on.''';
 
 const _comments = '''
 # Comments
@@ -260,7 +329,8 @@ const _comments = '''
 - Threads hold notes and requests about the content, separate from the content itself: a remark on a document's text lives in a thread on that block, not in the text.
 - list_threads shows the open threads, for one artifact or the whole project (include_resolved for the rest).
 - comment with thread set replies inside an existing thread; without it, it starts a new one.
-- resolve_thread closes a thread: it disappears from the open threads and the badges on cards.
+- resolve_thread closes a thread: it disappears from the open threads and the badges on cards, and stays as history.
+- delete_comment deletes one comment (its id is in list_threads), or a whole thread: for a comment written by mistake or a thread that no longer means anything. A settled discussion is resolved, not deleted.
 - In the app, a comment mentioning @claude starts the app's own agent on that thread; such a thread may already carry its reply.
 - Comments written through these tools are attributed to claude.''';
 

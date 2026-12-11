@@ -19,7 +19,7 @@ import 'template.dart';
 const _instructions = '''
 Stormcenter is a brainstorming tool: folders of markdown documents, whiteboards and Kanbans, typed relations, types, statuses, fields, tags and comments. Changes show live in the Stormcenter app.
 
-The guide tool is the manual: topic "brainstorming" for how ideas are best structured here, plus one topic per structure (model, fields, templates, tags, links, questions, whiteboards, kanbans, comments, code). Read the topics you need before changing the project.
+The guide tool is the manual: topic "brainstorming" for how ideas are best structured here, "planning" for tracking work (milestones, priorities, Kanbans), "diagrams" for drawing, plus one topic per structure (guide with no topic lists them). Read the topics you need before changing the project.
 
 How the project works:
 1. The project is a graph of ideas. An idea already present is extended or linked to, never written twice: a duplicate splits its relations, questions and comments.
@@ -879,6 +879,22 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
     ),
     (
       Tool(
+        name: 'delete_comment',
+        description:
+            'Deletes one comment of a thread (comment: its id, from '
+            'list_threads), or the whole thread when no comment is given. A '
+            'thread goes with its last comment. resolve_thread closes a thread '
+            'and keeps it.',
+        inputSchema: Schema.object(
+          properties: {'thread': Schema.string(), 'comment': Schema.string()},
+          required: ['thread'],
+        ),
+        annotations: ToolAnnotations(destructiveHint: true),
+      ),
+      _deleteComment,
+    ),
+    (
+      Tool(
         name: 'read_kanban',
         description:
             'Columns of a Kanban board (left to right) with their cards in '
@@ -1017,6 +1033,10 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
                   'h': Schema.num(),
                   'frame': Schema.string(
                     description: 'A frame to put it in. Without x/y it goes in a row under what the frame holds.',
+                  ),
+                  'group': Schema.string(
+                    description:
+                        'A group id (any word): nodes sharing it move and scale as one (a shape and its label).',
                   ),
                 },
               ),
@@ -1206,7 +1226,11 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
             'while it is empty. group (any id; null: none) puts nodes in a '
             'group: nodes sharing one are picked, moved and scaled as one in '
             'the app, with nothing drawn around them; a group left with one '
-            'node ends.',
+            'node ends. show sets which part of a nested board its card '
+            'shows: [x, y, w, h] in the units of that board, or null to fit it '
+            'all. to_frame: true turns a rectangle into a frame of the same '
+            'place and size, titled by its text (the new frame ids are in the '
+            'reply).',
         inputSchema: Schema.object(
           properties: {
             'board': Schema.string(),
@@ -1229,6 +1253,11 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
                   'frame': Schema.string(description: 'Frame to put the node in; null takes it out of its frame.'),
                   'group': Schema.string(description: 'Group to put the node in (any id); null takes it out of its group.'),
                   'fit': Schema.bool(description: 'Size a document card to its text.'),
+                  'show': Schema.list(
+                    items: Schema.num(),
+                    description: 'A nested board card: the region [x, y, w, h] of its board it shows; null: all of it.',
+                  ),
+                  'to_frame': Schema.bool(description: 'Turn this rectangle into a frame.'),
                 },
                 required: ['id'],
               ),
@@ -1238,6 +1267,31 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
         ),
       ),
       _updateNodes,
+    ),
+    (
+      Tool(
+        name: 'copy_on_board',
+        description:
+            'Copies nodes of a whiteboard, with what frames among them hold '
+            'and the connectors and lines among them, onto the same board or '
+            'another (to_board): to reuse a diagram, a legend or a layout. '
+            'x, y place the top-left corner of the copy; without them it goes '
+            'below the original, or to the right of what the other board holds. '
+            'Cards show the same documents; a connector keeps its '
+            'relation where that relation is not drawn there yet, else it '
+            'becomes a plain connector. Groups are copied as new groups.',
+        inputSchema: Schema.object(
+          properties: {
+            'board': Schema.string(description: 'The board copied from.'),
+            'nodes': Schema.list(items: Schema.string(), description: 'Node ids.'),
+            'to_board': Schema.string(description: 'The board copied onto; omit for the same one.'),
+            'x': Schema.num(),
+            'y': Schema.num(),
+          },
+          required: ['board', 'nodes'],
+        ),
+      ),
+      _copyOnBoard,
     ),
     (
       Tool(
@@ -1251,7 +1305,14 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
             'dashed or dotted) and width. A drawn line (see connect_on_board) '
             'can also have its ends moved: from/to a node id, or from_at/to_at '
             'an [x, y] point. edge_style sets how the board\'s connectors run '
-            'when they have no style of their own (curved by default). Moving '
+            'when they have no style of their own (curved by default). '
+            'relation_type turns a drawn line between two cards into a '
+            'connector for a relation of that type (the one already joining '
+            'them, if any; its label becomes the note); drawing: true turns a '
+            'connector into a drawn line, its relation deleted unless drawn '
+            'elsewhere on the board. group '
+            '(any id; null: none) puts a drawn line in a group with nodes '
+            '(see update_board_nodes). Moving '
             'both ends of a connector moves its bends along; moving one end '
             'alone drops them. read_board lists connector ids.',
         inputSchema: Schema.object(
@@ -1272,6 +1333,11 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
                   'to': Schema.string(),
                   'from_at': Schema.list(items: Schema.num()),
                   'to_at': Schema.list(items: Schema.num()),
+                  'group': Schema.string(description: 'Group to put the line in; null takes it out.'),
+                  'relation_type': Schema.string(
+                    description: 'Make a drawn line between two cards a relation of this type.',
+                  ),
+                  'drawing': Schema.bool(description: 'Make a connector a drawn line standing for nothing.'),
                 },
                 required: ['id'],
               ),
@@ -1820,7 +1886,7 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
       }
       if (t.pin != null) b.writeln('Pinned on the board: ${project.describePin(t)}');
       for (final c in t.comments) {
-        b.writeln('- ${c.author} (${c.created}): ${c.body}');
+        b.writeln('- ${c.author} (${c.created}) [${c.id}]: ${c.body}');
       }
       b.writeln();
     }
@@ -1912,6 +1978,21 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
       resolved: args['reopen'] != true,
     );
     return _text('Thread ${t.id} ${t.resolved ? 'resolved' : 'reopened'}.');
+  }
+
+  CallToolResult _deleteComment(Map<String, Object?> args) {
+    final thread = _string(args, 'thread');
+    final comment = _optString(args, 'comment');
+    if (comment == null) {
+      project.deleteThread(thread);
+      return _text('Thread $thread deleted.');
+    }
+    project.deleteComment(thread, comment);
+    return _text(
+      project.thread(thread) == null
+          ? 'Comment $comment deleted, and its thread with it (it was the last).'
+          : 'Comment $comment deleted.',
+    );
   }
 
   // --------------------------------------------------------------- boards
@@ -2082,6 +2163,9 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
             fontSize: (s['fontSize'] as num?)?.toDouble(),
             strokeWidth: (s['strokeWidth'] as num?)?.toDouble(),
             dash: s['dash'] as String?,
+            group: s['group'] is String && (s['group'] as String).trim().isNotEmpty
+                ? (s['group'] as String).trim()
+                : null,
             x: (s['x'] as num?)?.toDouble() ?? double.nan,
             y: (s['y'] as num?)?.toDouble() ?? double.nan,
             w: (s['w'] as num?)?.toDouble() ?? fitted?.$1 ?? w,
@@ -2212,24 +2296,64 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
       node.isNotEmpty || at == null ? node : '(${at.$1.round()}, ${at.$2.round()})';
 
   CallToolResult _updateNodes(Map<String, Object?> args) {
+    final board = _string(args, 'board');
     final nodes = [
       for (final n in (args['nodes'] as List? ?? const []).cast<Map>())
         n.cast<String, Object?>(),
     ];
-    project.updateBoardNodes(_string(args, 'board'), nodes);
+    project.updateBoardNodes(board, nodes);
+    final framed = [
+      for (final n in nodes)
+        if (n['to_frame'] == true) n['id'] as String,
+    ];
+    if (framed.isNotEmpty) {
+      final frames = project.shapesToFrames(board, framed);
+      return _text(
+        'Updated ${nodes.length} node(s); now frames: '
+        '${frames.map((f) => '${f.id} "${f.text ?? ''}"').join(', ')}.',
+      );
+    }
     return _text('Updated ${nodes.length} node(s).');
   }
 
+  CallToolResult _copyOnBoard(Map<String, Object?> args) {
+    final added = project.copyOnBoard(
+      _string(args, 'board'),
+      _optStrings(args, 'nodes') ?? const [],
+      toBoard: _optString(args, 'to_board'),
+      x: (args['x'] as num?)?.toDouble(),
+      y: (args['y'] as num?)?.toDouble(),
+    );
+    return _text(
+      'Copied: ${added.nodes.map((n) => '${n.id} @(${n.x.round()}, ${n.y.round()})').join(', ')}'
+      '${added.edges.isEmpty ? '' : '; connectors ${added.edges.map((e) => e.id).join(', ')}'}.',
+    );
+  }
+
   CallToolResult _updateEdges(Map<String, Object?> args) {
+    final board = _string(args, 'board');
+    final notes = <String>[];
+    for (final e in (args['edges'] as List? ?? const []).cast<Map>()) {
+      final id = e['id'] as String?;
+      if (id == null) continue;
+      if (e['drawing'] == true) {
+        project.connectorToLine(board, id);
+        notes.add('$id is now a drawn line');
+      } else if (e['relation_type'] is String) {
+        final made = project.lineToRelation(board, id, type: e['relation_type'] as String);
+        notes.add('$id now stands for relation ${made.relation}');
+      }
+    }
     final edges = [
       for (final e in (args['edges'] as List? ?? const []).cast<Map>())
         {
           for (final MapEntry(:key, :value) in e.cast<String, Object?>().entries)
-            (switch (key) { 'from_at' => 'fromAt', 'to_at' => 'toAt', _ => key }): value,
+            if (key != 'drawing' && key != 'relation_type')
+              (switch (key) { 'from_at' => 'fromAt', 'to_at' => 'toAt', _ => key }): value,
         },
     ];
-    project.updateBoardEdges(_string(args, 'board'), edges, edgeStyle: _optString(args, 'edge_style'));
-    return _text('Updated ${edges.length} connector(s).');
+    project.updateBoardEdges(board, edges, edgeStyle: _optString(args, 'edge_style'));
+    return _text('Updated ${edges.length} connector(s).${notes.isEmpty ? '' : ' ${notes.join('; ')}.'}');
   }
 
   CallToolResult _viewBoard(Map<String, Object?> args) {

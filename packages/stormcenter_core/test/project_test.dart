@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:stormcenter_core/stormcenter_core.dart';
+import 'package:image/image.dart' as img;
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
@@ -1991,8 +1992,70 @@ Intro to places.
         {'id': placed[2].id, 'group': 'g1'},
       ]);
       expect(project.readBoard(board.id).node(placed[2].id)!.group, 'g1');
+      project.updateBoardEdges(board.id, [
+        {'id': line.id, 'group': 'g1'},
+      ]);
+      expect(project.readBoard(board.id).edges.firstWhere((e) => e.id == line.id).group, 'g1');
       project.removeFromBoard(board.id, [placed[0].id]);
       expect(project.readBoard(board.id).node(placed[2].id)!.group, isNull);
+    });
+
+    test('copying nodes onto a board brings their frame contents and lines along', () {
+      final from = project.createArtifact(title: 'Diagram', kind: ArtifactKind.board);
+      final to = project.createArtifact(title: 'Other', kind: ArtifactKind.board);
+      final placed = project.placeOnBoard(from.id, [
+        BoardNode(id: '', type: BoardNodeType.shape, x: 100, y: 100, w: 160, h: 100),
+        BoardNode(id: '', type: BoardNodeType.shape, x: 400, y: 100, w: 160, h: 100),
+        BoardNode(id: '', type: BoardNodeType.sticky, x: 2000, y: 2000),
+      ]);
+      project.connectOnBoard(from.id, placed[0].id, placed[1].id);
+      final frame = project.frameNodes(from.id, [placed[0].id, placed[1].id], title: 'Loop');
+
+      // Onto the same board: below the original, frame and line included.
+      final below = project.copyOnBoard(from.id, [frame.id]);
+      expect(below.nodes, hasLength(3));
+      expect(below.edges, hasLength(1));
+      final copiedFrame = below.nodes.firstWhere((n) => n.type == BoardNodeType.frame);
+      expect(copiedFrame.members, hasLength(2));
+      expect(copiedFrame.y, greaterThan(frame.y + frame.h));
+
+      // Onto another board, at a given place.
+      final there = project.copyOnBoard(from.id, [placed[0].id, placed[1].id], toBoard: to.id, x: 0, y: 0);
+      expect([for (final n in there.nodes) (n.x, n.y)], [(0.0, 0.0), (300.0, 0.0)]);
+      expect(project.readBoard(to.id).edges, hasLength(1));
+      expect(() => project.copyOnBoard(from.id, ['nope']), throwsA(isA<ProjectException>()));
+    });
+
+    test('a nested board card shows the region asked for', () {
+      final outer = project.createArtifact(title: 'Outer', kind: ArtifactKind.board);
+      final inner = project.createArtifact(title: 'Inner', kind: ArtifactKind.board);
+      final card = project.placeOnBoard(outer.id, [
+        BoardNode(id: '', type: BoardNodeType.artifact, artifact: inner.id, x: 0, y: 0, w: 400, h: 344),
+      ]).single;
+      project.updateBoardNodes(outer.id, [
+        {
+          'id': card.id,
+          'show': [1000, 1000, 800, 600],
+        },
+      ]);
+      final view = project.readBoard(outer.id).node(card.id)!.view!;
+      // 400 wide and 300 tall below the header: half size, centred.
+      expect(view.zoom, 0.5);
+      expect((view.x, view.y), (400 / 2 - 1400 * 0.5, 300 / 2 - 1300 * 0.5));
+      project.updateBoardNodes(outer.id, [
+        {'id': card.id, 'show': null},
+      ]);
+      expect(project.readBoard(outer.id).node(card.id)!.view, isNull);
+      final sticky = project.placeOnBoard(outer.id, [BoardNode(id: '', type: BoardNodeType.sticky)]).single;
+      expect(
+        () => project.updateBoardNodes(outer.id, [
+          {
+            'id': sticky.id,
+            'show': [0, 0, 10, 10],
+          },
+        ]),
+        throwsA(isA<ProjectException>()),
+      );
     });
 
     test('routes stop at the outline of a shape, not the box around it', () {
@@ -2038,6 +2101,23 @@ Intro to places.
       expect(all.right, greaterThan(800));
       final one = renderBoardSnapshot(project, board.id, around: [ids[1]], width: 400);
       expect(one.left, greaterThan(400), reason: 'only the part around B');
+    });
+
+    test('a snapshot shows the pictures on the board', () {
+      final red = img.Image(width: 40, height: 30)..clear(img.ColorRgb8(220, 20, 20));
+      final picture = project.importBytes(img.encodePng(red), extension: 'png', title: 'Red');
+      final b = project.createArtifact(title: 'Pictures', kind: ArtifactKind.board);
+      project.placeOnBoard(b.id, [
+        BoardNode(id: '', type: BoardNodeType.artifact, artifact: picture.id, x: 0, y: 0, w: 400, h: 300),
+      ]);
+      final shot = renderBoardSnapshot(project, b.id, width: 400, ids: false);
+      final decoded = img.decodePng(shot.png)!;
+      // The middle of the card, well below its title.
+      final px = decoded.getPixel(
+        ((200 - shot.left) * shot.scale).round(),
+        ((220 - shot.top) * shot.scale).round(),
+      );
+      expect((px.r, px.g, px.b), (220, 20, 20));
     });
   });
 }

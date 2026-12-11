@@ -1,7 +1,9 @@
+import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:image/image.dart' as img;
+import 'package:path/path.dart' as p;
 
 import 'board.dart';
 import 'connector_route.dart';
@@ -273,6 +275,9 @@ BoardSnapshot renderBoardSnapshot(
         if (about.isNotEmpty && y + 14 <= y2 - 4) {
           y = canvas.paragraph(_ascii(about), x1 + 9, y, w - 14, y2 - 4, _rgb('#8A8275'));
         }
+        if (a != null && a.kind == ArtifactKind.image && y + 12 <= y2 - 3) {
+          _drawPicture(canvas.image, project, a, x1 + 1, y + 2, x2 - 1, y2 - 1);
+        }
         if (a != null && a.kind == ArtifactKind.document && scale >= 0.35 && y + 16 <= y2 - 4) {
           canvas.paragraph(_ascii(_plain(project, a.body)), x1 + 9, y + 3, w - 14, y2 - 4, _rgb('#55504A'));
         }
@@ -457,4 +462,34 @@ class _Canvas {
     }
     return y;
   }
+}
+
+/// Draws picture [a] over the box from ([x1], [y1]) to ([x2], [y2]),
+/// covering it as the app does; nothing when it can't be read.
+void _drawPicture(img.Image canvas, Project project, Artifact a, int x1, int y1, int x2, int y2) {
+  final w = x2 - x1, h = y2 - y1;
+  if (a.file == null || w < 4 || h < 4) return;
+  final img.Image? picture;
+  try {
+    final file = File(p.join(project.root, a.file!));
+    picture = file.existsSync() ? img.decodeImage(file.readAsBytesSync()) : null;
+  } on Object {
+    return;
+  }
+  if (picture == null) return;
+  final cover = math.max(w / picture.width, h / picture.height);
+  final scaled = img.copyResize(
+    picture,
+    width: math.max(w, (picture.width * cover).round()),
+    height: math.max(h, (picture.height * cover).round()),
+    interpolation: img.Interpolation.average,
+  );
+  final cropped = img.copyCrop(
+    scaled,
+    x: (scaled.width - w) ~/ 2,
+    y: (scaled.height - h) ~/ 2,
+    width: w,
+    height: h,
+  );
+  img.compositeImage(canvas, cropped, dstX: x1, dstY: y1);
 }
