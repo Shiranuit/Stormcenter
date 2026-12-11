@@ -970,7 +970,10 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
                   'artifact': Schema.string(),
                   'text': Schema.string(),
                   'shape': Schema.string(),
-                  'color': Schema.string(),
+                  'color': Schema.string(description: 'Fill; "none" draws a shape as an outline only.'),
+                  'stroke': Schema.string(description: "A shape's outline or a text's colour."),
+                  'fontSize': Schema.num(),
+                  'strokeWidth': Schema.num(),
                   'x': Schema.num(),
                   'y': Schema.num(),
                   'w': Schema.num(),
@@ -998,7 +1001,11 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
             'otherwise one is created (type "related" unless given), unless '
             'as_relation is false. A relation is drawn once per board. To draw '
             'every relation between the cards already placed, use '
-            'draw_relations.',
+            'draw_relations. line: true draws a line instead, as the Line and '
+            'Arrow tools do (for diagrams: between shapes, or to and from '
+            'free points given as from_at/to_at [x, y]); it stands for no '
+            'relation, and heads says where its arrowheads are (none, end, '
+            'start or both; end by default).',
         inputSchema: Schema.object(
           properties: {
             'board': Schema.string(),
@@ -1007,6 +1014,10 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
             'label': Schema.string(),
             'relation_type': Schema.string(),
             'as_relation': Schema.bool(),
+            'line': Schema.bool(),
+            'heads': Schema.string(),
+            'from_at': Schema.list(items: Schema.num()),
+            'to_at': Schema.list(items: Schema.num()),
             'connections': Schema.list(
               description: 'Several connectors at once, each with the same fields.',
               items: Schema.object(
@@ -1016,8 +1027,11 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
                   'label': Schema.string(),
                   'relation_type': Schema.string(),
                   'as_relation': Schema.bool(),
+                  'line': Schema.bool(),
+                  'heads': Schema.string(),
+                  'from_at': Schema.list(items: Schema.num()),
+                  'to_at': Schema.list(items: Schema.num()),
                 },
-                required: ['from', 'to'],
               ),
             ),
           },
@@ -1165,7 +1179,10 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
                   'w': Schema.num(),
                   'h': Schema.num(),
                   'text': Schema.string(),
-                  'color': Schema.string(),
+                  'color': Schema.string(description: 'Fill; "none" draws a shape as an outline only; null: the usual.'),
+                  'stroke': Schema.string(description: "A shape's outline or a text's colour; null: the usual."),
+                  'fontSize': Schema.num(description: 'Size of the words, in board units; null: the usual.'),
+                  'strokeWidth': Schema.num(description: "A shape's outline thickness; null: the usual."),
                   'shape': Schema.string(),
                   'frame': Schema.string(description: 'Frame to put the node in; null takes it out of its frame.'),
                   'fit': Schema.bool(description: 'Size a document card to its text.'),
@@ -1186,8 +1203,11 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
             'Changes how connectors look: label, color (yellow, orange, pink, '
             'purple, blue, green, gray or #rrggbb; empty: back to its relation '
             'type\'s colour), style (straight or curved; empty: the board\'s), '
-            'and points, the [x, y] board positions it bends through, in order '
-            '(empty: none). edge_style sets how the board\'s connectors run '
+            'points, the [x, y] board positions it bends through, in order '
+            '(empty: none), heads (none, end, start or both), dash (solid, '
+            'dashed or dotted) and width. A drawn line (see connect_on_board) '
+            'can also have its ends moved: from/to a node id, or from_at/to_at '
+            'an [x, y] point. edge_style sets how the board\'s connectors run '
             'when they have no style of their own (curved by default). Moving '
             'both ends of a connector moves its bends along; moving one end '
             'alone drops them. read_board lists connector ids.',
@@ -1202,6 +1222,13 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
                   'color': Schema.string(),
                   'style': Schema.string(),
                   'points': Schema.list(items: Schema.list(items: Schema.num())),
+                  'heads': Schema.string(),
+                  'dash': Schema.string(),
+                  'width': Schema.num(),
+                  'from': Schema.string(),
+                  'to': Schema.string(),
+                  'from_at': Schema.list(items: Schema.num()),
+                  'to_at': Schema.list(items: Schema.num()),
                 },
                 required: ['id'],
               ),
@@ -1912,6 +1939,9 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
       b.writeln(
         '- ${n.id} ${n.type.name} $where: $what'
         '${n.color == null ? '' : ' colour ${n.color}'}'
+        '${n.stroke == null ? '' : ' stroke ${n.stroke}'}'
+        '${n.strokeWidth == null ? '' : ' strokeWidth ${n.strokeWidth}'}'
+        '${n.fontSize == null ? '' : ' fontSize ${n.fontSize}'}'
         '${pins == 0 ? '' : ' ($pins comment thread${pins == 1 ? '' : 's'})'}',
       );
     }
@@ -1925,8 +1955,11 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
     }
     for (final e in board.edges) {
       b.writeln(
-        '- ${e.id}: ${e.from} -> ${e.to}'
+        '- ${e.id}: ${e.isLine ? 'line ' : ''}${_end(e.from, e.fromAt)} -> ${_end(e.to, e.toAt)}'
         '${e.label == null ? '' : ' "${e.label}"'}'
+        '${e.heads == null ? '' : ' heads ${e.heads}'}'
+        '${e.dash == null ? '' : ' ${e.dash}'}'
+        '${e.width == null ? '' : ' width ${e.width}'}'
         '${e.relation == null ? '' : ' (relation ${e.relation})'}'
         '${e.color == null ? '' : ' colour ${e.color}'}'
         '${e.style == null ? '' : ' ${e.style}'}'
@@ -1970,6 +2003,9 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
                 ? (s['shape'] as String? ?? 'rect')
                 : null,
             color: s['color'] as String?,
+            stroke: s['stroke'] as String?,
+            fontSize: (s['fontSize'] as num?)?.toDouble(),
+            strokeWidth: (s['strokeWidth'] as num?)?.toDouble(),
             x: (s['x'] as num?)?.toDouble() ?? double.nan,
             y: (s['y'] as num?)?.toDouble() ?? double.nan,
             w: (s['w'] as num?)?.toDouble() ?? fitted?.$1 ?? w,
@@ -1996,7 +2032,7 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
   CallToolResult _connect(Map<String, Object?> args) {
     final board = _string(args, 'board');
     final specs = [
-      if (args['from'] != null || args['to'] != null) args,
+      if (args['from'] != null || args['to'] != null || args['from_at'] != null || args['to_at'] != null) args,
       for (final c in (args['connections'] as List? ?? const []).cast<Map>())
         c.cast<String, Object?>(),
     ];
@@ -2006,6 +2042,21 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
     final lines = [
       for (final c in specs)
         () {
+          if (c['line'] == true) {
+            BoardPoint? point(Object? v) => v is List && v.length == 2 && v[0] is num && v[1] is num
+                ? ((v[0] as num).toDouble(), (v[1] as num).toDouble())
+                : null;
+            final e = project.drawLine(
+              board,
+              from: _optString(c, 'from'),
+              fromAt: point(c['from_at']),
+              to: _optString(c, 'to'),
+              toAt: point(c['to_at']),
+              heads: _optString(c, 'heads') ?? 'end',
+              label: _optString(c, 'label'),
+            );
+            return 'Line ${e.id} ${_end(e.from, e.fromAt)} -> ${_end(e.to, e.toAt)}';
+          }
           final e = project.connectOnBoard(
             board,
             _string(c, 'from'),
@@ -2080,6 +2131,10 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
     return _text('Changed the tags of $n of ${ids.length} artifact(s).');
   }
 
+  /// A connector's end as read_board lists it: a node id, or a free point.
+  static String _end(String node, BoardPoint? at) =>
+      node.isNotEmpty || at == null ? node : '(${at.$1.round()}, ${at.$2.round()})';
+
   CallToolResult _updateNodes(Map<String, Object?> args) {
     final nodes = [
       for (final n in (args['nodes'] as List? ?? const []).cast<Map>())
@@ -2092,7 +2147,10 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
   CallToolResult _updateEdges(Map<String, Object?> args) {
     final edges = [
       for (final e in (args['edges'] as List? ?? const []).cast<Map>())
-        e.cast<String, Object?>(),
+        {
+          for (final MapEntry(:key, :value) in e.cast<String, Object?>().entries)
+            (switch (key) { 'from_at' => 'fromAt', 'to_at' => 'toAt', _ => key }): value,
+        },
     ];
     project.updateBoardEdges(_string(args, 'board'), edges, edgeStyle: _optString(args, 'edge_style'));
     return _text('Updated ${edges.length} connector(s).');

@@ -11,13 +11,14 @@ import '../comments_panel.dart';
 import '../dialogs.dart';
 import '../style.dart';
 import '../document/document_view.dart';
+import 'board_inspector.dart';
 import 'board_nodes.dart';
 import 'board_painters.dart';
 import '../toast.dart';
 
-enum BoardTool { select, note, frame, sticky, text, rect, ellipse, diamond, triangle }
+enum BoardTool { select, note, frame, sticky, text, rect, ellipse, diamond, triangle, line, arrow }
 
-enum _Drag { none, pan, move, resize, connect, marquee, frame, bend, shape }
+enum _Drag { none, pan, move, resize, connect, marquee, frame, bend, shape, line, lineEnd, lineMove }
 
 const _minZoom = 0.03;
 
@@ -97,8 +98,27 @@ class BoardCanvasState extends State<BoardCanvas> {
   Offset? _marqueeStart;
   Rect? _marquee;
 
+  /// What was selected before a selection box started (Shift adds to it).
+  Set<String> _marqueeBase = {};
+
   /// The shape being drawn with a shape tool, on screen.
   Rect? _drawnShape;
+
+  /// A line being drawn with the Line or Arrow tool: the node it starts on
+  /// (or none), where it starts (world), the cursor (screen) and the node
+  /// under it.
+  String? _lineFrom;
+  Offset _lineFromAt = Offset.zero;
+  Offset? _lineCursor;
+  String? _lineTarget;
+
+  /// The end of the selected line being dragged: its start, or its end.
+  bool _lineEndIsStart = false;
+
+  /// A free line being moved: its ends and bends before the move (world).
+  BoardPoint? _lineOriginFrom;
+  BoardPoint? _lineOriginTo;
+  List<BoardPoint> _lineOriginPoints = const [];
 
   String? _editing;
   String? _focusedNested;
@@ -373,21 +393,30 @@ class BoardCanvasState extends State<BoardCanvas> {
 
     return [
       for (final e in board.edges)
-        if (board.node(e.from) case final from?)
-          if (board.node(e.to) case final to?)
-            for (final route in [_route(from, to, e, board)])
-              EdgeGeometry(
-                id: e.id,
-                route: route,
-                labelAt: e.id == _selectedEdge || focus.contains(e.from) || focus.contains(e.to) ? clear(route) : null,
-                color: hexColor(connectorColor(_ws.project, e)),
-                label: e.label ?? (e.relation == null ? null : _ws.project.relation(e.relation!)?.type),
-                isRelation: e.relation != null,
-                selected: e.id == _selectedEdge,
-                faded: e.id != _selectedEdge && faded(e),
-                highlighted: focus.contains(e.from) || focus.contains(e.to),
-              ),
+        if (_screenRoute(e, board) case final route?)
+          EdgeGeometry(
+            id: e.id,
+            route: route,
+            labelAt: e.id == _selectedEdge || focus.contains(e.from) || focus.contains(e.to) ? clear(route) : null,
+            color: hexColor(connectorColor(_ws.project, e)),
+            label: e.label ?? (e.relation == null ? null : _ws.project.relation(e.relation!)?.type),
+            isRelation: e.relation != null,
+            selected: e.id == _selectedEdge,
+            faded: e.id != _selectedEdge && faded(e),
+            highlighted: focus.contains(e.from) || focus.contains(e.to),
+            dash: e.dash ?? (e.isLine ? 'solid' : null),
+            heads: e.arrowheads,
+            lineWidth: e.width,
+          ),
     ];
+  }
+
+  /// The way connector [e] runs on screen, free ends and all; null when
+  /// an end is gone.
+  List<Offset>? _screenRoute(BoardEdge e, Board board) {
+    final route = board.routeOf(e);
+    if (route == null || route.length < 2) return null;
+    return [for (final (x, y) in route) Offset(x * _zoom + _pan.dx, y * _zoom + _pan.dy)];
   }
 
   /// The way connector [e] (or a bundle, without one) runs from [a] to
@@ -625,6 +654,9 @@ class BoardCanvasState extends State<BoardCanvas> {
           ..h = from.h
           ..text = from.text
           ..color = from.color
+          ..stroke = from.stroke
+          ..fontSize = from.fontSize
+          ..strokeWidth = from.strokeWidth
           ..shape = from.shape
           ..view = _pendingViews.remove(id) ?? to.view;
       }
@@ -636,7 +668,18 @@ class BoardCanvasState extends State<BoardCanvas> {
             ..label = from.label
             ..color = from.color
             ..style = from.style
+            ..heads = from.heads
+            ..dash = from.dash
+            ..width = from.width
             ..points = [...from.points];
+          // A drawn line's ends move; a connector's stay on its cards.
+          if (to.isLine) {
+            to
+              ..from = from.from
+              ..fromAt = from.fromAt
+              ..to = from.to
+              ..toAt = from.toAt;
+          }
         }
       }
       disk.regroup(regroup, frames: frames);
@@ -966,10 +1009,13 @@ class BoardCanvasState extends State<BoardCanvas> {
     }
     live.text = text;
     // A text's box ends where its words do.
-    if (live.type == BoardNodeType.text) {
-      live.h = math.max(24, boardTextHeight(live, DefaultTextStyle.of(context).style) + 4).ceilToDouble();
-    }
+    if (live.type == BoardNodeType.text) fitTextNode(live);
     _save(nodes: [live.id], label: 'Edit text');
+  }
+
+  /// Makes text node [n]'s box as tall as its words.
+  void fitTextNode(BoardNode n) {
+    n.h = math.max(24, boardTextHeight(n, DefaultTextStyle.of(context).style) + 4).ceilToDouble();
   }
 
   void _activate(BoardNode node) {
@@ -1346,7 +1392,9 @@ class BoardCanvasState extends State<BoardCanvas> {
     _dragMoved = false;
 
     _secondary = e.buttons & kSecondaryMouseButton != 0;
-    if (e.buttons & (kMiddleMouseButton | kSecondaryMouseButton) != 0) {
+    // The middle or right button pans, as does the left with Space held.
+    if (e.buttons & (kMiddleMouseButton | kSecondaryMouseButton) != 0 ||
+        HardwareKeyboard.instance.isLogicalKeyPressed(LogicalKeyboardKey.space)) {
       _drag = _Drag.pan;
       return;
     }
@@ -1356,6 +1404,18 @@ class BoardCanvasState extends State<BoardCanvas> {
       _drag = _Drag.frame;
       _marqueeStart = local;
       setState(() => _marquee = Rect.fromPoints(local, local));
+      return;
+    }
+    // The Line and Arrow tools draw from where the drag starts (on a node,
+    // or a free point) to where it ends.
+    if (_tool == BoardTool.line || _tool == BoardTool.arrow) {
+      _drag = _Drag.line;
+      setState(() {
+        _lineFrom = _hitNode(world)?.id;
+        _lineFromAt = world;
+        _lineCursor = local;
+        _lineTarget = null;
+      });
       return;
     }
     // A shape tool draws the shape as big as the drag.
@@ -1373,6 +1433,16 @@ class BoardCanvasState extends State<BoardCanvas> {
     if (_selectedEdge case final id?) {
       final edge = board.edges.where((e) => e.id == id).firstOrNull;
       final (bends, adds) = _bendHandles();
+      // A drawn line's ends can be dragged to another node or anywhere.
+      if (edge != null && edge.isLine) {
+        final ends = _lineEnds(edge, board);
+        for (final (i, end) in ends.indexed) {
+          if ((end - local).distance > 9) continue;
+          _drag = _Drag.lineEnd;
+          _lineEndIsStart = i == 0;
+          return;
+        }
+      }
       if (edge != null) {
         for (var i = 0; i < bends.length; i++) {
           if ((bends[i] - local).distance > 9) continue;
@@ -1464,7 +1534,17 @@ class BoardCanvasState extends State<BoardCanvas> {
         _selected.clear();
         _selectedEdge = edge.id;
       });
-      if (isDouble) _editEdgeLabel(edge);
+      if (isDouble) {
+        _editEdgeLabel(edge);
+      } else if (edge.isLine && (edge.from.isEmpty || edge.to.isEmpty)) {
+        // A line with a free end moves when dragged (its free ends and
+        // bends; an end on a node stays on it).
+        _drag = _Drag.lineMove;
+        _dragStart = world;
+        _lineOriginFrom = edge.fromAt;
+        _lineOriginTo = edge.toAt;
+        _lineOriginPoints = [...edge.points];
+      }
       widget.onStateChanged?.call();
       return;
     }
@@ -1474,18 +1554,22 @@ class BoardCanvasState extends State<BoardCanvas> {
       _createWithTool(world);
       return;
     }
+    // On the background, a drag selects what it is drawn around (with
+    // Shift, adding to the selection); a read-only board just pans.
+    final adding = HardwareKeyboard.instance.isShiftPressed;
     setState(() {
-      _selected.clear();
+      if (!adding) _selected.clear();
       _selectedEdge = null;
     });
     widget.onStateChanged?.call();
-    if (HardwareKeyboard.instance.isShiftPressed) {
-      _drag = _Drag.marquee;
-      _marqueeStart = local;
-      _marquee = Rect.fromPoints(local, local);
-    } else {
+    if (!widget.interactive) {
       _drag = _Drag.pan;
+      return;
     }
+    _drag = _Drag.marquee;
+    _marqueeBase = {..._selected};
+    _marqueeStart = local;
+    _marquee = Rect.fromPoints(local, local);
   }
 
   void _onPointerMove(PointerMoveEvent e) {
@@ -1548,12 +1632,47 @@ class BoardCanvasState extends State<BoardCanvas> {
         setState(() => _marquee = Rect.fromPoints(_marqueeStart!, e.localPosition));
       case _Drag.shape:
         setState(() => _drawnShape = _shapeRect(_marqueeStart!, e.localPosition));
+      case _Drag.line:
+        setState(() {
+          _lineCursor = e.localPosition;
+          _lineTarget = _hitNode(world, except: _lineFrom)?.id;
+        });
+      case _Drag.lineEnd:
+        final edge = board.edges.where((x) => x.id == _selectedEdge).firstOrNull;
+        if (edge == null) return;
+        _dragMoved = true;
+        final other = _lineEndIsStart ? edge.to : edge.from;
+        final target = _hitNode(world, except: other.isEmpty ? null : other)?.id;
+        final at = (world.dx.roundToDouble(), world.dy.roundToDouble());
+        setState(() {
+          if (_lineEndIsStart) {
+            edge
+              ..from = target ?? ''
+              ..fromAt = target == null ? at : null;
+          } else {
+            edge
+              ..to = target ?? ''
+              ..toAt = target == null ? at : null;
+          }
+        });
+      case _Drag.lineMove:
+        final edge = board.edges.where((x) => x.id == _selectedEdge).firstOrNull;
+        if (edge == null) return;
+        _dragMoved = true;
+        final d = world - _dragStart;
+        BoardPoint shift(BoardPoint p) => ((p.$1 + d.dx).roundToDouble(), (p.$2 + d.dy).roundToDouble());
+        setState(() {
+          if (edge.from.isEmpty && _lineOriginFrom != null) edge.fromAt = shift(_lineOriginFrom!);
+          if (edge.to.isEmpty && _lineOriginTo != null) edge.toAt = shift(_lineOriginTo!);
+          edge.points = [for (final p in _lineOriginPoints) shift(p)];
+        });
       case _Drag.marquee:
         final rect = Rect.fromPoints(_marqueeStart!, e.localPosition);
         setState(() {
           _marquee = rect;
           _selected
             ..clear()
+            ..addAll(_marqueeBase)
             ..addAll([
               for (final n in board.nodes)
                 if (!_tileOf.containsKey(n.id) &&
@@ -1615,12 +1734,71 @@ class BoardCanvasState extends State<BoardCanvas> {
         final drawn = _drawnShape;
         setState(() => _drawnShape = null);
         if (drawn != null) _drawShape(drawn);
+      case _Drag.line:
+        _finishLine();
+      case _Drag.lineEnd || _Drag.lineMove:
+        if (_dragMoved && _selectedEdge != null) {
+          _save(edges: [_selectedEdge!], label: drag == _Drag.lineEnd ? 'Move line end' : 'Move line');
+        }
       case _Drag.none:
         break;
     }
   }
 
   static const _shapeTools = {BoardTool.rect, BoardTool.ellipse, BoardTool.diamond, BoardTool.triangle};
+
+  /// Where the line being drawn starts, on screen: the middle of its node,
+  /// or its free point.
+  Offset? _lineStart() {
+    if (_drag != _Drag.line) return null;
+    final from = _lineFrom == null ? null : _board?.node(_lineFrom!);
+    return from != null ? _screenRect(from).center : _lineFromAt * _zoom + _pan;
+  }
+
+  /// The two ends of drawn line [e] on screen (none when it isn't drawn).
+  List<Offset> _lineEnds(BoardEdge e, Board board) {
+    final route = _screenRoute(e, board);
+    return route == null ? const [] : [route.first, route.last];
+  }
+
+  /// Adds the line the Line or Arrow tool drew, selected; the Arrow tool's
+  /// has an arrowhead at its end. A click (no drag, no target) draws
+  /// nothing: the tool stays, and says how it works.
+  void _finishLine() {
+    final cursor = _lineCursor;
+    final from = _lineFrom, to = _lineTarget, fromAt = _lineFromAt;
+    setState(() {
+      _lineCursor = null;
+      _lineTarget = null;
+      _lineFrom = null;
+    });
+    if (cursor == null) return;
+    if (to == null && (cursor - (_lineFromAt * _zoom + _pan)).distance < 8) {
+      showToast(context, 'Drag to draw the line, from a shape or card to another, or anywhere');
+      return;
+    }
+    final arrow = _tool == BoardTool.arrow;
+    tool = BoardTool.select;
+    final end = _toWorld(cursor);
+    BoardPoint point(Offset o) => (o.dx.roundToDouble(), o.dy.roundToDouble());
+    final edge = _ws.mutate(
+      label: arrow ? 'Draw arrow' : 'Draw line',
+      (p) => p.drawLine(
+        widget.boardId,
+        from: from,
+        fromAt: from == null ? point(fromAt) : null,
+        to: to,
+        toAt: to == null ? point(end) : null,
+        heads: arrow ? 'end' : 'none',
+      ),
+    );
+    if (edge == null) return;
+    setState(() {
+      _selected.clear();
+      _selectedEdge = edge.id;
+    });
+    widget.onStateChanged?.call();
+  }
 
   /// The rectangle a shape drag from [from] to [to] draws; with Shift, a
   /// square (a circle, an even diamond or triangle).
@@ -1918,11 +2096,17 @@ class BoardCanvasState extends State<BoardCanvas> {
                         ? null
                         : _screenRect(single),
                     marquee: _marquee,
-                    connectFrom: _connectFrom == null || board.node(_connectFrom!) == null
-                        ? null
-                        : _screenRect(board.node(_connectFrom!)!).center,
-                    connectTo: _connectTo,
-                    connectTarget: _dropFrame != null && board.node(_dropFrame!) != null
+                    connectFrom:
+                        _lineStart() ??
+                        (_connectFrom == null || board.node(_connectFrom!) == null
+                            ? null
+                            : _screenRect(board.node(_connectFrom!)!).center),
+                    connectTo: _drag == _Drag.line ? _lineCursor : _connectTo,
+                    connectTarget: _drag == _Drag.line
+                        ? (_lineTarget == null || board.node(_lineTarget!) == null
+                              ? null
+                              : _screenRect(board.node(_lineTarget!)!))
+                        : _dropFrame != null && board.node(_dropFrame!) != null
                         ? _screenRect(board.node(_dropFrame!)!)
                         : _connectTarget == null || board.node(_connectTarget!) == null
                         ? null
@@ -1931,6 +2115,10 @@ class BoardCanvasState extends State<BoardCanvas> {
                     surface: scheme.surface,
                     bends: _bendHandles().$1,
                     addBends: _bendHandles().$2,
+                    ends: switch (_selectedEdge == null ? null : board.edges.where((e) => e.id == _selectedEdge).firstOrNull) {
+                      final e? when e.isLine && widget.interactive => _lineEnds(e, board),
+                      _ => const [],
+                    },
                   ),
                 ),
               ),
@@ -1998,6 +2186,7 @@ class BoardCanvasState extends State<BoardCanvas> {
                   ),
                 if (widget.depth == 0) ..._pins(board, scheme),
                 ..._selectionBar(scheme),
+                ?_inspector(),
                 if (widget.depth > 0) Positioned(right: 8, top: 8, child: _NestedBadge(onExit: widget.onExit)),
               ],
             ),
@@ -2022,6 +2211,7 @@ class BoardCanvasState extends State<BoardCanvas> {
       n.text,
       n.color,
       n.shape,
+      (n.stroke, n.fontSize, n.strokeWidth),
       key0,
       _editing == n.id,
       _focusedNested == n.id,
@@ -2042,9 +2232,9 @@ class BoardCanvasState extends State<BoardCanvas> {
           enabled: _editing != n.id && _focusedNested != n.id && !handles,
           child: BoardNodeView(
             node: n,
-            detail: key.$7,
-            readable: key.$12,
-            frameTint: key.$13,
+            detail: key.$8,
+            readable: key.$13,
+            frameTint: key.$14,
             depth: widget.depth,
             ancestors: ancestors,
             editing: _editing == n.id,
@@ -2074,6 +2264,86 @@ class BoardCanvasState extends State<BoardCanvas> {
       _editing == null &&
       ws.project.artifact(n.artifact ?? '')?.kind == ArtifactKind.document;
 
+  /// The inspector for what is selected, docked under the tool palette.
+  Widget? _inspector() {
+    final board = _board;
+    if (board == null || !widget.interactive || widget.depth > 0 || _editing != null) return null;
+    final edge = _selectedEdge == null ? null : board.edges.where((e) => e.id == _selectedEdge).firstOrNull;
+    final nodes = [
+      for (final n in board.nodes)
+        if (_selected.contains(n.id)) n,
+    ];
+    if (edge == null && nodes.isEmpty) return null;
+    return Positioned(
+      left: 12,
+      top: 62,
+      bottom: 48,
+      child: Align(
+        alignment: Alignment.topLeft,
+        child: BoardInspector(
+          nodes: nodes,
+          edge: edge,
+          board: board,
+          project: _ws.project,
+          open: _ws.inspectorOpen,
+          onOpen: (open) => _ws.inspectorOpen = open,
+          onChange: (label, change) {
+            setState(() {
+              change();
+              // A text's box follows the size of its words.
+              for (final n in nodes) {
+                if (n.type == BoardNodeType.text) fitTextNode(n);
+              }
+            });
+            _save(nodes: [for (final n in nodes) n.id], edges: [?edge?.id], label: label);
+          },
+          onEdgeAction: (action) async {
+            if (edge == null) return;
+            switch (action) {
+              case EdgeAction.label:
+                _editEdgeLabel(edge);
+              case EdgeAction.makeDrawing:
+                _ws.mutate(label: 'Turn into a drawing', (p) => p.connectorToLine(widget.boardId, edge.id));
+              case EdgeAction.makeRelation:
+                final type = await _pickRelationType();
+                if (type == null || !mounted) return;
+                _ws.mutate(label: 'Make it a relation', (p) => p.lineToRelation(widget.boardId, edge.id, type: type));
+            }
+          },
+          onRelationType: (t) {
+            final r = edge?.relation;
+            if (r != null) _ws.mutate(label: 'Change relation', (p) => p.updateRelation(r, type: t));
+          },
+        ),
+      ),
+    );
+  }
+
+  /// Asks which type of relation a line between two cards should stand for.
+  Future<String?> _pickRelationType() => showDialog<String>(
+    context: context,
+    builder: (context) => SimpleDialog(
+      title: const Text('Make it a relation'),
+      children: [
+        for (final t in suggestedRelationTypes)
+          SimpleDialogOption(
+            onPressed: () => Navigator.pop(context, t),
+            child: Row(
+              children: [
+                Container(
+                  width: 10,
+                  height: 10,
+                  decoration: BoxDecoration(color: hexColor(relationTypeColor(t)), shape: BoxShape.circle),
+                ),
+                const SizedBox(width: 10),
+                Text(t),
+              ],
+            ),
+          ),
+      ],
+    ),
+  );
+
   List<Widget> _selectionBar(ColorScheme scheme) {
     final board = _board!;
     final children = <Widget>[];
@@ -2083,93 +2353,14 @@ class BoardCanvasState extends State<BoardCanvas> {
       final g = _edgeGeometry().where((g) => g.id == _selectedEdge).firstOrNull;
       if (edge != null && g != null) {
         anchor = g.bounds;
-        final relation = edge.relation == null ? null : _ws.project.relation(edge.relation!);
-        if (relation != null) {
-          children.add(
-            PopupMenuButton<String>(
-              tooltip: 'Relation type',
-              onSelected: (t) => _ws.mutate(label: 'Change relation', (p) => p.updateRelation(relation.id, type: t)),
-              itemBuilder: (_) => [
-                for (final t in {...suggestedRelationTypes, relation.type})
-                  PopupMenuItem(value: t, height: 32, child: Text(t)),
-              ],
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 8),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(Icons.link_rounded, size: 16, color: scheme.primary),
-                    const SizedBox(width: 4),
-                    Text(relation.type, style: const TextStyle(fontSize: 13)),
-                    const Icon(Icons.arrow_drop_down_rounded, size: 18),
-                  ],
-                ),
-              ),
-            ),
-          );
-        }
+        // Its look and meaning are in the inspector; here, what to do.
         children.add(
-          _BarButton(icon: Icons.label_outline_rounded, tooltip: 'Label', onPressed: () => _editEdgeLabel(edge)),
+          _BarButton(icon: Icons.label_outline_rounded, tooltip: 'Label (double-click)', onPressed: () => _editEdgeLabel(edge)),
         );
-        void look(String label, void Function() change) {
-          setState(change);
-          _save(edges: [edge.id], label: label);
-        }
-
-        final style = edge.style ?? board.edgeStyle;
-        children.addAll([
-          _BarButton(
-            icon: Icons.gesture_rounded,
-            tooltip: 'Curved',
-            selected: style == BoardEdge.curved,
-            onPressed: () => look('Curve connector', () => edge.style = BoardEdge.curved),
-          ),
-          _BarButton(
-            icon: Icons.timeline_rounded,
-            tooltip: 'Straight',
-            selected: style == BoardEdge.straight,
-            onPressed: () => look('Straighten connector', () => edge.style = BoardEdge.straight),
-          ),
-          if (edge.points.isNotEmpty)
-            _BarButton(
-              icon: Icons.restart_alt_rounded,
-              tooltip: 'Remove its bends (double-click one to remove it)',
-              onPressed: () => look('Remove bends', () => edge.points = []),
-            ),
-          if (edge.relation != null)
-            _BarButton(
-              icon: Icons.format_color_reset_outlined,
-              tooltip: 'Colour of its relation type',
-              selected: edge.color == null,
-              onPressed: () => look('Colour', () => edge.color = null),
-            ),
-          for (final MapEntry(key: name, value: hex) in boardStrokeColors.entries)
-            InkWell(
-              onTap: () => look('Colour', () => edge.color = edge.color == name ? null : name),
-              child: Padding(
-                padding: const EdgeInsets.all(4),
-                child: Container(
-                  width: 18,
-                  height: 18,
-                  decoration: BoxDecoration(
-                    color: hexColor(hex),
-                    shape: BoxShape.circle,
-                    border: Border.all(color: scheme.outline, width: edge.color == name ? 2 : 0.5),
-                  ),
-                ),
-              ),
-            ),
-        ]);
       }
     } else if (_selected.isNotEmpty && _drag == _Drag.none && _editing == null) {
       anchor = _selectionBounds();
       final nodes = board.nodes.where((n) => _selected.contains(n.id)).toList();
-      final cards = nodes.every((n) => n.type == BoardNodeType.artifact);
-      final colorable =
-          cards ||
-          nodes.every(
-            (n) => n.type == BoardNodeType.sticky || n.type == BoardNodeType.shape || n.type == BoardNodeType.frame,
-          );
       final oneFrame = nodes.length == 1 && nodes.first.type == BoardNodeType.frame;
       if (nodes.length > 1 || oneFrame) {
         children.add(
@@ -2199,73 +2390,6 @@ class BoardCanvasState extends State<BoardCanvas> {
       }
       if (nodes.any((n) => _ws.project.artifact(n.artifact ?? '')?.kind == ArtifactKind.document)) {
         children.add(_BarButton(icon: Icons.height_rounded, tooltip: 'Fit to content', onPressed: fitSelection));
-      }
-      if (cards) {
-        children.add(
-          _BarButton(
-            icon: Icons.format_color_reset_outlined,
-            tooltip: 'Colour from its tags',
-            selected: nodes.every((n) => n.color == null),
-            onPressed: () {
-              for (final n in nodes) {
-                n.color = null;
-              }
-              setState(() {});
-              _save(nodes: nodes.map((n) => n.id), label: 'Colour');
-            },
-          ),
-        );
-      }
-      if (colorable) {
-        for (final entry in stickyColors.entries) {
-          children.add(
-            InkWell(
-              onTap: () {
-                for (final n in nodes) {
-                  n.color = entry.key;
-                }
-                setState(() {});
-                _save(nodes: nodes.map((n) => n.id), label: 'Colour');
-              },
-              child: Padding(
-                padding: const EdgeInsets.all(4),
-                child: Container(
-                  width: 18,
-                  height: 18,
-                  decoration: BoxDecoration(
-                    color: entry.value,
-                    shape: BoxShape.circle,
-                    border: Border.all(
-                      color: scheme.outline,
-                      width: nodes.every((n) => n.color == entry.key) ? 2 : 0.5,
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          );
-        }
-      }
-      if (nodes.length == 1 && nodes.first.type == BoardNodeType.shape) {
-        for (final (shape, icon) in [
-          ('rect', Icons.crop_square_rounded),
-          ('ellipse', Icons.circle_outlined),
-          ('diamond', Icons.diamond_outlined),
-          ('triangle', Icons.change_history_rounded),
-        ]) {
-          children.add(
-            _BarButton(
-              icon: icon,
-              tooltip: shape,
-              selected: nodes.first.shape == shape,
-              onPressed: () {
-                nodes.first.shape = shape;
-                setState(() {});
-                _save(nodes: [nodes.first.id], label: 'Shape');
-              },
-            ),
-          );
-        }
       }
       if (nodes.length == 1 && nodes.first.type == BoardNodeType.artifact) {
         final a = _ws.project.artifact(nodes.first.artifact ?? '');
@@ -2354,18 +2478,16 @@ class BoardCanvasState extends State<BoardCanvas> {
 }
 
 class _BarButton extends StatelessWidget {
-  const _BarButton({required this.icon, required this.tooltip, required this.onPressed, this.selected = false});
+  const _BarButton({required this.icon, required this.tooltip, required this.onPressed});
 
   final IconData icon;
   final String tooltip;
   final VoidCallback onPressed;
-  final bool selected;
 
   @override
   Widget build(BuildContext context) => IconButton(
     tooltip: tooltip,
     iconSize: 18,
-    isSelected: selected,
     visualDensity: VisualDensity.compact,
     onPressed: onPressed,
     icon: Icon(icon),

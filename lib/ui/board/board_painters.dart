@@ -50,7 +50,20 @@ class EdgeGeometry {
     this.highlighted = false,
     this.labelAt,
     this.count = 1,
+    this.dash,
+    this.heads = (false, true),
+    this.lineWidth,
   });
+
+  /// One of [BoardEdge.dashKinds]; null: solid for a relation, dashed for
+  /// any other.
+  final String? dash;
+
+  /// Arrowheads at its start and at its end.
+  final (bool, bool) heads;
+
+  /// Its own thickness at 100%, in board units; null: the usual.
+  final double? lineWidth;
 
   /// Where its label goes, when not halfway along it (a stretch clear of
   /// the cards).
@@ -178,7 +191,10 @@ class EdgePainter extends CustomPainter {
           : e.id.startsWith('bundle:')
           ? base.withValues(alpha: base.a * 0.55)
           : base;
-      final width = (e.selected ? 3.4 : e.highlighted ? 3.0 : 2.3) * scale * (1 + math.log(e.count) / math.ln2 * 0.9);
+      final own = e.lineWidth;
+      final width = own != null
+          ? math.max(1.0, own * zoom) + (e.selected ? 1.2 : e.highlighted ? 0.6 : 0)
+          : (e.selected ? 3.4 : e.highlighted ? 3.0 : 2.3) * scale * (1 + math.log(e.count) / math.ln2 * 0.9);
       if (over) {
         if (e.label != null && e.label!.isNotEmpty) {
           labels.add((e.labelAt ?? e.middle, e.label!, e.selected ? selectedColor : base));
@@ -186,17 +202,25 @@ class EdgePainter extends CustomPainter {
         continue;
       }
       final points = segments.putIfAbsent((color, width), () => []);
-      if (e.isRelation) {
-        for (var i = 1; i < route.length; i++) {
-          points
-            ..add(route[i - 1])
-            ..add(route[i]);
-        }
-      } else {
-        _dashed(points, route, 8 * zoom.clamp(0.5, 1.5), 6 * zoom.clamp(0.5, 1.5), view);
+      switch (e.dash ?? (e.isRelation ? 'solid' : 'dashed')) {
+        case 'dashed':
+          _dashed(points, route, 8 * zoom.clamp(0.5, 1.5), 6 * zoom.clamp(0.5, 1.5), view);
+        case 'dotted':
+          // Round caps turn very short dashes into dots.
+          _dashed(points, route, 0.01, width * 2.2, view);
+        default:
+          for (var i = 1; i < route.length; i++) {
+            points
+              ..add(route[i - 1])
+              ..add(route[i]);
+          }
       }
       // A bundle of connectors has no one direction.
-      if (e.count == 1) _arrow(heads.putIfAbsent(color, Path.new), route, width);
+      if (e.count == 1) {
+        final (atStart, atEnd) = e.heads;
+        if (atEnd) _arrow(heads.putIfAbsent(color, Path.new), route, width);
+        if (atStart) _arrow(heads.putIfAbsent(color, Path.new), route.reversed.toList(), width);
+      }
       // A label goes where its line has room for it; those of the
       // connectors in focus are drawn over the cards instead.
       if (e.label != null &&
@@ -356,7 +380,11 @@ class OverlayPainter extends CustomPainter {
     required this.surface,
     this.bends = const [],
     this.addBends = const [],
+    this.ends = const [],
   });
+
+  /// A selected drawn line's two ends, which can be dragged.
+  final List<Offset> ends;
 
   /// A selected connector's bends, and where a new one can be pulled out.
   final List<Offset> bends;
@@ -429,6 +457,17 @@ class OverlayPainter extends CustomPainter {
         canvas.drawCircle(b, 6, ring..color = surface);
       }
     }
+    for (final end in ends) {
+      canvas.drawCircle(end, 6.5, Paint()..color = surface);
+      canvas.drawCircle(
+        end,
+        6.5,
+        Paint()
+          ..color = color
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2,
+      );
+    }
     final m = marquee;
     if (m != null) {
       canvas.drawRect(m, Paint()..color = color.withValues(alpha: 0.08));
@@ -454,7 +493,10 @@ class OverlayPainter extends CustomPainter {
 
 /// Outline of a shape node, painted at world size.
 class ShapePainter extends CustomPainter {
-  ShapePainter({required this.shape, required this.fill, required this.stroke});
+  ShapePainter({required this.shape, required this.fill, required this.stroke, this.width = 1.6});
+
+  /// The outline's thickness.
+  final double width;
 
   final String shape;
   final Color fill;
@@ -462,43 +504,36 @@ class ShapePainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    final rect = Offset.zero & size;
+    // The outline lies inside the box, whatever its thickness.
+    final rect = (Offset.zero & size).deflate(width / 2);
     final fillPaint = Paint()..color = fill;
     final strokePaint = Paint()
       ..color = stroke
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.6;
-    switch (shape) {
-      case 'ellipse':
-        canvas.drawOval(rect.deflate(1), fillPaint);
-        canvas.drawOval(rect.deflate(1), strokePaint);
-      case 'diamond':
-        final path = Path()
-          ..moveTo(rect.center.dx, rect.top + 1)
-          ..lineTo(rect.right - 1, rect.center.dy)
-          ..lineTo(rect.center.dx, rect.bottom - 1)
-          ..lineTo(rect.left + 1, rect.center.dy)
-          ..close();
-        canvas.drawPath(path, fillPaint);
-        canvas.drawPath(path, strokePaint);
-      case 'triangle':
-        final path = Path()
-          ..moveTo(rect.center.dx, rect.top + 1)
-          ..lineTo(rect.right - 1, rect.bottom - 1)
-          ..lineTo(rect.left + 1, rect.bottom - 1)
-          ..close();
-        canvas.drawPath(path, fillPaint);
-        canvas.drawPath(path, strokePaint);
-      default:
-        final r = RRect.fromRectAndRadius(rect.deflate(1), const Radius.circular(8));
-        canvas.drawRRect(r, fillPaint);
-        canvas.drawRRect(r, strokePaint);
-    }
+      ..strokeJoin = StrokeJoin.round
+      ..strokeWidth = width;
+    final path = switch (shape) {
+      'ellipse' => Path()..addOval(rect),
+      'diamond' => Path()
+        ..moveTo(rect.center.dx, rect.top)
+        ..lineTo(rect.right, rect.center.dy)
+        ..lineTo(rect.center.dx, rect.bottom)
+        ..lineTo(rect.left, rect.center.dy)
+        ..close(),
+      'triangle' => Path()
+        ..moveTo(rect.center.dx, rect.top)
+        ..lineTo(rect.right, rect.bottom)
+        ..lineTo(rect.left, rect.bottom)
+        ..close(),
+      _ => Path()..addRRect(RRect.fromRectAndRadius(rect, const Radius.circular(8))),
+    };
+    if (fill.a > 0) canvas.drawPath(path, fillPaint);
+    canvas.drawPath(path, strokePaint);
   }
 
   @override
   bool shouldRepaint(ShapePainter old) =>
-      old.shape != shape || old.fill != fill || old.stroke != stroke;
+      old.shape != shape || old.fill != fill || old.stroke != stroke || old.width != width;
 }
 
 /// Adds the dashes of [route] that fall within [view] to [points], as pairs

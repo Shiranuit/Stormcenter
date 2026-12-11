@@ -211,6 +211,8 @@ A whiteboard is for thinking spatially: how ideas fit together. It is a view: re
 - connect_on_board takes many connectors at once (connections).
 - Deleting a connector deletes its relation; taking a card off the board keeps its relations.
 - Between stickies, text, shapes or frames a connector is only a drawing. A label can say what the arrow means.
+- For diagrams, draw lines (connect_on_board with line: true): a drawn line stands for no relation even between two cards, its ends can be nodes or free [x, y] points, and heads sets its arrowheads (none, end, start or both). The user can turn a line between two cards into a relation, and back. Removing a node leaves the lines drawn to it in place, ending where it was.
+- Shapes take a fill (color; "none" for an outline only), an outline colour (stroke) and strokeWidth; texts, shapes and stickies take a fontSize.
 - A relation's connector takes its type's colour (shapes green, expands blue, questions amber, contradicts red, depends-on purple, alternative-to orange, example-of teal, related grey). Connectors are curved by default.
 - update_board_edges changes a connector's label, colour, style (straight or curved) and the points it bends through. Route a connector around cards it would cross with one or two points rather than many; moving a connector's two ends together moves its bends, moving one alone drops them.
 - The app draws connectors that cross from one frame to another faintly, and highlights those of the selected cards.

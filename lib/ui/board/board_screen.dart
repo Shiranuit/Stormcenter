@@ -96,6 +96,9 @@ class _BoardScreenState extends State<BoardScreen> {
                 toolButton(BoardTool.ellipse, Icons.circle_outlined, 'Ellipse'),
                 toolButton(BoardTool.diamond, Icons.diamond_outlined, 'Diamond'),
                 toolButton(BoardTool.triangle, Icons.change_history_rounded, 'Triangle'),
+                const _Sep(),
+                toolButton(BoardTool.line, Icons.horizontal_rule_rounded, 'Line: drag from a shape or card to another, or anywhere'),
+                toolButton(BoardTool.arrow, Icons.arrow_right_alt_rounded, 'Arrow: drag from a shape or card to another, or anywhere'),
               ],
             ),
           ),
@@ -159,7 +162,7 @@ class _BoardScreenState extends State<BoardScreen> {
           child: Text(
             _c?.edgeSelected ?? false
                 ? 'F: go to the card it points to · Shift+F: the card it comes from · Delete: remove it'
-                : 'Wheel: zoom · Drag: pan · Shift-drag: select · Double-click: edit / enter · Drag the ⊕ handle to connect'
+                : 'Wheel: zoom · Drag: select · Middle-drag or Space+drag: pan · Double-click: edit / enter · Drag the ⊕ handle to connect'
                       ' · L: spotlight the selection',
             style: TextStyle(fontSize: 11.5, color: scheme.onSurfaceVariant),
           ),

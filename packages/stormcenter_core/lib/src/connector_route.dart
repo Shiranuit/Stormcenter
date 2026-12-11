@@ -25,8 +25,11 @@ List<BoardPoint> connectorRoute(
     final d = _dist(start, end);
     if (d < 1) return [start, end];
     final k = (d * 0.4).clamp(24.0, 320.0);
-    final (nx0, ny0) = _outlineNormal(from, start, fromShape);
-    final (nx1, ny1) = _outlineNormal(to, end, toShape);
+    // A free end (a point) has no side to leave square to: it heads for
+    // the other end.
+    final toward = ((end.$1 - start.$1) / d, (end.$2 - start.$2) / d);
+    final (nx0, ny0) = _isPoint(from) ? toward : _outlineNormal(from, start, fromShape);
+    final (nx1, ny1) = _isPoint(to) ? (-toward.$1, -toward.$2) : _outlineNormal(to, end, toShape);
     final c0 = (start.$1 + nx0 * k, start.$2 + ny0 * k);
     final c1 = (end.$1 + nx1 * k, end.$2 + ny1 * k);
     return _bezier(start, c0, c1, end, _steps(d));
@@ -67,6 +70,8 @@ BoardPoint routeMiddle(List<BoardPoint> route) {
   }
   return route.last;
 }
+
+bool _isPoint(Box b) => b.right - b.left < 0.001 && b.bottom - b.top < 0.001;
 
 BoardPoint centreOf(Box b) => ((b.left + b.right) / 2, (b.top + b.bottom) / 2);
 

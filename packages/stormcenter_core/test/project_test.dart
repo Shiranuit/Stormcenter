@@ -1644,6 +1644,103 @@ Intro to places.
       edge = project.connectOnBoard(board.id, ids[0], ids[1], relationType: 'expands').id;
     });
 
+    test('a drawn line joins nodes or free points, and means nothing', () {
+      final shape = project.placeOnBoard(board.id, [
+        BoardNode(id: '', type: BoardNodeType.shape, shape: 'ellipse', x: 0, y: 400, w: 200, h: 100),
+      ]).single;
+      final before = project.relations.length;
+      // Between two cards, it is still only a drawing.
+      final cards = project.drawLine(board.id, from: ids[0], to: ids[1]);
+      expect((cards.isLine, cards.relation, cards.arrowheads), (true, null, (false, true)));
+      expect(project.relations, hasLength(before));
+      final free = project.drawLine(board.id, fromAt: (900, 900), to: shape.id, heads: 'both');
+      final route = project.readBoard(board.id).routeOf(free)!;
+      expect(route.first, (900.0, 900.0));
+      expect(route.length, 2, reason: 'a drawn line is straight unless styled');
+
+      expect(() => project.drawLine(board.id, from: ids[0]), throwsA(isA<ProjectException>()));
+      expect(() => project.drawLine(board.id, from: 'nope', to: ids[0]), throwsA(isA<ProjectException>()));
+
+      // Its ends move, its look changes; a connector's ends do not move.
+      project.updateBoardEdges(board.id, [
+        {'id': free.id, 'from': ids[0], 'heads': 'none', 'dash': 'dotted', 'width': 4},
+        {'id': cards.id, 'toAt': [300, 300]},
+      ]);
+      final b = project.readBoard(board.id);
+      final moved = b.edges.firstWhere((e) => e.id == free.id);
+      expect((moved.from, moved.fromAt, moved.heads, moved.dash, moved.width), (ids[0], null, 'none', 'dotted', 4.0));
+      expect(b.edges.firstWhere((e) => e.id == cards.id).toAt, (300.0, 300.0));
+      expect(
+        () => project.updateBoardEdges(board.id, [
+          {'id': edge, 'to': shape.id},
+        ]),
+        throwsA(isA<ProjectException>()),
+      );
+      expect(
+        () => project.updateBoardEdges(board.id, [
+          {'id': free.id, 'heads': 'sideways'},
+        ]),
+        throwsA(isA<ProjectException>()),
+      );
+    });
+
+    test('removing a node leaves the lines drawn to it, ending where it was', () {
+      final shape = project.placeOnBoard(board.id, [
+        BoardNode(id: '', type: BoardNodeType.shape, x: 0, y: 400, w: 200, h: 100),
+      ]).single;
+      final line = project.drawLine(board.id, from: ids[0], to: shape.id);
+      project.removeFromBoard(board.id, [shape.id, ids[0]]);
+      final b = project.readBoard(board.id);
+      final left = b.edges.singleWhere((e) => e.id == line.id);
+      expect((left.from, left.to), ('', ''));
+      // Card A runs 0..200 x 0..100, the shape 0..200 x 400..500: the line
+      // ran straight down between them.
+      expect((left.fromAt, left.toAt), ((100.0, 100.0), (100.0, 400.0)));
+      expect(b.edges.where((e) => e.id == edge), isEmpty, reason: 'a connector goes with its card');
+    });
+
+    test('a line between two cards becomes a relation, and back', () {
+      final line = project.drawLine(board.id, from: ids[1], to: ids[0], label: 'because');
+      project.removeFromBoard(board.id, [edge]);
+      final before = project.relations.length;
+      final tied = project.lineToRelation(board.id, line.id, type: 'depends-on');
+      final r = project.relation(tied.relation!)!;
+      expect((r.type, r.note, tied.isLine), ('depends-on', 'because', false));
+      expect(project.relations, hasLength(before + 1));
+
+      final back = project.connectorToLine(board.id, line.id);
+      expect((back.isLine, back.relation, back.label), (true, null, 'because'));
+      expect(project.relation(r.id), isNull, reason: 'its relation goes, as when deleted');
+      final shape = project.placeOnBoard(board.id, [
+        BoardNode(id: '', type: BoardNodeType.shape, x: 0, y: 400, w: 200, h: 100),
+      ]).single;
+      final toShape = project.drawLine(board.id, from: ids[0], to: shape.id);
+      expect(() => project.lineToRelation(board.id, toShape.id), throwsA(isA<ProjectException>()));
+    });
+
+    test('shapes take a fill, an outline and a size of words, checked', () {
+      final shape = project.placeOnBoard(board.id, [
+        BoardNode(id: '', type: BoardNodeType.shape, x: 0, y: 400, w: 200, h: 100),
+      ]).single;
+      project.updateBoardNodes(board.id, [
+        {'id': shape.id, 'color': 'none', 'stroke': 'blue', 'fontSize': 24, 'strokeWidth': 3},
+      ]);
+      var n = project.readBoard(board.id).node(shape.id)!;
+      expect((n.color, n.stroke, n.fontSize, n.strokeWidth), ('none', 'blue', 24.0, 3.0));
+      project.updateBoardNodes(board.id, [
+        {'id': shape.id, 'stroke': null, 'fontSize': null},
+      ]);
+      n = project.readBoard(board.id).node(shape.id)!;
+      expect((n.stroke, n.fontSize), (null, null));
+      for (final bad in [
+        {'id': shape.id, 'stroke': 'plaid'},
+        {'id': shape.id, 'fontSize': 2},
+        {'id': ids[0], 'color': 'none'},
+      ]) {
+        expect(() => project.updateBoardNodes(board.id, [bad]), throwsA(isA<ProjectException>()), reason: '$bad');
+      }
+    });
+
     test('take a colour, a style and bends, checked', () {
       project.updateBoardEdges(board.id, [
         {

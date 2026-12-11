@@ -65,6 +65,15 @@ class Workspace extends ChangeNotifier {
 
   final expanded = <String>{};
 
+  /// Whether whiteboards show the properties of the selection in full
+  /// (else as a small button that opens them).
+  bool _inspectorOpen = true;
+  bool get inspectorOpen => _inspectorOpen;
+  set inspectorOpen(bool value) {
+    _inspectorOpen = value;
+    notifyListeners();
+  }
+
   /// Whether whiteboards dim what the selected cards aren't connected to.
   bool _spotlight = false;
   bool get spotlight => _spotlight;
