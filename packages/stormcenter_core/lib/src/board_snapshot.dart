@@ -9,6 +9,7 @@ import 'board.dart';
 import 'connector_route.dart';
 import 'model.dart';
 import 'project.dart';
+import 'schema.dart';
 
 /// A picture of part of a whiteboard, drawn without the app: where its
 /// cards, frames and connectors lie, their titles, and a coordinate grid.
@@ -110,6 +111,11 @@ String? _accent(Project project, Artifact a) {
 /// what they hold), else [region], else all of it, [width] pixels wide (a
 /// tall part is made narrower to stay under [maxHeight]). With [ids], each
 /// node and connector is marked with its id.
+/// Below this many pixels a board unit, a snapshot is an overview: a card's
+/// text would not be readable, so cards are drawn as blocks and frames are
+/// labelled with what they hold.
+const overviewScale = 0.3;
+
 BoardSnapshot renderBoardSnapshot(
   Project project,
   String boardId, {
@@ -153,6 +159,9 @@ BoardSnapshot renderBoardSnapshot(
   if (ah * scale > maxHeight) scale = maxHeight / ah;
   final pw = math.max(1, (aw * scale).round()), ph = math.max(1, (ah * scale).round());
   final canvas = _Canvas(img.Image(width: pw, height: ph, numChannels: 4), area.left, area.top, scale);
+  // Too far out to read a card: an overview. Cards are blocks of their
+  // colour, and each frame is labelled with its title and what it holds.
+  final overview = scale < overviewScale;
   img.fill(canvas.image, color: _rgb('#F4F1EA'));
 
   // Grid: about eight lines across.
@@ -181,6 +190,7 @@ BoardSnapshot renderBoardSnapshot(
     final (x1, y1, x2, y2) = canvas.box(f);
     img.fillRect(canvas.image, x1: x1, y1: y1, x2: x2, y2: y2, color: _rgb(hex, 28), radius: 6);
     img.drawRect(canvas.image, x1: x1, y1: y1, x2: x2, y2: y2, color: _rgb(hex, 200), thickness: 2, radius: 6);
+    if (overview) continue;
     final font = Board.frameTitleBand * scale >= 34 ? img.arial24 : img.arial14;
     canvas.text(
       _ascii('${f.text ?? 'Frame'}${ids ? '  [${f.id}]' : ''}'),
@@ -252,6 +262,11 @@ BoardSnapshot renderBoardSnapshot(
     final (x1, y1, x2, y2) = canvas.box(n);
     final w = x2 - x1, h = y2 - y1;
     switch (n.type) {
+      case BoardNodeType.artifact when overview:
+        final a = project.artifact(n.artifact ?? '');
+        final hex = (a == null ? null : _accent(project, a)) ?? '#B9B2A6';
+        img.fillRect(canvas.image, x1: x1, y1: y1, x2: x2, y2: y2, color: _rgb(hex, 110), radius: 3);
+        img.drawRect(canvas.image, x1: x1, y1: y1, x2: x2, y2: y2, color: _rgb(hex, 220), radius: 3);
       case BoardNodeType.artifact:
         final a = project.artifact(n.artifact ?? '');
         img.fillRect(canvas.image, x1: x1, y1: y1, x2: x2, y2: y2, color: _rgb('#FFFFFF'), radius: 5);
@@ -308,6 +323,28 @@ BoardSnapshot renderBoardSnapshot(
         canvas.paragraph(_ascii([n.text ?? '', if (ids) '[${n.id}]'].join('  ')), x1, y1, w, y2, _rgb('#2A2720'));
       case BoardNodeType.frame:
         break;
+    }
+  }
+
+  // In an overview, the outer frames' labels over everything (inner ones
+  // would sit under them, so they go unlabelled).
+  if (overview) {
+    for (final f in frames.where((f) => board.frameOf(f.id) == null)) {
+      final held = board.inside(f).where((n) => n.type == BoardNodeType.artifact).toList();
+      final open = held.where((n) {
+        final a = project.artifact(n.artifact ?? '');
+        return a != null && a.isQuestion && a.status == ProjectSchema.open;
+      }).length;
+      final font = img.arial24;
+      final (x1, y1, x2, _) = canvas.box(f);
+      final title = _ascii('${f.text ?? 'Frame'}${ids ? '  [${f.id}]' : ''}');
+      final count = '${held.length} card${held.length == 1 ? '' : 's'}${open == 0 ? '' : ' · $open open'}';
+      final tw = math.min(math.max(canvas.measure(title, font), canvas.measure(count, img.arial14)), x2 - x1 - 8);
+      const th = 42;
+      final hex = _frameColor(project, board, f) ?? '#8A8A85';
+      img.fillRect(canvas.image, x1: x1 + 4, y1: y1 + 4, x2: x1 + 12 + tw, y2: y1 + 6 + th, color: _rgb('#FFFFFF', 225), radius: 4);
+      canvas.text(title, x1 + 8, y1 + 5, _rgb(_darken(hex)), font, maxWidth: x2 - x1 - 16);
+      canvas.text(_ascii(count), x1 + 8, y1 + 31, _rgb('#55504A'), img.arial14, maxWidth: x2 - x1 - 16);
     }
   }
 

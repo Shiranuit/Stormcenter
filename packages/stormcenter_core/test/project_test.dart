@@ -1239,8 +1239,35 @@ Text about beacons.
     expect(project.findProblems()['cut card'], isNotNull, reason: 'compact on purpose, but it hides text');
     project.updateBoardNodes(board.id, [{'id': card.id, 'fit': true}]);
     final whole = project.readBoard(board.id).node(card.id)!;
-    expect((whole.w, whole.h), estimateCardSize(project.require(a.id)));
+    expect((whole.w, whole.h), (320, estimateCardHeight(project.require(a.id), width: 320, max: documentCardMaxHeight)));
     expect(project.findProblems()['cut card'], isNull);
+  });
+
+  test('find_problems reports layout faults on a board', () {
+    final board = project.createArtifact(title: 'Board', kind: ArtifactKind.board);
+    final docs = [for (var i = 0; i < 5; i++) project.createArtifact(title: 'Doc $i', body: 'Text.\n')];
+    BoardNode card(int i, double x, double y) =>
+        BoardNode(id: '', type: BoardNodeType.artifact, artifact: docs[i].id, x: x, y: y, w: 200, h: 120);
+    final n = project.placeOnBoard(board.id, [
+      card(0, 0, 0), card(1, 100, 60), // overlapping
+      card(2, 0, 600), card(3, 1400, 600), card(4, 700, 600),
+    ]);
+    final left = project.frameNodes(board.id, [n[2].id], title: 'Left');
+    final right = project.frameNodes(board.id, [n[3].id], title: 'Right');
+    project.frameNodes(board.id, [n[4].id], title: 'Middle');
+    // Left touches the middle frame; a card of its own lies on Right.
+    project.updateBoardNodes(board.id, [
+      {'id': left.id, 'x': 700 - left.w - 10},
+      {'id': n[1].id, 'x': right.x + 10, 'y': right.y + right.h - 30},
+    ]);
+    project.connectOnBoard(board.id, n[2].id, n[3].id, asRelation: false);
+    final problems = project.findProblems();
+    expect(problems['overlap'], isNull, reason: 'the overlapping card moved away');
+    expect(problems['off frame']?.single.detail, contains(n[1].id));
+    expect(problems['frames touching']?.single.detail, contains('"Left"'));
+    expect(problems['connector across frame']?.single.detail, contains('across "Middle"'));
+    project.updateBoardNodes(board.id, [{'id': n[1].id, 'x': 50, 'y': 30}]);
+    expect(project.findProblems()['overlap']?.single.detail, contains('1 pair'));
   });
 
   test('a Kanban card is sized to show all its columns at board scale', () {
@@ -2430,12 +2457,13 @@ Intro to places.
       expect((fx - 700).abs() / 100 + (fy - 450).abs() / 50, closeTo(1, 1e-9));
     });
 
-    test('a card can be fitted to its text', () {
+    test('a card can be fitted to its text, keeping its width', () {
+      final w = project.readBoard(board.id).node(ids[0])!.w;
       project.updateBoardNodes(board.id, [
         {'id': ids[0], 'fit': true},
       ]);
       final n = project.readBoard(board.id).node(ids[0])!;
-      expect((n.w, n.h), estimateCardSize(project.artifact(n.artifact!)!));
+      expect((n.w, n.h), (w, estimateCardHeight(project.artifact(n.artifact!)!, width: w, max: documentCardMaxHeight)));
     });
 
     test('a snapshot draws the board as a PNG, around the nodes asked for', () {
@@ -2446,6 +2474,10 @@ Intro to places.
       expect(all.right, greaterThan(800));
       final one = renderBoardSnapshot(project, board.id, around: [ids[1]], width: 400);
       expect(one.left, greaterThan(400), reason: 'only the part around B');
+      project.frameNodes(board.id, [ids[0]], title: 'A frame');
+      final far = renderBoardSnapshot(project, board.id, width: 200);
+      expect(far.scale, lessThan(overviewScale), reason: 'drawn as an overview');
+      expect(far.png.sublist(1, 4), 'PNG'.codeUnits);
     });
 
     test('a snapshot shows the pictures on the board', () {
