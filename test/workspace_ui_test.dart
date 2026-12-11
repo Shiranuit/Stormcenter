@@ -884,6 +884,46 @@ void main() {
     expect(errors, isEmpty);
   });
 
+  testWidgets('the Templates tab lists templates to edit and start documents from', variant: _linux, (tester) async {
+    project.defineField(const FieldDef(key: 'priority', kind: FieldKind.choice, options: [FieldOption('P1'), FieldOption('P2')]));
+    project.defineTemplate(
+      const DocTemplate(key: 'mechanic', name: 'Mechanic', type: 'idea', isDefault: true, body: '## What the player does\n'),
+    );
+    await pumpApp(tester);
+    await tester.tap(find.byTooltip('Templates'));
+    await tester.pumpAndSettle();
+    expect(find.text('Mechanic'), findsOneWidget);
+    expect(find.text('default'), findsOneWidget);
+
+    // Its status and field values are set in the editor.
+    await tester.tap(find.text('Mechanic'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Not set'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('P1').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.textContaining("(the type's first)"));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Favoured').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+    await tester.pumpAndSettle();
+    final t = project.template('mechanic')!;
+    expect(t.fields, {'priority': 'P1'});
+    expect(t.status, 'favoured');
+
+    await tester.tap(find.byTooltip('More'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('New document from it…'));
+    await tester.pumpAndSettle();
+    await tester.enterText(inDialog(find.byType(TextField)).first, 'Parry');
+    await tester.tap(find.widgetWithText(FilledButton, 'Create'));
+    await tester.pumpAndSettle();
+    final a = project.artifacts.singleWhere((x) => x.title == 'Parry');
+    expect((a.type, a.status, a.fields['priority']), ('idea', 'favoured', 'P1'));
+    expect(errors, isEmpty);
+  });
+
   testWidgets('a template is applied to a document, or saved from one', variant: _linux, (tester) async {
     project.defineTemplate(
       const DocTemplate(key: 'mechanic', name: 'Mechanic', type: 'idea', tags: ['mechanic'], body: '## What the player does\n\n## Why it is fun\n'),

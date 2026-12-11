@@ -211,6 +211,8 @@ A whiteboard is for thinking spatially: how ideas fit together. It is a view: re
 - connect_on_board takes many connectors at once (connections).
 - Deleting a connector deletes its relation; taking a card off the board keeps its relations.
 - Between stickies, text, shapes or frames a connector is only a drawing. A label can say what the arrow means.
+- A relation's connector takes its type's colour (shapes green, expands blue, questions amber, contradicts red, depends-on purple, alternative-to orange, example-of teal, related grey). Connectors are curved by default.
+- update_board_edges changes a connector's label, colour, style (straight or curved) and the points it bends through. Route a connector around cards it would cross with one or two points rather than many; moving a connector's two ends together moves its bends, moving one alone drops them.
 - The app draws connectors that cross from one frame to another faintly, and highlights those of the selected cards.
 
 ## Colour
@@ -218,6 +220,8 @@ A whiteboard is for thinking spatially: how ideas fit together. It is a view: re
 
 ## Layout
 - Read the board first (read_board) and work with its existing arrangement: place new cards near what they relate to, in free space, never on top of other nodes.
+- view_board draws the board (or the part around some nodes) as a picture, with ids and a grid in board units, without moving the user's view. Look at it before and after rearranging: overlaps, crossing connectors and lopsided frames show there that coordinates hide.
+- update_board_nodes resizes cards (w, h), or fits a document card to its text (fit).
 - Leave about 40 to 60 units between cards. Group by theme into frames (frame_on_board), one per cluster.
 - arrange_on_board lays nodes out in an even grid; given a single frame, it lays out what the frame holds and fits the frame around it. tidy_board spreads apart whatever overlaps on the whole board (inside frames first, growing them). Use them instead of computing coordinates by hand. tidy_board keeps the layout: inside a frame, nodes stay in their columns; frames keep their rows.
 - fold_answered_questions lets a whiteboard leave answered questions out: the decided document it shaped stands for it on the board (and says so in a "Shaped by:" line); an answer that only refined an idea keeps its card, and the question stays in the project and the Questions Kanban. A board about the current state of a design reads better folded; one about how the choices were reached reads better with the questions shown.

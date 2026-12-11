@@ -64,8 +64,20 @@ Widget artifactIcon(BuildContext context, Artifact a, {double size = 16}) {
   if (schema.type(a.type) case final t? when iconNamed(t.icon) != null) {
     return Icon(iconNamed(t.icon), size: size, color: hexColor(t.color) ?? scheme.onSurfaceVariant);
   }
-  return Icon(kindIcon(a.kind), size: size, color: scheme.onSurfaceVariant);
+  return Icon(kindIcon(a.kind), size: size, color: kindColor(a.kind) ?? scheme.onSurfaceVariant);
 }
+
+/// The colour of a kind's icon, so whiteboards, Kanbans, folders and files
+/// stand out from documents (which take their status's or type's colour).
+/// Null: the plain icon colour.
+Color? kindColor(ArtifactKind kind) => switch (kind) {
+  ArtifactKind.folder => const Color(0xFFC9A04E),
+  ArtifactKind.board => const Color(0xFF3D9BE0),
+  ArtifactKind.kanban => const Color(0xFF2FAE9A),
+  ArtifactKind.image || ArtifactKind.pdf || ArtifactKind.video || ArtifactKind.audio || ArtifactKind.file =>
+    const Color(0xFFD9785B),
+  _ => null,
+};
 
 /// Looks of the built-in statuses, for places that name them directly
 /// (New question, the Questions and Parked tabs).

@@ -244,6 +244,37 @@ void main() {
     expect(state.selection, {ids[0]});
   });
 
+  testWidgets('a selected connector can be straightened, coloured and bent', (tester) async {
+    final ids = [for (final n in saved().nodes) n.id];
+    project.connectOnBoard(board.id, ids[0], ids[1], relationType: 'expands');
+    final origin = await pumpBoard(tester);
+    // Curved by default, it still runs straight between side-by-side cards.
+    await tester.tapAt(origin + const Offset(420, 180));
+    await tester.pump();
+    await tester.tap(find.byTooltip('Straight'));
+    await tester.pumpAndSettle();
+    expect(saved().edges.single.style, BoardEdge.straight);
+    await tester.tap(find.byTooltip('Colour of its relation type'));
+    await tester.pumpAndSettle();
+    expect(saved().edges.single.color, isNull);
+
+    // Pulling the handle halfway along makes a bend.
+    final gesture = await tester.startGesture(origin + const Offset(420, 180));
+    await gesture.moveTo(origin + const Offset(420, 300));
+    await gesture.moveTo(origin + const Offset(420, 400));
+    await gesture.up();
+    await tester.pumpAndSettle();
+    expect(saved().edges.single.points, [(420.0, 400.0)]);
+    expect(find.byTooltip('Remove its bends (double-click one to remove it)'), findsOneWidget);
+
+    // Moving both cards moves the bend along.
+    project.updateBoardNodes(board.id, [
+      {'id': ids[0], 'x': 100, 'y': 200},
+      {'id': ids[1], 'x': 500, 'y': 200},
+    ]);
+    expect(saved().edges.single.points, [(420.0, 500.0)]);
+  });
+
   testWidgets('double-clicking a card opens it in a window over the board', (tester) async {
     final origin = await pumpBoard(tester);
     await tester.tapAt(origin + const Offset(200, 150));
