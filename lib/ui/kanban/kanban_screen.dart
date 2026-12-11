@@ -15,16 +15,16 @@ import '../document/document_view.dart';
 import '../document/markdown_view.dart';
 import '../style.dart';
 
-const _columnWidth = 290.0;
+const _columnWidth = kanbanColumnWidth;
 
 /// A Kanban board: columns of cards, each card an artifact. Order within a
 /// column is priority. Drag cards between and within columns, or drag rows
 /// in from the tree. A column tied to a value (a status, a field's option,
 /// a tag) fills itself with the documents carrying it; dropping a card
 /// there gives it the value.
-/// How much a Kanban's columns scale down to fit [width] (at most 1): as
-/// its preview draws it, and as it is used in place on a whiteboard card,
-/// so double-clicking a card doesn't change its size.
+/// How much a Kanban's columns scale down to fit [width] (at most 1), as
+/// its preview draws it where the width is fixed (in a document's page).
+/// A whiteboard card draws it at board scale instead.
 double kanbanFitScale(Kanban kanban, double width) {
   const gap = 12.0, pad = 10.0;
   final natural = kanban.columns.length * (_columnWidth + gap) - gap + 2 * pad;
@@ -906,9 +906,13 @@ class _Count extends StatelessWidget {
 /// shows the cards that fit, then "+N more"; without one, each shows up to
 /// [maxCards].
 class KanbanPreview extends StatelessWidget {
-  const KanbanPreview({super.key, required this.kanbanId, this.maxCards = 5});
+  const KanbanPreview({super.key, required this.kanbanId, this.maxCards = 5, this.fit = true});
   final String kanbanId;
   final int maxCards;
+
+  /// Scale the columns down to fit the width, else draw them at their size
+  /// and clip what doesn't fit (a whiteboard card: a window at board scale).
+  final bool fit;
 
   @override
   Widget build(BuildContext context) {
@@ -927,7 +931,7 @@ class KanbanPreview extends StatelessWidget {
       builder: (context, constraints) {
         final bounded = constraints.hasBoundedHeight;
         // Narrower than the page's columns: everything scales down alike.
-        final scale = constraints.hasBoundedWidth ? kanbanFitScale(kanban, constraints.maxWidth) : 1.0;
+        final scale = fit && constraints.hasBoundedWidth ? kanbanFitScale(kanban, constraints.maxWidth) : 1.0;
         Widget column(KanbanColumn c) {
           final cards = [for (final id in c.cards) ?ws.project.artifact(id)];
           return Container(
@@ -974,6 +978,11 @@ class KanbanPreview extends StatelessWidget {
             ],
           ),
         );
+        if (!fit && constraints.hasBoundedWidth && natural > constraints.maxWidth) {
+          return ClipRect(
+            child: OverflowBox(alignment: Alignment.topLeft, minWidth: natural, maxWidth: natural, child: row),
+          );
+        }
         if (scale >= 1) return Align(alignment: Alignment.topLeft, child: row);
         return ClipRect(
           child: FittedBox(

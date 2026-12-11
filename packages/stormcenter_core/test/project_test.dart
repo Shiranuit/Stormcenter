@@ -1219,6 +1219,45 @@ Text about beacons.
     expect(b.node(f2.id)!.x - (b.node(f1.id)!.x + b.node(f1.id)!.w), greaterThanOrEqualTo(40));
   });
 
+  test('a Kanban card is sized to show all its columns at board scale', () {
+    final k = project.createArtifact(title: 'K', kind: ArtifactKind.kanban);
+    final columns = project.readKanban(k.id).columns.length;
+    final (w, h) = estimateKanbanCardSize(project.readKanban(k.id));
+    expect(w, columns * (kanbanColumnWidth + kanbanColumnGap) - kanbanColumnGap + 2 * kanbanPadding + 8);
+    expect(h, greaterThanOrEqualTo(320));
+    final board = project.createArtifact(title: 'Board', kind: ArtifactKind.board);
+    final card = project.placeOnBoard(board.id, [
+      BoardNode(id: '', type: BoardNodeType.artifact, artifact: k.id, x: 0, y: 0, w: 320, h: 220),
+    ]).single;
+    project.updateBoardNodes(board.id, [{'id': card.id, 'fit': true}]);
+    final fitted = project.readBoard(board.id).node(card.id)!;
+    expect((fitted.w, fitted.h), (w, h));
+  });
+
+  test('scaling a frame keeps its layout and proportions, and makes room', () {
+    final board = project.createArtifact(title: 'Board', kind: ArtifactKind.board);
+    final cards = project.placeOnBoard(board.id, [
+      BoardNode(id: '', type: BoardNodeType.sticky, x: 0, y: 0, w: 320, h: 200),
+      BoardNode(id: '', type: BoardNodeType.sticky, x: 360, y: 0, w: 320, h: 200),
+      BoardNode(id: '', type: BoardNodeType.sticky, x: 0, y: 240, w: 320, h: 200),
+    ]);
+    final frame = project.frameNodes(board.id, [for (final c in cards) c.id], title: 'A');
+    final right = project.placeOnBoard(board.id, [
+      BoardNode(id: '', type: BoardNodeType.sticky, x: frame.x + frame.w + 40, y: frame.y, w: 100, h: 100),
+    ]).single;
+    final first = project.readBoard(board.id).node(cards[0].id)!;
+    expect(project.scaleNodes(board.id, [frame.id], 1.5), 3);
+    final b = project.readBoard(board.id);
+    final (a, c, d) = (b.node(cards[0].id)!, b.node(cards[1].id)!, b.node(cards[2].id)!);
+    expect((a.x, a.y, a.w, a.h), (first.x, first.y, 480, 300), reason: 'the corner stays');
+    expect((c.x - a.x, d.y - a.y), (540, 360), reason: 'the gaps scale with the cards');
+    final f = b.node(frame.id)!;
+    expect(f.x + f.w, greaterThanOrEqualTo(c.x + c.w));
+    expect(b.node(right.id)!.x, greaterThanOrEqualTo(f.x + f.w + 40), reason: 'moved out of the way');
+    expect(b.node(right.id)!.y, right.y, reason: 'in the same row');
+    expect(() => project.scaleNodes(board.id, [frame.id], 10), throwsA(isA<ProjectException>()));
+  });
+
   test('tag_artifacts can put tags first, moving them there', () {
     final a = project.createArtifact(title: 'A', tags: ['story', 'magic']);
     expect(project.tagArtifacts([a.id], add: ['magic'], first: true), 1);

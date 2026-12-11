@@ -19,6 +19,7 @@ import '../../state/workspace.dart';
 import '../dialogs.dart';
 import '../style.dart';
 import 'markdown_view.dart';
+import 'outline.dart';
 import '../toast.dart';
 
 final _anchorOnly = RegExp(r'^\s*\^([A-Za-z0-9-]+)\s*$');
@@ -82,7 +83,18 @@ class _DocumentBodyState extends State<DocumentBody> {
   /// the press itself changes the selection before the tap completes.
   (int, String)? _armedSelection;
 
+  /// Block indexes of the headings the outline lists, and the one whose
+  /// section is at the top of the view.
+  List<int> _headings = const [];
+  int? _activeHeading;
+
   Artifact get artifact => widget.artifact;
+
+  @override
+  void initState() {
+    super.initState();
+    _scroll.addListener(_trackSection);
+  }
 
   @override
   void didUpdateWidget(DocumentBody old) {
@@ -93,6 +105,7 @@ class _DocumentBodyState extends State<DocumentBody> {
       _selectedBlocks.clear();
       _selectionBlock = null;
       _selectedText = '';
+      _activeHeading = null;
       if (_scroll.hasClients) _scroll.jumpTo(0);
     }
   }
@@ -564,6 +577,67 @@ class _DocumentBodyState extends State<DocumentBody> {
     });
   }
 
+  // ---------------------------------------------------------------- outline
+
+  /// Marks the section being read: the last heading at or above the top of
+  /// the view (near the bottom of the document, the last one in view).
+  void _trackSection() {
+    if (!_scroll.hasClients || _headings.isEmpty) return;
+    final view = _scroll.position.context.notificationContext?.findRenderObject();
+    if (view is! RenderBox) return;
+    final atEnd = _scroll.position.extentAfter < 4;
+    final line = atEnd ? view.size.height * 0.6 : 96.0;
+    int? active;
+    for (final i in _headings) {
+      final box = i < _tileKeys.length ? _tileKeys[i].currentContext?.findRenderObject() : null;
+      if (box is! RenderBox || !box.attached) continue;
+      if (box.localToGlobal(Offset.zero, ancestor: view).dy > line) break;
+      active = i;
+    }
+    if (active != _activeHeading) setState(() => _activeHeading = active);
+  }
+
+  void _jumpToBlock(int index) {
+    final ctx = index < _tileKeys.length ? _tileKeys[index].currentContext : null;
+    if (ctx == null) return;
+    Scrollable.ensureVisible(ctx, duration: const Duration(milliseconds: 250), curve: Curves.easeOut);
+    setState(() => _activeHeading = index);
+  }
+
+  /// [scroller] with the document's outline beside the text when the window
+  /// leaves room for it on the right, else as a button. A document with
+  /// fewer than two headings has none.
+  Widget _withOutline(MarkdownDoc doc, Widget scroller) {
+    final entries = outlineOf(doc);
+    _headings = [for (final e in entries) e.block];
+    if (entries.length < 2) return scroller;
+    return LayoutBuilder(
+      builder: (context, c) {
+        // The text column is at most 820 wide and centred; the outline takes
+        // the margin on its right.
+        final side = (c.maxWidth - 820) / 2 - 24;
+        final wide = side >= 180;
+        return Stack(
+          children: [
+            Positioned.fill(child: scroller),
+            Positioned(
+              top: 16,
+              right: wide ? 28 : 20,
+              width: wide ? (side - 24).clamp(156.0, 260.0) : null,
+              child: DocumentOutline(
+                entries: entries,
+                active: _activeHeading,
+                onJump: _jumpToBlock,
+                compact: !wide,
+                maxHeight: c.maxHeight - 40,
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
   // ---------------------------------------------------------------- build
 
   @override
@@ -670,7 +744,7 @@ class _DocumentBodyState extends State<DocumentBody> {
           border: _filesOver || candidates.isNotEmpty ? Border.all(color: scheme.primary, width: 2) : null,
           color: _filesOver || candidates.isNotEmpty ? scheme.primary.withValues(alpha: 0.04) : null,
         ),
-        child: Scrollbar(
+        child: _withOutline(doc, Scrollbar(
       controller: _scroll,
       child: SingleChildScrollView(
         controller: _scroll,
@@ -717,7 +791,7 @@ class _DocumentBodyState extends State<DocumentBody> {
           ),
         ),
       ),
-        ),
+        )),
         ),
       ),
     );
