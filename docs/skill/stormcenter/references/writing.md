@@ -20,14 +20,24 @@ Create it with `create_artifact`: type `idea`, parent the section folder, plus f
 ```
 A team can invite guests who see only the boards shared with them, and never take a seat.
 
-Why: agencies work with clients who must not see the rest of the workspace ([[<id>|Who shares a workspace]]).
+**Why:** agencies work with clients who must not see the rest of the workspace ([[<id>|Who shares a workspace]]).
 
-How it works: an owner shares a board with an email address; the guest opens it from the link, can comment, and sees nothing else in the workspace.
+**How it works:** an owner shares a board with an email address; the guest opens it from the link, can **comment**, and sees nothing else in the workspace.
 
-Costs: every board needs per-person access checks, and search must leave out what a guest can't see.
+**Costs:**
+- every board needs per-person access checks
+- search must leave out what a guest can't see
 
-Sources: [[<id>|Interviews: three agencies]].
+**Sources:** [[<id>|Interviews: three agencies]].
 ```
+
+### Formatting
+
+A reader skims before reading, on a card and in the document, so the Markdown shows the structure:
+- **Bold labels** for the parts of a short document (**Why:**, **How it works:**, **Costs:**), so each part can be found at a glance.
+- **`##` headings** once a document has more than about four parts, or a part runs past a paragraph. The app lists headings in the document's outline, and `read_artifact` with `section` reads one.
+- **Lists** for three or more parallel items (costs, options, examples) rather than a sentence of commas.
+- **Bold** the one or two key terms of a paragraph, not whole sentences. A catalogue gets a `##` heading per group.
 
 Then:
 - `link` it to where it comes from (`expands` the source idea, `depends-on` what it needs), and mark rivals `alternative-to`.

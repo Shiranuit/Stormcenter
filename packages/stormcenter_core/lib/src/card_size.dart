@@ -1,11 +1,28 @@
 import 'dart:math' as math;
 
+import 'kanban.dart';
 import 'markdown.dart';
 import 'model.dart';
 
 /// Default size of an artifact card on a whiteboard.
 const cardWidth = 320.0;
 const cardHeight = 220.0;
+
+/// A Kanban column's width, the gap between columns and the space around
+/// them, on its page and on a whiteboard card alike.
+const kanbanColumnWidth = 290.0, kanbanColumnGap = 12.0, kanbanPadding = 10.0;
+
+/// The size a whiteboard card for [kanban] needs to show all its columns
+/// at board scale (a card draws them as large as text on any other card),
+/// and up to [cards] cards of its longest column. Estimated: about 120 a
+/// card, under the card's and the column's headers.
+(double, double) estimateKanbanCardSize(Kanban kanban, {int cards = 5}) {
+  final n = math.max(kanban.columns.length, 1);
+  final width = n * (kanbanColumnWidth + kanbanColumnGap) - kanbanColumnGap + 2 * kanbanPadding + 8;
+  final longest = kanban.columns.fold(0, (m, c) => math.max(m, c.cards.length));
+  final height = 56 + 2 * kanbanPadding + 8 + 44 + math.min(longest, cards) * 120 + (longest > cards ? 24 : 0);
+  return (width.roundToDouble(), height.clamp(320, 1000).roundToDouble());
+}
 
 /// Widths a long document's card may grow to, to show it all.
 const fitWidths = [400.0, 480.0, 560.0, 640.0, 800.0, 1040.0, 1280.0];

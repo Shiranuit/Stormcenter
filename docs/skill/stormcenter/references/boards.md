@@ -35,8 +35,9 @@ A whiteboard per section would only repeat the folders, and relations between se
 - **One frame per section**, titled like its folder. Lay out sections that relate most next to each other.
 - **Subframes by subtopic,** three to six per section, each named for what its cards share ("Pricing tiers", "The villain's arc", "Sampling method"). Don't make subframes by status ("Decided", "Open"): the badges and the tracker already show status.
 - **Inside a subframe:** the source or decided core first, the ideas that expand it beside it, rivals side by side, and each question right below the card it is about.
-- **The section's tracker and its topic boards** go as cards in the section frame.
+- **The section's tracker and its topic boards** go as cards in the section frame. A Kanban card shows its columns at board scale, all of them by default (about 1,550 wide for five). In a section frame, give it `w: 620` to show the first two columns, unless the frame is that wide anyway.
 - **Size.** Keep a subframe to about 15 cards and a section to about 40. Past that, move the detail to a topic board.
+- **Cards too small to read:** cards of one size lay out cleanly. When they show too little, `scale_on_board` on the frame (or the whole map) enlarges them together and keeps the layout, instead of resizing each.
 
 ## Building or reorganising a section frame
 

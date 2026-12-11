@@ -1158,7 +1158,9 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
             'existing content. A node placed in the area of a frame, or given '
             'frame, joins that frame. Without w and h, a document card is '
             'sized to its text (estimated; wider for a long one, up to 640x900: '
-            'fit in update_board_nodes sizes it to all its text). To frame '
+            'fit in update_board_nodes sizes it to all its text), and a Kanban '
+            'card to show all its columns: cards draw their content at board '
+            'scale, so a bigger card shows more of it. To frame '
             'nodes already placed, use '
             'frame_on_board.',
         inputSchema: Schema.object(
@@ -1357,6 +1359,29 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
     ),
     (
       Tool(
+        name: 'scale_on_board',
+        description:
+            'Scales nodes as one piece, keeping their layout: each card keeps '
+            'its aspect ratio, and the gaps between them scale too, from the '
+            'top-left corner of what is picked. A frame brings everything it '
+            'holds. What lay to the right or below moves out of the way. Use '
+            'it to show more of every card (1.5) without arranging again.',
+        inputSchema: Schema.object(
+          properties: {
+            'board': Schema.string(),
+            'ids': Schema.list(
+              items: Schema.string(),
+              description: 'Nodes or frames to scale; default the whole board.',
+            ),
+            'factor': Schema.num(description: 'From 0.25 to 4: 1.5 makes everything half as large again.'),
+          },
+          required: ['board', 'factor'],
+        ),
+      ),
+      _scale,
+    ),
+    (
+      Tool(
         name: 'arrange_by_connections',
         description:
             'Lays a whiteboard out by its connectors, inside one frame or over '
@@ -1437,7 +1462,7 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
                     Schema.string(),
                     'Group to put the node in (any id); null takes it out of its group.',
                   ),
-                  'fit': Schema.bool(description: 'Size a document card, or a shape, to its text.'),
+                  'fit': Schema.bool(description: 'Size a document card or a shape to its text, a Kanban card to all its columns.'),
                   'show': _orNull(
                     Schema.list(items: Schema.num()),
                     'A nested board card: the region [x, y, w, h] of its board it shows; null: all of it.',
@@ -2688,7 +2713,13 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
           };
           // Fitted, but a long document (a glossary) stays a card: 640
           // wide and 900 tall at most; fit in update_board_nodes shows all.
-          final fitted = doc == null || s['w'] != null
+          final kanban = project.artifact(s['artifact'] as String? ?? '')?.kind == ArtifactKind.kanban;
+          final fitted = s['w'] != null
+              ? null
+              // A Kanban card shows all its columns, at board scale.
+              : kanban
+              ? estimateKanbanCardSize(project.readKanban(s['artifact'] as String))
+              : doc == null
               ? null
               : switch (estimateCardSize(doc)) {
                   (final fw, _) when fw > 640 => (640.0, estimateCardHeight(doc, width: 640)),
@@ -2853,6 +2884,15 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
   CallToolResult _tidy(Map<String, Object?> args) {
     final moved = project.tidyBoard(_string(args, 'board'), gap: (args['gap'] as num?)?.toDouble() ?? 40);
     return _text(moved == 0 ? 'Nothing overlapped.' : 'Moved $moved node(s).');
+  }
+
+  CallToolResult _scale(Map<String, Object?> args) {
+    final boardId = _string(args, 'board');
+    final board = project.readBoard(boardId);
+    final ids = _optStrings(args, 'ids') ?? [for (final n in board.nodes) if (board.frameOf(n.id) == null) n.id];
+    final factor = (args['factor'] as num?)?.toDouble() ?? (throw ProjectException('factor is required'));
+    final n = project.scaleNodes(boardId, ids, factor);
+    return _text(n == 0 ? 'Nothing to scale.' : 'Scaled $n node(s) by $factor.');
   }
 
   CallToolResult _foldAnswered(Map<String, Object?> args) {

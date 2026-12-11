@@ -2908,10 +2908,11 @@ class Project {
           ..h = h;
       } else if (u['fit'] == true) {
         final a = artifact(node.artifact ?? '');
-        if (a == null || a.kind != ArtifactKind.document) {
-          throw ProjectException('Only a document card or a shape can be fitted to its text ("$id" is neither)');
+        if (a == null || (a.kind != ArtifactKind.document && a.kind != ArtifactKind.kanban)) {
+          throw ProjectException('Only a document or Kanban card or a shape can be fitted to its content ("$id" is none)');
         }
-        final (w, h) = estimateCardSize(a);
+        // A Kanban shows all its columns, at board scale.
+        final (w, h) = a.kind == ArtifactKind.kanban ? estimateKanbanCardSize(readKanban(a.id)) : estimateCardSize(a);
         node
           ..w = w
           ..h = h;
@@ -3371,6 +3372,85 @@ class Project {
   /// fits them), then frames and loose nodes keep their rows; [gap] apart
   /// inside frames and twice that between them. Things only move right or
   /// down, by as much as needed. Returns how many nodes moved.
+  /// Scales nodes [ids] of board [boardId] by [factor] as one piece: every
+  /// node keeps its aspect ratio and its place in the layout, which grows
+  /// or shrinks from the top-left corner of what was picked (inside a
+  /// single frame, from its top-left corner within). A frame brings all it
+  /// holds, and the bends of connectors among them follow. Frames then fit
+  /// their contents. What lay wholly to the right of the picked nodes moves
+  /// by what they grew in width, and what lay below by what they grew in
+  /// height, so rows and columns of frames stay aligned; anything still
+  /// overlapping is then pushed apart. Returns how many nodes changed size.
+  int scaleNodes(String boardId, List<String> ids, double factor) {
+    if (!(factor >= 0.25 && factor <= 4)) {
+      throw ProjectException('factor is between 0.25 and 4, not $factor');
+    }
+    final board = readBoard(boardId);
+    final picked = [
+      for (final id in ids) board.node(id) ?? (throw ProjectException('No node "$id" on this board')),
+    ];
+    if (picked.isEmpty || factor == 1) return 0;
+    final all = <String>{};
+    void take(BoardNode n) {
+      if (!all.add(n.id)) return;
+      for (final id in n.members ?? const <String>[]) {
+        if (board.node(id) case final m?) take(m);
+      }
+    }
+
+    picked.forEach(take);
+    final only = picked.length == 1 && picked.single.type == BoardNodeType.frame ? picked.single : null;
+    final b = _bounds(picked);
+    // The frames around what was picked grow with it rather than move.
+    final around = {for (final n in picked) ...board.framesOf(n).map((f) => f.id)}..removeAll(all);
+    final rest = [for (final n in board.nodes) if (!all.contains(n.id) && !around.contains(n.id)) n];
+    final rightOf = {for (final n in rest) if (n.x >= b.right) n.id};
+    final below = {for (final n in rest) if (n.y >= b.bottom) n.id};
+    final ox = only == null ? b.left : only.x + Board.framePadding;
+    final oy = only == null ? b.top : only.y + frameTitleBand + Board.framePadding;
+    double sx(double x) => (ox + (x - ox) * factor).roundToDouble();
+    double sy(double y) => (oy + (y - oy) * factor).roundToDouble();
+    var sized = 0;
+    for (final n in board.nodes) {
+      if (!all.contains(n.id) || n == only) continue;
+      n
+        ..x = sx(n.x)
+        ..y = sy(n.y);
+      // A frame that holds something fits it below; an empty one scales.
+      if (n.type != BoardNodeType.frame || (n.members?.isEmpty ?? true)) {
+        n
+          ..w = (n.w * factor).roundToDouble()
+          ..h = (n.h * factor).roundToDouble();
+        sized++;
+      }
+    }
+    for (final e in board.edges) {
+      if (all.contains(e.from) && all.contains(e.to)) {
+        e.points = [for (final (x, y) in e.points) (sx(x), sy(y))];
+      }
+    }
+    board.fitFrames();
+    final grown = _bounds(picked);
+    final dx = grown.right - b.right, dy = grown.bottom - b.bottom;
+    for (final n in rest) {
+      n
+        ..x += rightOf.contains(n.id) ? dx : 0
+        ..y += below.contains(n.id) ? dy : 0;
+    }
+    for (final e in board.edges) {
+      if (rightOf.contains(e.from) && rightOf.contains(e.to) || below.contains(e.from) && below.contains(e.to)) {
+        e.points = [
+          for (final (x, y) in e.points)
+            (x + (rightOf.contains(e.from) ? dx : 0), y + (below.contains(e.from) ? dy : 0)),
+        ];
+      }
+    }
+    board.fitFrames();
+    writeBoard(boardId, board);
+    tidyBoard(boardId);
+    return sized;
+  }
+
   int tidyBoard(String boardId, {double gap = 40}) {
     final board = readBoard(boardId);
     board.fitFrames();

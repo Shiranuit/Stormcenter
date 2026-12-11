@@ -10,6 +10,7 @@ import 'package:stormcenter/ui/sidebar.dart';
 import 'package:stormcenter/ui/style.dart';
 import 'package:stormcenter/ui/template_page.dart';
 import 'package:stormcenter/ui/type_page.dart';
+import 'package:stormcenter/ui/document/outline.dart';
 import 'package:stormcenter/ui/workspace_screen.dart';
 import 'package:stormcenter_core/stormcenter_core.dart';
 import 'package:flutter/gestures.dart' show PointerDeviceKind, kSecondaryButton;
@@ -88,6 +89,41 @@ void main() {
     );
     expect(find.text('First paragraph, edited', findRichText: true), findsOneWidget);
     expect(errors, isEmpty);
+  });
+
+  testWidgets('a document with headings shows its contents, and a click jumps there', variant: _linux, (tester) async {
+    final filler = List.filled(12, 'A paragraph long enough to take some room on the page, so the document scrolls.').join('\n\n');
+    final a = project.createArtifact(
+      title: 'Doc',
+      body: 'Intro.\n\n## Why it matters\n\n$filler\n\n### A detail of [[x|Something]]\n\n$filler\n\n## **Costs**\n\n$filler\n',
+    );
+    await pumpApp(tester);
+    tester.view.physicalSize = const Size(2200, 1000);
+    ws.open(a.id);
+    await tester.pumpAndSettle();
+
+    final outline = find.byType(DocumentOutline);
+    expect(outline, findsOneWidget);
+    expect(find.descendant(of: outline, matching: find.text('CONTENTS')), findsOneWidget);
+    expect(find.descendant(of: outline, matching: find.text('A detail of Something')), findsOneWidget);
+    // The heading in the text, not its entry in the outline.
+    double headingTop(String text) => find
+        .byWidgetPredicate((w) => w is RichText && w.text.toPlainText().trim() == text)
+        .evaluate()
+        .where((e) => e.findAncestorWidgetOfExactType<DocumentOutline>() == null)
+        .map((e) => (e.renderObject! as RenderBox).localToGlobal(Offset.zero).dy)
+        .first;
+    expect(headingTop('Costs'), greaterThan(1000), reason: 'below the fold at first');
+    await tester.tap(find.descendant(of: outline, matching: find.text('Costs')));
+    await tester.pumpAndSettle();
+    expect(headingTop('Costs'), lessThan(300));
+    expect(errors, isEmpty);
+  });
+
+  test('outline titles drop their Markdown', () {
+    expect(plainHeading('**Why** it [[a1|matters]] and `how`'), 'Why it matters and how');
+    final doc = MarkdownDoc('# Top\n\ntext\n\n## Part ^a1\n\n#### Too deep\n');
+    expect([for (final e in outlineOf(doc)) (e.level, e.title)], [(1, 'Top'), (2, 'Part')]);
   });
 
   testWidgets('Add text appends a block', variant: _linux, (tester) async {

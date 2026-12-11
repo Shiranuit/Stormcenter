@@ -834,6 +834,8 @@ class BoardCanvasState extends State<BoardCanvas> {
     if (a == null) return;
     final (w, h) = switch (a.kind) {
       ArtifactKind.board => (420.0, 300.0),
+      // All its columns, at board scale.
+      ArtifactKind.kanban => _kanbanSize(a.id) ?? (900.0, 500.0),
       ArtifactKind.web => (480.0, 360.0),
       ArtifactKind.image => (320.0, 260.0),
       _ => (300.0, 220.0),
@@ -1064,15 +1066,31 @@ class BoardCanvasState extends State<BoardCanvas> {
   /// needs; a card that would be over [fitRatio] times taller than wide
   /// widens instead, to the narrowest of [fitWidths] at which it no longer
   /// is (else the widest). Then tidies the board, if [tidy].
+  /// The size a card needs to show Kanban [id] whole, at board scale.
+  (double, double)? _kanbanSize(String id) {
+    try {
+      return estimateKanbanCardSize(_ws.project.readKanban(id));
+    } on ProjectException {
+      return null;
+    }
+  }
+
   Future<void> fitCards(Iterable<String> ids, {bool tidy = true, String label = 'Fit to content'}) async {
     final board = _board;
     if (board == null) return;
+    // A Kanban's card is sized from its columns and cards, without drawing.
+    final kanbans = <String, (double, double)>{
+      for (final id in ids)
+        if (board.node(id) case final n? when n.type == BoardNodeType.artifact)
+          if (_ws.project.artifact(n.artifact ?? '')?.kind == ArtifactKind.kanban)
+            n.id: ?_kanbanSize(n.artifact!),
+    };
     final docs = [
       for (final id in ids)
         if (board.node(id) case final n? when n.type == BoardNodeType.artifact)
           if (_ws.project.artifact(n.artifact ?? '')?.kind == ArtifactKind.document) n,
     ];
-    if (docs.isEmpty) return;
+    if (docs.isEmpty && kanbans.isEmpty) return;
     double clampH(double h) => h.clamp(120.0, 2400.0).roundToDouble();
     final first = await _measure({for (final n in docs) n.id: (n, n.w)});
     final size = <String, (double, double)>{
@@ -1105,6 +1123,9 @@ class BoardCanvasState extends State<BoardCanvas> {
       for (final MapEntry(key: id, value: (w, h)) in size.entries)
         if (live.node(id) case final n?)
           if ((clampH(h) - n.h).abs() > 2 || w != n.w) {'id': id, 'w': w, 'h': clampH(h)},
+      for (final MapEntry(key: id, value: (w, h)) in kanbans.entries)
+        if (live.node(id) case final n?)
+          if (w != n.w || h != n.h) {'id': id, 'w': w, 'h': h},
     ];
     if (changes.isEmpty) return;
     _ws.mutate(label: label, (p) {
@@ -1133,6 +1154,23 @@ class BoardCanvasState extends State<BoardCanvas> {
   }
 
   void fitSelection() => fitCards(_selected.toList());
+
+  /// Scales [ids] (the whole board when null) as one piece: every card
+  /// keeps its aspect ratio and its place in the layout, and what lay to
+  /// the right or below moves out of the way (see [Project.scaleNodes]).
+  void scaleNodes(List<String>? ids, double factor) {
+    final board = _board;
+    if (board == null) return;
+    final pick = ids ?? [for (final n in board.nodes) if (board.frameOf(n.id) == null) n.id];
+    if (pick.isEmpty) return;
+    _ws.mutate(label: 'Scale', (p) => p.scaleNodes(widget.boardId, pick, factor));
+  }
+
+  Future<double?> _askScale(Offset global) => showMenu<double>(
+    context: context,
+    position: RelativeRect.fromLTRB(global.dx, global.dy, global.dx, global.dy),
+    items: [for (final (f, label) in scaleChoices) PopupMenuItem(value: f, height: 34, child: Text(label))],
+  );
 
   /// Group [f] drawn as a tile: its name and what it holds.
   Widget _tile(Board board, BoardNode f, Workspace ws, {required bool text}) {
@@ -1599,6 +1637,7 @@ class BoardCanvasState extends State<BoardCanvas> {
           if (canUngroup) item('ungroup', Icons.layers_clear_outlined, 'Ungroup (Ctrl+Shift+G)'),
           item('copy', Icons.copy_rounded, 'Copy'),
           item('duplicate', Icons.control_point_duplicate_rounded, 'Duplicate'),
+          item('scale', Icons.open_in_full_rounded, 'Scale, keeping the layout...'),
           item('remove', Icons.delete_outline_rounded, 'Remove from board'),
         ] else if (node != null) ...[
           if (node.type == BoardNodeType.shape && (node.shape ?? 'rect') == 'rect')
@@ -1612,6 +1651,7 @@ class BoardCanvasState extends State<BoardCanvas> {
           if (canUngroup) item('ungroup', Icons.layers_clear_outlined, 'Ungroup (Ctrl+Shift+G)'),
           item('copy', Icons.copy_rounded, 'Copy'),
           item('duplicate', Icons.control_point_duplicate_rounded, 'Duplicate'),
+          item('scale', Icons.open_in_full_rounded, 'Scale, keeping the layout...'),
           item('remove', Icons.delete_outline_rounded, 'Remove from board'),
         ] else ...[
           item('paste', Icons.content_paste_rounded, 'Paste here'),
@@ -1624,6 +1664,7 @@ class BoardCanvasState extends State<BoardCanvas> {
           item('tidy', Icons.auto_awesome_mosaic_outlined, 'Tidy up: spread out what overlaps'),
           item('links', Icons.hub_outlined, 'Arrange by connections: linked cards side by side'),
           item('fitAll', Icons.height_rounded, 'Fit every card to its text'),
+          item('scaleAll', Icons.open_in_full_rounded, 'Scale everything, keeping the layout...'),
           if (_board?.foldAnswered ?? false)
             item('unfold', Icons.unfold_more_rounded, 'Show answered questions as cards')
           else
@@ -1680,6 +1721,9 @@ class BoardCanvasState extends State<BoardCanvas> {
         if (placed.isNotEmpty) setState(() => _editing = placed.first.id);
       case 'tidy':
         tidy();
+      case 'scale' || 'scaleAll':
+        final factor = await _askScale(global);
+        if (factor != null && mounted) scaleNodes(choice == 'scale' ? _selected.toList() : null, factor);
       case 'links':
         arrangeByLinks();
       case 'fold' || 'unfold':
@@ -3154,9 +3198,22 @@ class BoardCanvasState extends State<BoardCanvas> {
           _BarButton(icon: Icons.select_all_rounded, tooltip: 'Turn into a frame', onPressed: rectanglesToFrames),
         );
       }
-      if (nodes.any((n) => _ws.project.artifact(n.artifact ?? '')?.kind == ArtifactKind.document)) {
+      if (nodes.any(
+        (n) => const [ArtifactKind.document, ArtifactKind.kanban].contains(_ws.project.artifact(n.artifact ?? '')?.kind),
+      )) {
         children.add(_BarButton(icon: Icons.height_rounded, tooltip: 'Fit to content', onPressed: fitSelection));
       }
+      children.add(
+        PopupMenuButton<double>(
+          tooltip: 'Scale, keeping the layout',
+          icon: const Icon(Icons.open_in_full_rounded, size: 18),
+          style: IconButton.styleFrom(visualDensity: VisualDensity.compact),
+          onSelected: (f) => scaleNodes(_selected.toList(), f),
+          itemBuilder: (_) => [
+            for (final (f, label) in scaleChoices) PopupMenuItem(value: f, height: 34, child: Text(label)),
+          ],
+        ),
+      );
       if (nodes.length == 1 && nodes.first.type == BoardNodeType.artifact) {
         final a = _ws.project.artifact(nodes.first.artifact ?? '');
         if (a != null && _usableInPlace(a)) {
@@ -3248,6 +3305,14 @@ class BoardCanvasState extends State<BoardCanvas> {
     ];
   }
 }
+
+/// The factors offered to scale nodes by, with their labels.
+const scaleChoices = [
+  (0.75, 'Smaller (×0.75)'),
+  (1.25, 'Larger (×1.25)'),
+  (1.5, 'Larger (×1.5)'),
+  (2.0, 'Twice as large (×2)'),
+];
 
 class _BarButton extends StatelessWidget {
   const _BarButton({required this.icon, required this.tooltip, required this.onPressed});
