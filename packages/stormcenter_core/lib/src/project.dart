@@ -2814,7 +2814,7 @@ class Project {
 
   int _foldAnswered(String boardId) {
     final folded = _answeredOn(readBoard(boardId)).keys.map((n) => n.id).toList();
-    if (folded.isNotEmpty) removeFromBoard(boardId, folded);
+    if (folded.isNotEmpty) removeFromBoard(boardId, folded, closeGaps: true);
     return folded.length;
   }
 
@@ -3028,6 +3028,8 @@ class Project {
       ..pruneFrames()
       ..pruneGroups()
       ..fitFrames();
+    // A frame that grew moves aside what it now reaches.
+    if (before != null) board.makeRoom(before);
     if (before != null) board.keepRoutes(before);
     a.file ??= 'boards/${a.id}.board.json';
     _writeBoardFile(a.file!, board);
@@ -3494,6 +3496,9 @@ class Project {
         if (f.type == BoardNodeType.frame) f.id: Board.boxOf(f),
     };
     final moved = <String>[];
+    // Put in a frame without a place: under what it holds, after the write.
+    final below = <String, List<String>>{};
+    final fill = <String>{};
     for (final u in updates) {
       final id = u['id'] as String?;
       final node = id == null ? null : board.node(id);
@@ -3593,14 +3598,36 @@ class Project {
           ..h = h
           ..compact = a.kind == ArtifactKind.document && u['lead'] == true;
       }
+      final to = u['frame'] as String?;
       if (u.containsKey('frame')) {
-        _setFrame(board, node, u['frame'] as String?);
+        if (to != null && to.isNotEmpty && u['x'] is! num && u['y'] is! num && board.frameOf(node.id)?.id != to) {
+          // Checked now, joined after the write, under what it holds (in
+          // the frame where it stands, it would stretch the frame).
+          _setFrame(board, node, to);
+          _setFrame(board, node, null);
+          (below[to] ??= []).add(node.id);
+        } else {
+          _setFrame(board, node, to);
+        }
       } else if (dx != 0 || dy != 0) {
         moved.add(node.id);
+      }
+      if (u['fill'] == true) {
+        final f = to != null && to.isNotEmpty ? board.node(to) : board.frameOf(node.id);
+        if (f == null) throw ProjectException('fill makes a card as wide as its frame; "$id" is in none');
+        if (below[f.id]?.contains(node.id) ?? false) {
+          fill.add(node.id);
+        } else {
+          _fillWidth(node, f.w - 2 * Board.framePadding);
+          if (u['x'] is! num) node.x = f.x + Board.framePadding;
+        }
       }
     }
     board.regroup(moved, frames: frames);
     writeBoard(boardId, board);
+    for (final MapEntry(key: f, value: ids) in below.entries) {
+      addToFrame(boardId, f, ids, below: true, fill: fill);
+    }
   }
 
   /// Changes connectors of board [boardId]. Each update names one by `id`
@@ -3703,9 +3730,18 @@ class Project {
   }
 
   /// Puts nodes [ids] in frame [frameId] of board [boardId]. With [below],
-  /// they are laid out under what the frame already holds, in rows as wide
-  /// as the frame (or [rowWidth]).
-  void addToFrame(String boardId, String frameId, List<String> ids, {bool below = false, double? rowWidth}) {
+  /// they are laid out under what the frame already holds, inside its
+  /// padding, in rows as wide as the frame (or [rowWidth]). Those of
+  /// [fill] take the width of the frame's inside (a row to themselves),
+  /// a document card the height its text then needs.
+  void addToFrame(
+    String boardId,
+    String frameId,
+    List<String> ids, {
+    bool below = false,
+    double? rowWidth,
+    Set<String> fill = const {},
+  }) {
     final board = readBoard(boardId);
     final frame = board.node(frameId);
     if (frame == null || frame.type != BoardNodeType.frame) throw ProjectException('No frame "$frameId" on this board');
@@ -3724,6 +3760,7 @@ class Project {
     for (final id in ids) {
       final n = board.node(id) ?? (throw ProjectException('No node "$id" on this board'));
       _setFrame(board, n, frameId);
+      if (fill.contains(id)) _fillWidth(n, limit - left);
       if (below) {
         if (x > left && x + n.w > limit) {
           x = left;
@@ -3738,6 +3775,18 @@ class Project {
       }
     }
     writeBoard(boardId, board);
+  }
+
+  /// Makes card [n] [width] wide; a document card takes the height its
+  /// text then needs (its opening, for a compact one).
+  void _fillWidth(BoardNode n, double width) {
+    n.w = math.max(width, 80).roundToDouble();
+    final a = artifact(n.artifact ?? '');
+    if (a?.kind == ArtifactKind.document) {
+      n.h = n.compact
+          ? estimateLeadHeight(a!, width: n.w)
+          : estimateCardHeight(a!, width: n.w, max: documentCardMaxHeight);
+    }
   }
 
   /// Groups nodes [nodeIds] and connectors or lines [edgeIds] of board
@@ -4587,10 +4636,21 @@ class Project {
 
   /// Removes nodes and/or edges. Removing a node removes its edges but
   /// keeps their relations. Removing an edge itself deletes its relation
-  /// too, unless another connector on this board still draws it.
-  void removeFromBoard(String boardId, List<String> ids) {
+  /// too, unless another connector on this board still draws it. With
+  /// [closeGaps], a card taken out of a frame leaves no hole there
+  /// ([Board.closeGaps]).
+  void removeFromBoard(String boardId, List<String> ids, {bool closeGaps = false}) {
     final board = readBoard(boardId);
     final targets = ids.toSet();
+    final holes = <String, List<Box>>{};
+    if (closeGaps) {
+      for (final id in targets) {
+        final n = board.node(id);
+        final f = board.frameOf(id);
+        if (n == null || f == null || n.type != BoardNodeType.artifact || targets.contains(f.id)) continue;
+        (holes[f.id] ??= []).add(Board.boxOf(n));
+      }
+    }
     // What a removed frame held stays, in the frame around it if any.
     for (final id in targets) {
       final f = board.node(id);
@@ -4608,6 +4668,10 @@ class Project {
     // Drawn lines keep a removed node's end as a free point.
     removedEdges.addAll(board.dropEnds({for (final n in board.nodes) if (targets.contains(n.id)) n.id}));
     board.nodes.removeWhere((n) => targets.contains(n.id));
+    board.pruneFrames();
+    for (final MapEntry(key: f, value: h) in holes.entries) {
+      if (board.node(f) case final frame?) board.closeGaps(frame, h);
+    }
     final stillUsed = {for (final e in board.edges) ?e.relation};
     // Deleting a connector deletes its relation; taking a card off the
     // board takes its connectors away but keeps the relations.

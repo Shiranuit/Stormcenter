@@ -1174,7 +1174,12 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
                   'w': Schema.num(),
                   'h': Schema.num(),
                   'frame': Schema.string(
-                    description: 'A frame to put it in. Without x/y it goes in a row under what the frame holds.',
+                    description: 'A frame to put it in. Without x/y it goes in a row under what the frame holds, '
+                        'inside its padding.',
+                  ),
+                  'fill': Schema.bool(
+                    description: 'With frame: as wide as the inside of the frame, on a row of its own (a tracker '
+                        'across a section); a document card takes the height its text then needs.',
                   ),
                   'group': Schema.string(
                     description:
@@ -1417,7 +1422,8 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
             'moves what it holds. A node moved into the area of a frame joins '
             'that frame, and one moved out of the area of its frame leaves it; '
             'frame (a frame id, or null for none) sets that outright. Frames '
-            'always fit what they hold, so the x/y/w/h of a frame only matter '
+            'always fit what they hold (one that grows moves aside what lay '
+            'below or to the right of it), so the x/y/w/h of a frame only matter '
             'while it is empty. group (any id; null: none) puts nodes in a '
             'group: nodes sharing one are picked, moved and scaled as one in '
             'the app, with nothing drawn around them; a group left with one '
@@ -1445,7 +1451,15 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
                   'dash': _orNull(Schema.string(), "A shape's outline: solid, dashed or dotted; null: solid."),
                   'shape': Schema.string(description: 'rect, ellipse or polygon (triangle and diamond are polygons of 3 and 4 sides).'),
                   'sides': Schema.int(description: "A polygon's sides, 3 to 12; the usual: 6."),
-                  'frame': _orNull(Schema.string(), 'Frame to put the node in; null takes it out of its frame.'),
+                  'frame': _orNull(
+                    Schema.string(),
+                    'Frame to put the node in (without x/y: under what it holds, inside its padding); null takes it '
+                    'out of its frame.',
+                  ),
+                  'fill': Schema.bool(
+                    description: 'As wide as the inside of its frame (the one given, else its own), at its left '
+                        'padding; a document card takes the height its text then needs.',
+                  ),
                   'group': _orNull(
                     Schema.string(),
                     'Group to put the node in (any id); null takes it out of its group.',
@@ -1597,13 +1611,16 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
             'relations themselves are kept): by id, every connector touching '
             'some nodes (connectors_of), or every connector drawing relations '
             'of a type (relation_type), e.g. to take a busy kind of link off '
-            'a map.',
+            'a map. A card taken out of a frame leaves no hole: what stood '
+            'after it in its row moves left, and a row left empty closes up '
+            '(close_gaps: false keeps everything where it is).',
         inputSchema: Schema.object(
           properties: {
             'board': Schema.string(),
             'ids': Schema.list(items: Schema.string(), description: 'Node or connector ids.'),
             'connectors_of': Schema.list(items: Schema.string(), description: 'Node ids: their connectors go.'),
             'relation_type': Schema.string(description: 'Connectors drawing relations of this type go.'),
+            'close_gaps': Schema.bool(description: 'Default true.'),
           },
           required: ['board'],
         ),
@@ -2858,20 +2875,22 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
         }(),
     ];
     final board = _string(args, 'board');
-    // A node going into a frame starts on it, not in the row of loose ones.
+    // A node going into a frame without a place starts aside (on the
+    // frame, it would join a subframe there and stretch it), then goes
+    // under what the frame holds.
     final existing = project.readBoard(board);
     for (var i = 0; i < nodes.length; i++) {
       final s = specs[i].cast<String, Object?>();
-      final f = existing.node(s['frame'] as String? ?? '');
-      if (f != null && (s['x'] == null || s['y'] == null)) {
+      if (existing.node(s['frame'] as String? ?? '') != null && (s['x'] == null || s['y'] == null)) {
         nodes[i]
-          ..x = f.x + Board.framePadding
-          ..y = f.y + Board.frameTitleBand + Board.framePadding;
+          ..x = double.nan
+          ..y = double.nan;
       }
     }
     final placed = project.placeOnBoard(board, nodes);
     // Nodes given a frame go in it: those placed where they were put, the
     // others together under what it holds.
+    Set<String> fill0(int i) => specs[i]['fill'] == true ? {placed[i].id} : const {};
     final below = <String, List<String>>{};
     for (var i = 0; i < placed.length; i++) {
       final s = specs[i].cast<String, Object?>();
@@ -2880,11 +2899,15 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
       if (s['x'] == null || s['y'] == null) {
         (below[frame] ??= []).add(placed[i].id);
       } else {
-        project.addToFrame(board, frame, [placed[i].id]);
+        project.addToFrame(board, frame, [placed[i].id], fill: fill0(i));
       }
     }
+    final fill = {
+      for (var i = 0; i < placed.length; i++)
+        if (specs[i]['fill'] == true && specs[i]['frame'] is String) placed[i].id,
+    };
     for (final MapEntry(key: frame, value: ids) in below.entries) {
-      project.addToFrame(board, frame, ids, below: true, rowWidth: existing.node(frame)?.w);
+      project.addToFrame(board, frame, ids, below: true, rowWidth: existing.node(frame)?.w, fill: fill);
     }
     // Where they ended up, frames having moved them.
     final after = project.readBoard(board);
@@ -3170,7 +3193,7 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
     ];
     final ids = {...?_optStrings(args, 'ids'), ...edges};
     if (ids.isEmpty) return _text('Nothing to remove.');
-    project.removeFromBoard(id, ids.toList());
+    project.removeFromBoard(id, ids.toList(), closeGaps: args['close_gaps'] != false);
     return _text('Removed ${ids.length}: ${ids.join(', ')}');
   }
 
