@@ -965,6 +965,31 @@ Text about beacons.
     expect(reopened.comments.map((c) => c.author), ['user', 'claude', 'user']);
   });
 
+  test('an artifact whose file is held open is not deleted, and nothing else moves', () {
+    final src = File(p.join(dir.path, 'clip.mp4'))..writeAsBytesSync([0, 0, 0, 24]);
+    final clip = project.importFile(src.path);
+    final file = File(p.join(project.root, clip.file!));
+    final open = file.openSync();
+    var closed = false;
+    addTearDown(() {
+      if (!closed) open.closeSync();
+    });
+    expect(
+      () => project.transaction('Delete', () => project.deleteArtifact(clip.id)),
+      throwsA(isA<ProjectException>().having((e) => e.message, 'message', contains('open in another program'))),
+    );
+    expect(project.artifact(clip.id), isNotNull);
+    expect(file.existsSync(), isTrue);
+    expect(Project.open(project.root).artifact(clip.id), isNotNull);
+    // Let go of, it deletes.
+    open.closeSync();
+    closed = true;
+    project.transaction('Delete', () => project.deleteArtifact(clip.id));
+    expect(file.existsSync(), isFalse);
+    project.undo();
+    expect(file.existsSync(), isTrue);
+  }, skip: Platform.isWindows ? false : 'only Windows refuses to move an open file');
+
   test('comments and whole threads are deleted, and undone', () {
     final a = project.createArtifact(title: 'A', body: 'para\n');
     final t = project.comment(artifactId: a.id, author: 'user', body: 'one');

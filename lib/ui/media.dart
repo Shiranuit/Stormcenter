@@ -2,8 +2,46 @@ import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
+import 'package:path/path.dart' as p;
 import 'package:pdfrx/pdfrx.dart';
 import 'package:video_player/video_player.dart';
+
+/// Media files about to be moved (an artifact being deleted): the players
+/// and PDF views showing one close it, since Windows will not move a file
+/// that is open.
+final _lettingGo = ValueNotifier<Set<String>>(const {});
+
+String _mediaKey(String path) => p.normalize(path).toLowerCase();
+
+/// Closes the players and PDF views showing any of [paths], runs [op] once
+/// they have let go of the files, then lets them open again (those still
+/// there, if [op] failed).
+Future<T> withMediaClosed<T>(Iterable<String> paths, T Function() op) async {
+  final keys = {for (final path in paths) _mediaKey(path)};
+  if (keys.isEmpty) return op();
+  _lettingGo.value = {..._lettingGo.value, ...keys};
+  try {
+    await WidgetsBinding.instance.endOfFrame;
+    // Players close their files a moment after they go.
+    await Future<void>.delayed(const Duration(milliseconds: 250));
+    return op();
+  } finally {
+    _lettingGo.value = _lettingGo.value.difference(keys);
+  }
+}
+
+/// [child] while [path] is not being let go of; nothing while it is.
+class _HoldsFile extends StatelessWidget {
+  const _HoldsFile({required this.path, required this.child});
+  final String path;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder(
+    valueListenable: _lettingGo,
+    builder: (context, going, _) => going.contains(_mediaKey(path)) ? const SizedBox.shrink() : child,
+  );
+}
 
 /// Full PDF viewer (scrolls and zooms on its own).
 class PdfFullView extends StatelessWidget {
@@ -13,10 +51,13 @@ class PdfFullView extends StatelessWidget {
   @override
   Widget build(BuildContext context) => ColoredBox(
     color: Theme.of(context).colorScheme.surfaceContainer,
-    child: PdfViewer.file(
-      path,
-      params: PdfViewerParams(
-        backgroundColor: Theme.of(context).colorScheme.surfaceContainer,
+    child: _HoldsFile(
+      path: path,
+      child: PdfViewer.file(
+        path,
+        params: PdfViewerParams(
+          backgroundColor: Theme.of(context).colorScheme.surfaceContainer,
+        ),
       ),
     ),
   );
@@ -96,7 +137,9 @@ class PdfThumbnail extends StatelessWidget {
   final int page;
 
   @override
-  Widget build(BuildContext context) => PdfDocumentViewBuilder.file(
+  Widget build(BuildContext context) => _HoldsFile(path: path, child: _pdf(context));
+
+  Widget _pdf(BuildContext context) => PdfDocumentViewBuilder.file(
     path,
     builder: (context, document) => document == null
         ? const Center(child: SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)))
@@ -114,7 +157,7 @@ class PdfThumbnail extends StatelessWidget {
 
 /// Video or audio player with play/pause, seek, time and volume. Audio
 /// files show just the controls.
-class MediaPlayer extends StatefulWidget {
+class MediaPlayer extends StatelessWidget {
   const MediaPlayer({
     super.key,
     required this.path,
@@ -139,11 +182,21 @@ class MediaPlayer extends StatefulWidget {
   final Widget Function(Widget bar)? wrapBar;
 
   @override
-  State<MediaPlayer> createState() => _MediaPlayerState();
+  Widget build(BuildContext context) => _HoldsFile(path: path, child: _Player(player: this));
 }
 
-class _MediaPlayerState extends State<MediaPlayer> {
-  late final VideoPlayerController _controller = VideoPlayerController.file(File(widget.path));
+/// The player itself: it holds the file open while it is there.
+class _Player extends StatefulWidget {
+  const _Player({required this.player});
+  final MediaPlayer player;
+
+  @override
+  State<_Player> createState() => _MediaPlayerState();
+}
+
+class _MediaPlayerState extends State<_Player> {
+  MediaPlayer get player => widget.player;
+  late final VideoPlayerController _controller = VideoPlayerController.file(File(player.path));
   Object? _error;
 
   /// The volume set (0 to 1), and whether it is muted.
@@ -259,9 +312,9 @@ class _MediaPlayerState extends State<MediaPlayer> {
         ],
       ),
     );
-    final bar = widget.wrapBar?.call(controls) ?? controls;
+    final bar = player.wrapBar?.call(controls) ?? controls;
 
-    if (widget.audioOnly) {
+    if (player.audioOnly) {
       return Container(
         decoration: BoxDecoration(
           color: scheme.surfaceContainerLow,
@@ -284,7 +337,7 @@ class _MediaPlayerState extends State<MediaPlayer> {
             aspectRatio: 16 / 9,
             child: Center(child: SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))),
           );
-    if (!widget.controls) {
+    if (!player.controls) {
       // Small (a card): the picture, a play/pause button over it, and a thin
       // bar for how far it has played.
       final played = ready && value.duration.inMilliseconds > 0
@@ -316,7 +369,7 @@ class _MediaPlayerState extends State<MediaPlayer> {
         ),
       );
     }
-    if (widget.fill) {
+    if (player.fill) {
       return ColoredBox(
         color: scheme.surfaceContainerLow,
         child: Column(
