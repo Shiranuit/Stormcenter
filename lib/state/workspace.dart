@@ -224,6 +224,7 @@ class Workspace extends ChangeNotifier {
   void openTemplate(String key) {
     _template = key;
     _type = null;
+    _field = null;
     notifyListeners();
   }
 
@@ -243,6 +244,7 @@ class Workspace extends ChangeNotifier {
   void openType(String key) {
     _type = key;
     _template = null;
+    _field = null;
     notifyListeners();
   }
 
@@ -250,6 +252,26 @@ class Workspace extends ChangeNotifier {
   void closeType() {
     if (_type == null) return;
     _type = null;
+    notifyListeners();
+  }
+
+  /// The field whose page (what it is, its values, its rules) is open in
+  /// place of [current], if any.
+  String? get openedField => _field;
+  String? _field;
+
+  /// Opens field [key]'s page; opening an artifact leaves it.
+  void openField(String key) {
+    _field = key;
+    _type = null;
+    _template = null;
+    notifyListeners();
+  }
+
+  /// Leaves the field page for what was open before.
+  void closeField() {
+    if (_field == null) return;
+    _field = null;
     notifyListeners();
   }
 
@@ -271,6 +293,7 @@ class Workspace extends ChangeNotifier {
     }
     _template = null;
     _type = null;
+    _field = null;
     if (record && _selected != null && _selected != id) {
       _back.add(_selected!);
       _forward.clear();
@@ -292,6 +315,7 @@ class Workspace extends ChangeNotifier {
   void back() {
     if (_template != null) return closeTemplate();
     if (_type != null) return closeType();
+    if (_field != null) return closeField();
     if (_back.isEmpty) return;
     if (_selected != null) _forward.add(_selected!);
     _selected = _back.removeLast();

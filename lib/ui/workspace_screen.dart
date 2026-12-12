@@ -137,6 +137,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
                             final ws = WorkspaceScope.read(context);
                             if (ws.openedTemplate case final key?) return TemplatePage(templateKey: key);
                             if (ws.openedType case final key?) return TypePage(typeKey: key);
+                            if (ws.openedField case final key?) return FieldPage(fieldKey: key);
                             return const DocumentView();
                           },
                         ),

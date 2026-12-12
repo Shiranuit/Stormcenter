@@ -6,7 +6,7 @@ import 'package:stormcenter_core/stormcenter_core.dart';
 import '../state/workspace.dart';
 import 'dialogs.dart';
 import 'fields.dart';
-import 'filter_editor.dart' show showPopover;
+import 'filter_editor.dart' show filterPropertyIcon, showPopover;
 import 'style.dart';
 
 /// The icon names a type or status can take (see [iconNamed]).
@@ -744,9 +744,20 @@ typedef _Saver = void Function(String label, TypeDef Function(TypeDef t) change)
 /// The selected status: its name, colour, meaning, whether it is struck
 /// through, where new documents start, its place in the order.
 class _StatusEditor extends StatefulWidget {
-  const _StatusEditor({super.key, required this.type, required this.value, required this.onSave, required this.onDeleted});
+  const _StatusEditor({
+    super.key,
+    required this.type,
+    required this.value,
+    required this.onSave,
+    required this.onDeleted,
+    this.fieldKey,
+  });
   final TypeDef type;
   final String value;
+
+  /// Set when [type] stands for this choice field: a value is edited, not
+  /// a status (no start, no strike-through).
+  final String? fieldKey;
   final _Saver onSave;
   final VoidCallback onDeleted;
 
@@ -785,9 +796,16 @@ class _StatusEditorState extends State<_StatusEditor> {
     final s = t.status(widget.value)!;
     final scheme = Theme.of(context).colorScheme;
     final index = t.statuses.indexOf(s);
-    final inIt = ws.project.artifacts.where((a) => a.type == t.key && a.status == s.value).length;
+    final field = widget.fieldKey;
+    final noun = field == null ? 'status' : 'value';
+    final inIt = field == null
+        ? ws.project.artifacts.where((a) => a.type == t.key && a.status == s.value).length
+        : ws.project.artifacts.where((a) => switch (a.fields[field]) {
+            final List<Object?> l => l.contains(s.value),
+            final v => v == s.value,
+          }).length;
     return _Panel(
-      title: 'Status: ${s.name}',
+      title: '${field == null ? 'Status' : 'Value'}: ${s.name}',
       children: [
         PropertyRow(
           label: 'Name',
@@ -796,10 +814,10 @@ class _StatusEditorState extends State<_StatusEditor> {
             child: TextField(
               controller: _name,
               decoration: const InputDecoration(isDense: true),
-              onSubmitted: (v) => v.trim().isEmpty ? null : _edit('Rename status', (s) => copyOption(s, label: v.trim())),
+              onSubmitted: (v) => v.trim().isEmpty ? null : _edit('Rename $noun', (s) => copyOption(s, label: v.trim())),
               onTapOutside: (_) {
                 final v = _name.text.trim();
-                if (v.isNotEmpty && v != s.name) _edit('Rename status', (s) => copyOption(s, label: v));
+                if (v.isNotEmpty && v != s.name) _edit('Rename $noun', (s) => copyOption(s, label: v));
               },
             ),
           ),
@@ -811,18 +829,22 @@ class _StatusEditorState extends State<_StatusEditor> {
             child: TextField(
               controller: _meaning,
               maxLines: null,
-              decoration: const InputDecoration(isDense: true, hintText: 'What a document in it is at'),
+              decoration: InputDecoration(
+                isDense: true,
+                hintText: field == null ? 'What a document in it is at' : 'What a document with it is',
+              ),
               onTapOutside: (_) {
                 final v = _meaning.text.trim();
-                if (v != (s.description ?? '')) _edit('Edit status', (s) => copyOption(s, description: v));
+                if (v != (s.description ?? '')) _edit('Edit $noun', (s) => copyOption(s, description: v));
               },
             ),
           ),
         ),
         PropertyRow(
           label: 'Colour',
-          child: _Swatches(selected: s.color, onPick: (hex) => _edit('Edit status', (s) => copyOption(s, color: hex, clearColor: hex == null))),
+          child: _Swatches(selected: s.color, onPick: (hex) => _edit('Edit $noun', (s) => copyOption(s, color: hex, clearColor: hex == null))),
         ),
+        if (field == null) ...[
         PropertyRow(
           label: 'Looks done',
           child: Row(
@@ -842,6 +864,7 @@ class _StatusEditorState extends State<_StatusEditor> {
                   child: const Text('Make new documents start here'),
                 ),
         ),
+        ],
         const SizedBox(height: 6),
         Wrap(
           spacing: 4,
@@ -859,21 +882,24 @@ class _StatusEditorState extends State<_StatusEditor> {
             TextButton.icon(
               style: TextButton.styleFrom(foregroundColor: scheme.error),
               icon: const Icon(Icons.delete_outline_rounded, size: 16),
-              label: const Text('Remove status'),
+              label: Text('Remove $noun'),
               onPressed: () async {
                 final ok = await confirm(
                   context,
-                  title: 'Remove the status "${s.name}"?',
+                  title: 'Remove the $noun "${s.name}"?',
                   message: [
-                    if (inIt > 0) '$inIt document${inIt == 1 ? ' is' : 's are'} in it and keep it, shown as unknown.',
-                    'Moves to it go; moves from it leave from the other statuses only.',
+                    if (inIt > 0)
+                      field == null
+                          ? '$inIt document${inIt == 1 ? ' is' : 's are'} in it and keep it, shown as unknown.'
+                          : '$inIt document${inIt == 1 ? ' has' : 's have'} it and keep it, unknown to the field.',
+                    'Moves to it go; moves from it leave from the other ${noun == 'status' ? 'statuses' : 'values'} only.',
                   ].join(' '),
                   action: 'Remove',
                   destructive: true,
                 );
                 if (!ok) return;
                 widget.onDeleted();
-                widget.onSave('Remove status', (t) => withoutStatus(t, s.value));
+                widget.onSave('Remove $noun', (t) => withoutStatus(t, s.value));
               },
             ),
           ],
@@ -1040,120 +1066,453 @@ class _Panel extends StatelessWidget {
 
 // ----------------------------------------------------------- field moves
 
-/// Edits the moves between the values of choice field [key], drawn as a
-/// type's statuses are: drag from one value to another to add a move.
-Future<void> editFieldMoves(BuildContext context, String key) {
+/// Opens field [key]'s page, where its values and moves are drawn; any
+/// dialog open over the workspace closes.
+Future<void> editFieldMoves(BuildContext context, String key) async {
   final ws = WorkspaceScope.read(context);
-  return showDialog<void>(
-    context: context,
-    builder: (_) => WorkspaceScope(workspace: ws, child: _FieldMovesDialog(fieldKey: key)),
-  );
+  Navigator.of(context, rootNavigator: true).popUntil((r) => r.isFirst);
+  ws.openField(key);
 }
 
 /// [f] with moves [moves] (null: any).
 FieldDef fieldWithMoves(FieldDef f, List<Transition>? moves) =>
     f.copyWith(transitions: moves, clearTransitions: moves == null);
 
-class _FieldMovesDialog extends StatefulWidget {
-  const _FieldMovesDialog({required this.fieldKey});
+/// A field's page, in the middle as a type's is: its name and meaning,
+/// who has it, its values and the moves between them (a choice field),
+/// and its rules. Every change is saved at once, one undo step each.
+class FieldPage extends StatefulWidget {
+  const FieldPage({super.key, required this.fieldKey});
   final String fieldKey;
 
   @override
-  State<_FieldMovesDialog> createState() => _FieldMovesDialogState();
+  State<FieldPage> createState() => _FieldPageState();
 }
 
-class _FieldMovesDialogState extends State<_FieldMovesDialog> {
-  int? _move;
+class _FieldPageState extends State<FieldPage> {
+  final _name = TextEditingController();
+  final _nameFocus = FocusNode();
+  final _meaning = TextEditingController();
+  final _meaningFocus = FocusNode();
+  final _min = TextEditingController();
+  final _minFocus = FocusNode();
+  final _max = TextEditingController();
+  final _maxFocus = FocusNode();
+  StatusSelection _selection = (status: null, move: null);
+
+  Workspace get _ws => WorkspaceScope.read(context);
+  FieldDef? get _f => _ws.project.schema.fields[widget.fieldKey];
+
+  @override
+  void initState() {
+    super.initState();
+    _nameFocus.addListener(() {
+      final f = _f;
+      final v = _name.text.trim();
+      if (!_nameFocus.hasFocus && f != null && v.isNotEmpty && v != f.name) _define('Rename field', f.copyWith(label: v));
+    });
+    _meaningFocus.addListener(() {
+      final f = _f;
+      final v = _meaning.text.trim();
+      if (!_meaningFocus.hasFocus && f != null && v != (f.description ?? '')) {
+        // An empty meaning removes it.
+        _define('Edit field', FieldDef.fromJson(f.key, {...f.toJson(), 'description': v.isEmpty ? null : v}));
+      }
+    });
+    _minFocus.addListener(() => _minFocus.hasFocus ? null : _saveRange());
+    _maxFocus.addListener(() => _maxFocus.hasFocus ? null : _saveRange());
+  }
+
+  @override
+  void dispose() {
+    for (final c in [_name, _meaning, _min, _max]) {
+      c.dispose();
+    }
+    for (final n in [_nameFocus, _meaningFocus, _minFocus, _maxFocus]) {
+      n.dispose();
+    }
+    super.dispose();
+  }
+
+  void _define(String label, FieldDef f) => _ws.mutate(label: label, (p) => p.defineField(f));
+
+  static String _number(num? n) => n == null ? '' : (n == n.roundToDouble() ? '${n.round()}' : '$n');
+
+  void _saveRange() {
+    final f = _f;
+    if (f == null) return;
+    num? read(TextEditingController c, num? was) {
+      final text = c.text.trim();
+      if (text.isEmpty) return null;
+      final n = num.tryParse(text);
+      if (n == null) c.text = _number(was);
+      return n ?? was;
+    }
+
+    final min = read(_min, f.min);
+    final max = read(_max, f.max);
+    if (min == f.min && max == f.max) return;
+    _define('Field range', f.copyWith(min: min, clearMin: min == null, max: max, clearMax: max == null));
+  }
+
+  /// The types that have it: every type when it is for every document.
+  List<TypeDef> _holders(FieldDef f) => [
+    for (final t in _ws.project.schema.types.values)
+      if (f.appliesTo(t.key)) t,
+  ];
+
+  /// [f] for [types] (empty: every document), needed only in statuses
+  /// those types still have.
+  FieldDef _forTypes(FieldDef f, List<String> types) {
+    final statuses = {
+      for (final t in _ws.project.schema.types.values)
+        if (types.isEmpty || types.contains(t.key)) ...t.statuses.map((x) => x.value),
+    };
+    return f.copyWith(types: types, requiredIn: [for (final v in f.requiredIn) if (statuses.contains(v)) v]);
+  }
+
+  Future<void> _addValue(FieldDef f) async {
+    final name = (await promptText(context, title: 'New value', hint: 'e.g. In progress', action: 'Add'))?.trim();
+    if (name == null || name.isEmpty || !mounted) return;
+    final value = freshValue(f.options.map((o) => o.value), name);
+    final color = colorHex(tagPalette[(f.options.length * 5) % tagPalette.length]);
+    _define('Add value', f.copyWith(options: [...f.options, FieldOption(value, label: name, color: color)]));
+    setState(() => _selection = (status: value, move: null));
+  }
 
   @override
   Widget build(BuildContext context) {
     final ws = WorkspaceScope.of(context);
     final scheme = Theme.of(context).colorScheme;
-    final muted = TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant);
     final f = ws.project.schema.fields[widget.fieldKey];
     if (f == null) {
-      return AlertDialog(
-        content: const Text('This field no longer exists.'),
-        actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Close'))],
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text('This field no longer exists.', style: TextStyle(color: scheme.onSurfaceVariant)),
+            TextButton(onPressed: ws.closeField, child: const Text('Back')),
+          ],
+        ),
       );
     }
+    if (!_nameFocus.hasFocus && _name.text != f.name) _name.text = f.name;
+    if (!_meaningFocus.hasFocus && _meaning.text != (f.description ?? '')) _meaning.text = f.description ?? '';
+    if (!_minFocus.hasFocus && _min.text != _number(f.min)) _min.text = _number(f.min);
+    if (!_maxFocus.hasFocus && _max.text != _number(f.max)) _max.text = _number(f.max);
+    final muted = TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant);
+    final count = ws.project.artifacts.where((a) => a.fields[f.key] != null).length;
+    final choice = f.isChoice;
+    final types = ws.project.schema.types.values.toList();
+    final holders = _holders(f);
+
     // The values stand for statuses, so the type page's drawing serves.
     final proxy = TypeDef(key: f.key, label: f.label, statuses: f.options, transitions: f.transitions);
-    void save(String label, TypeDef Function(TypeDef t) change) =>
-        ws.mutate(label: label, (p) => p.defineField(fieldWithMoves(f, change(proxy).transitions)));
-    List<Transition> any() => [for (final o in f.options) Transition(to: o.value, label: 'Set to ${o.name.toLowerCase()}')];
-    final move = _move != null && _move! < (f.transitions?.length ?? 0) ? _move : null;
+    void save(String label, TypeDef Function(TypeDef t) change) {
+      final t = change(proxy);
+      _define(label, f.copyWith(options: t.statuses, transitions: t.transitions, clearTransitions: t.transitions == null));
+    }
 
-    return AlertDialog(
-      title: Text('Moves of ${f.name}'),
-      content: SizedBox(
-        width: 680,
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
+    List<Transition> any() => [for (final o in f.options) Transition(to: o.value, label: 'Set to ${o.name.toLowerCase()}')];
+    var selection = _selection;
+    if (selection.status != null && f.option(selection.status!) == null) selection = (status: null, move: null);
+    if (selection.move != null && selection.move! >= (f.transitions?.length ?? 0)) selection = (status: null, move: null);
+
+    Widget section(String title, String help, {Widget? trailing}) => Padding(
+      padding: const EdgeInsets.only(top: 6, bottom: 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            runSpacing: 6,
             children: [
               Text(
-                'Which value can become which, as a type\'s statuses do: for a value that advances in steps. '
-                'A document is set further on through the values between in one go. '
-                'Setting a first value, or clearing it, is always allowed.',
-                style: muted,
+                title,
+                style: TextStyle(fontSize: 11.5, letterSpacing: 0.6, fontWeight: FontWeight.w600, color: scheme.onSurfaceVariant),
               ),
-              const SizedBox(height: 10),
-              Align(
-                alignment: Alignment.centerLeft,
-                child: SegmentedButton<bool>(
-                  showSelectedIcon: false,
-                  style: const ButtonStyle(visualDensity: VisualDensity.compact),
-                  segments: const [
-                    ButtonSegment(value: false, label: Text('Any move'), tooltip: 'Any value can become any other'),
-                    ButtonSegment(value: true, label: Text('Only the moves drawn'), tooltip: 'Only the moves drawn here'),
-                  ],
-                  selected: {f.transitions != null},
-                  onSelectionChanged: (s) {
-                    setState(() => _move = null);
-                    ws.mutate(label: 'Edit moves', (p) => p.defineField(fieldWithMoves(f, s.first ? any() : null)));
-                  },
-                ),
-              ),
-              const SizedBox(height: 10),
-              StatusMachine(
-                type: proxy,
-                selection: (status: null, move: move),
-                onSelect: (s) => setState(() => _move = s.move),
-                onConnect: (from, to) {
-                  if (from == to) return;
-                  final moves = [
-                    ...(f.transitions ?? any()),
-                    Transition(from: [?from], to: to, label: 'Set to ${(f.option(to)?.name ?? to).toLowerCase()}'),
-                  ];
-                  save('Add move', (t) => copyType(t, transitions: moves));
-                  setState(() => _move = moves.length - 1);
-                },
-              ),
-              const SizedBox(height: 6),
-              Text(
-                f.transitions == null
-                    ? 'Any value can become any other. Drag from one value to another to draw only the moves that make sense.'
-                    : 'Drag from one value (or Any) to another to add a move. Click a move to change it.',
-                style: muted,
-              ),
-              if (move != null) ...[
-                const SizedBox(height: 10),
-                _MoveEditor(
-                  key: ValueKey('field-move-$move-${f.transitions!.length}'),
-                  type: proxy,
-                  index: move,
-                  noun: 'value',
-                  onSave: save,
-                  onDeleted: () => setState(() => _move = null),
-                ),
-              ],
+              ?trailing,
             ],
+          ),
+          const SizedBox(height: 4),
+          Text(help, style: muted),
+        ],
+      ),
+    );
+
+    Widget toggle(String label, String help, bool value, ValueChanged<bool> onChanged) => PropertyRow(
+      label: label,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Switch(value: value, onChanged: onChanged),
+          const SizedBox(width: 8),
+          Flexible(child: Text(help, style: muted)),
+        ],
+      ),
+    );
+
+    Widget numberBox(TextEditingController c, FocusNode focus, String hint) => SizedBox(
+      width: 130,
+      child: TextField(
+        controller: c,
+        focusNode: focus,
+        keyboardType: const TextInputType.numberWithOptions(decimal: true, signed: true),
+        onSubmitted: (_) => focus.unfocus(),
+        decoration: InputDecoration(isDense: true, hintText: hint),
+      ),
+    );
+
+    return SingleChildScrollView(
+      padding: const EdgeInsets.fromLTRB(16, 0, 24, 120),
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 1000),
+          child: Padding(
+            padding: const EdgeInsets.only(left: 28, top: 20),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Icon(filterPropertyIcon(ws.project, f.key), size: 14, color: scheme.onSurfaceVariant),
+                    const SizedBox(width: 4),
+                    Text(
+                      'Field · ${fieldKindLabel(f.kind).toLowerCase()} · $count document${count == 1 ? '' : 's'} with a value',
+                      style: muted,
+                    ),
+                  ],
+                ),
+                TextField(
+                  controller: _name,
+                  focusNode: _nameFocus,
+                  onSubmitted: (_) => _nameFocus.unfocus(),
+                  style: Theme.of(context).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w700, letterSpacing: -0.4),
+                  decoration: const InputDecoration(
+                    border: InputBorder.none,
+                    filled: false,
+                    hintText: 'Name',
+                    contentPadding: EdgeInsets.symmetric(vertical: 6),
+                  ),
+                ),
+                TextField(
+                  controller: _meaning,
+                  focusNode: _meaningFocus,
+                  maxLines: null,
+                  onSubmitted: (_) => _meaningFocus.unfocus(),
+                  style: TextStyle(fontSize: 14, color: scheme.onSurfaceVariant),
+                  decoration: const InputDecoration(
+                    border: InputBorder.none,
+                    filled: false,
+                    isDense: true,
+                    hintText: 'What it records',
+                    contentPadding: EdgeInsets.symmetric(vertical: 4),
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton.icon(
+                    style: TextButton.styleFrom(foregroundColor: scheme.onSurfaceVariant, visualDensity: VisualDensity.compact),
+                    icon: const Icon(Icons.delete_outline_rounded, size: 16),
+                    label: const Text('Remove'),
+                    onPressed: () async {
+                      final ok = await confirm(
+                        context,
+                        title: 'Remove the field "${f.name}"?',
+                        message: count == 0
+                            ? 'No document has a value in it.'
+                            : 'Its $count document${count == 1 ? '' : 's'} keep their value, no longer shown.',
+                        action: 'Remove',
+                        destructive: true,
+                      );
+                      if (!ok) return;
+                      ws.closeField();
+                      ws.mutate(label: 'Remove field', (p) => p.removeField(f.key));
+                    },
+                  ),
+                ),
+                const Divider(height: 24),
+
+                // Who has it.
+                section('WHO HAS IT', 'Documents of these types show it among their properties.'),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    FilterChip(
+                      label: const Text('Every document'),
+                      selected: f.types.isEmpty,
+                      onSelected: (_) => _define('Field types', _forTypes(f, const [])),
+                    ),
+                    for (final t in types)
+                      FilterChip(
+                        avatar: Icon(iconNamed(t.icon) ?? Icons.label_outline_rounded, size: 16, color: hexColor(t.color)),
+                        // Its icon stays; the fill says it is chosen.
+                        showCheckmark: false,
+                        label: Text(t.name),
+                        selected: f.types.contains(t.key),
+                        onSelected: (on) => _define(
+                          'Field types',
+                          _forTypes(f, on ? [...f.types, t.key] : [for (final x in f.types) if (x != t.key) x]),
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                toggle('On cards', 'Shown on whiteboard and Kanban cards', f.onCards, (v) => _define('Edit field', f.copyWith(onCards: v))),
+                if (choice)
+                  toggle('Other values', 'A value outside the list is accepted too', f.open, (v) => _define('Edit field', f.copyWith(open: v))),
+                const Divider(height: 28),
+
+                // Its values, and the moves between them.
+                if (choice) ...[
+                  section(
+                    f.kind == FieldKind.choice ? 'VALUES AND MOVES' : 'VALUES',
+                    f.kind == FieldKind.choice
+                        ? 'What it can be set to. Click a value to rename, describe, colour or reorder it. '
+                              'For a value that advances in steps (a stage), draw which value can become which: '
+                              'a document then goes through the values between in one go. A first value, or none, is always allowed.'
+                        : 'What it can hold, several at once. Click a value to rename, describe, colour or reorder it.',
+                    trailing: f.kind == FieldKind.choice && f.options.length > 1
+                        ? SegmentedButton<bool>(
+                            showSelectedIcon: false,
+                            style: const ButtonStyle(visualDensity: VisualDensity.compact),
+                            segments: const [
+                              ButtonSegment(value: false, label: Text('Any move'), tooltip: 'Any value can become any other'),
+                              ButtonSegment(value: true, label: Text('Only the moves drawn'), tooltip: 'Only the moves drawn here'),
+                            ],
+                            selected: {f.transitions != null},
+                            onSelectionChanged: (s) {
+                              setState(() => _selection = (status: null, move: null));
+                              _define('Edit moves', fieldWithMoves(f, s.first ? any() : null));
+                            },
+                          )
+                        : null,
+                  ),
+                  if (f.options.isNotEmpty)
+                    StatusMachine(
+                      type: f.kind == FieldKind.choice ? proxy : copyType(proxy, transitions: const <Transition>[]),
+                      selection: selection,
+                      onSelect: (s) => setState(() => _selection = s),
+                      onConnect: (from, to) {
+                        if (from == to || f.kind != FieldKind.choice) return;
+                        final moves = [
+                          ...(f.transitions ?? any()),
+                          Transition(from: [?from], to: to, label: 'Set to ${(f.option(to)?.name ?? to).toLowerCase()}'),
+                        ];
+                        save('Add move', (t) => copyType(t, transitions: moves));
+                        setState(() => _selection = (status: null, move: moves.length - 1));
+                      },
+                    ),
+                  const SizedBox(height: 6),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton.icon(
+                      style: TextButton.styleFrom(foregroundColor: scheme.onSurfaceVariant, visualDensity: VisualDensity.compact),
+                      onPressed: () => _addValue(f),
+                      icon: const Icon(Icons.add_rounded, size: 16),
+                      label: const Text('Add a value'),
+                    ),
+                  ),
+                  if (selection.status case final value?)
+                    _StatusEditor(
+                      key: ValueKey('value-$value'),
+                      type: proxy,
+                      value: value,
+                      fieldKey: f.key,
+                      onSave: save,
+                      onDeleted: () => setState(() => _selection = (status: null, move: null)),
+                    )
+                  else if (selection.move case final index?)
+                    _MoveEditor(
+                      key: ValueKey('field-move-$index-${f.transitions!.length}'),
+                      type: proxy,
+                      index: index,
+                      noun: 'value',
+                      onSave: save,
+                      onDeleted: () => setState(() => _selection = (status: null, move: null)),
+                    ),
+                  const Divider(height: 28),
+                ],
+
+                // Its rules.
+                section(
+                  'RULES',
+                  'Checked whenever a value is set, by you or by Claude: a change that breaks one is refused, with the reason.',
+                ),
+                if (f.kind == FieldKind.number) ...[
+                  PropertyRow(
+                    label: 'Range',
+                    child: Wrap(
+                      spacing: 10,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Text('from', style: muted),
+                        numberBox(_min, _minFocus, 'no lowest'),
+                        Text('to', style: muted),
+                        numberBox(_max, _maxFocus, 'no highest'),
+                      ],
+                    ),
+                  ),
+                  toggle('Whole numbers', 'No fractions, like 2.5', f.whole, (v) => _define('Edit field', f.copyWith(whole: v))),
+                ],
+                if (holders.any((t) => t.statuses.isNotEmpty)) ...[
+                  const SizedBox(height: 6),
+                  Text('Needed when a document is…', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                  const SizedBox(height: 2),
+                  Text("A document can't reach these statuses, or stay in them, with this field empty.", style: muted),
+                  const SizedBox(height: 8),
+                  for (final t in holders)
+                    if (t.statuses.isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            SizedBox(
+                              width: 130,
+                              child: Padding(
+                                padding: const EdgeInsets.only(top: 7),
+                                child: Row(
+                                  children: [
+                                    Icon(iconNamed(t.icon) ?? Icons.label_outline_rounded, size: 15, color: hexColor(t.color) ?? scheme.onSurfaceVariant),
+                                    const SizedBox(width: 6),
+                                    Flexible(child: Text(t.name, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13))),
+                                  ],
+                                ),
+                              ),
+                            ),
+                            Expanded(
+                              child: Wrap(
+                                spacing: 6,
+                                runSpacing: 6,
+                                children: [
+                                  for (final st in t.statuses)
+                                    FilterChip(
+                                      label: Text(st.name),
+                                      selected: f.requiredIn.contains(st.value),
+                                      onSelected: (on) => _define(
+                                        'Field rule',
+                                        f.copyWith(
+                                          requiredIn: on ? [...f.requiredIn, st.value] : [for (final v in f.requiredIn) if (v != st.value) v],
+                                        ),
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                ] else if (f.kind != FieldKind.number)
+                  Text('None for this kind of field yet.', style: muted),
+              ],
+            ),
           ),
         ),
       ),
-      actions: [FilledButton(onPressed: () => Navigator.pop(context), child: const Text('Done'))],
     );
   }
 }
