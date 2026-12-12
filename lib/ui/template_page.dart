@@ -148,10 +148,15 @@ class _TemplatePageState extends State<TemplatePage> {
       style: TextButton.styleFrom(foregroundColor: scheme.onSurfaceVariant, visualDensity: VisualDensity.compact),
     );
 
-    // A field: its name (to its page, for its values), its kind, and the
-    // value new documents start with.
-    Widget fieldRow(FieldDef f) => Padding(
-      padding: const EdgeInsets.symmetric(vertical: 1),
+    // A field: its name (picked, it shows in the side panel), its kind, and
+    // the value new documents start with.
+    final picked = ws.openedField?.template == t.key ? ws.openedField?.field : null;
+    Widget fieldRow(FieldDef f) => Container(
+      margin: const EdgeInsets.symmetric(vertical: 1),
+      decoration: BoxDecoration(
+        color: picked == f.key ? scheme.secondaryContainer.withValues(alpha: 0.6) : null,
+        borderRadius: BorderRadius.circular(6),
+      ),
       child: Row(
         children: [
           SizedBox(
@@ -200,11 +205,11 @@ class _TemplatePageState extends State<TemplatePage> {
             ),
           ),
           IconButton(
-            tooltip: 'Its values',
+            tooltip: picked == f.key ? 'Close' : 'Edit in the side panel',
             visualDensity: VisualDensity.compact,
             iconSize: 18,
-            icon: Icon(Icons.chevron_right_rounded, color: scheme.onSurfaceVariant),
-            onPressed: () => ws.openField(t.key, f.key),
+            icon: Icon(picked == f.key ? Icons.close_rounded : Icons.tune_rounded, color: scheme.onSurfaceVariant),
+            onPressed: () => picked == f.key ? ws.closeField() : ws.openField(t.key, f.key),
           ),
         ],
       ),
@@ -300,7 +305,7 @@ class _TemplatePageState extends State<TemplatePage> {
                 pageSection(
                   context,
                   'FIELDS',
-                  'What its documents record, and what a new ${t.title.toLowerCase()} starts with. The status is where one stands. Click a field for its values; the rules on them are under the template in the tree.',
+                  'What its documents record, and what a new ${t.title.toLowerCase()} starts with. The status is where one stands. Click a field to edit it, with its values, in the side panel; its rules are under the template in the tree.',
                 ),
                 Padding(
                   padding: const EdgeInsets.symmetric(vertical: 2),

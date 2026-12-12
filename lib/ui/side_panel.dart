@@ -8,9 +8,11 @@ import 'board/board_settings.dart';
 import 'document/document_settings.dart';
 import 'kanban/kanban_screen.dart';
 import 'relations_panel.dart';
+import 'type_page.dart';
 
 /// Right-hand panel: the view settings of a Kanban, a whiteboard or a
-/// document, links, comments and the Claude chat.
+/// document, links, comments and the Claude chat; on a template's page,
+/// the field picked on it.
 class SidePanel extends StatelessWidget {
   const SidePanel({super.key});
 
@@ -82,6 +84,14 @@ class SidePanel extends StatelessWidget {
               builder: (context, _) => LayoutBuilder(
                 builder: (context, constraints) {
                   narrow = settings && constraints.maxWidth < 420;
+                  if (ws.openedTemplate != null || ws.openedRule != null) {
+                    return Row(
+                      children: [
+                        tab(PanelTab.field, Icons.tune_rounded, 'Field'),
+                        tab(PanelTab.claude, Icons.auto_awesome_outlined, 'Claude', busy: ws.agent.chatRunning || ws.agent.threadRuns.isNotEmpty),
+                      ],
+                    );
+                  }
                   return Row(
                     children: [
                       if (settings) tab(PanelTab.view, Icons.tune_rounded, 'View'),
@@ -102,6 +112,19 @@ class SidePanel extends StatelessWidget {
           const Divider(),
           Expanded(
             child: switch (ws.panelTab) {
+              PanelTab.field => switch (ws.openedField) {
+                final f? => FieldPanel(key: ValueKey('${f.template}/${f.field}'), templateKey: f.template, fieldKey: f.field),
+                null => Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Text(
+                      'Click a field of the template to see it here: its values, how it shows and its rules.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant),
+                    ),
+                  ),
+                ),
+              },
               PanelTab.view when a?.kind == ArtifactKind.kanban => KanbanViewPanel(key: ValueKey(a!.id), kanbanId: a.id),
               PanelTab.view when a?.kind == ArtifactKind.board => BoardViewPanel(boardId: a!.id),
               PanelTab.view when a?.kind == ArtifactKind.document => const DocumentViewPanel(),

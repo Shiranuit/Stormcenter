@@ -1056,26 +1056,26 @@ class AddRuleButton extends StatelessWidget {
   }
 }
 
-// ---------------------------------------------------------- field page
+// ---------------------------------------------------------- field panel
 
-/// A field of a template as a page, in the middle: its name and meaning,
-/// how it shows and where documents start, its values (a list), and the
-/// rules on it. Every change is saved at once, one undo step each.
-class TemplateFieldPage extends StatefulWidget {
-  const TemplateFieldPage({super.key, required this.templateKey, required this.fieldKey});
+/// A field of a template in the side panel, beside the template's page:
+/// its name and meaning, how it shows and what documents start with, its
+/// values (a list, dragged to reorder), and the rules on it. Every change
+/// is saved at once, one undo step each.
+class FieldPanel extends StatefulWidget {
+  const FieldPanel({super.key, required this.templateKey, required this.fieldKey});
   final String templateKey;
   final String fieldKey;
 
   @override
-  State<TemplateFieldPage> createState() => _TemplateFieldPageState();
+  State<FieldPanel> createState() => _FieldPanelState();
 }
 
-class _TemplateFieldPageState extends State<TemplateFieldPage> {
+class _FieldPanelState extends State<FieldPanel> {
   final _name = TextEditingController();
   final _nameFocus = FocusNode();
   final _meaning = TextEditingController();
   final _meaningFocus = FocusNode();
-  String? _selected;
 
   Workspace get _ws => WorkspaceScope.read(context);
   FieldDef? get _f => _ws.project.template(widget.templateKey)?.field(widget.fieldKey);
@@ -1102,12 +1102,6 @@ class _TemplateFieldPageState extends State<TemplateFieldPage> {
   }
 
   @override
-  void didUpdateWidget(TemplateFieldPage old) {
-    super.didUpdateWidget(old);
-    if (old.fieldKey != widget.fieldKey || old.templateKey != widget.templateKey) _selected = null;
-  }
-
-  @override
   void dispose() {
     _name.dispose();
     _nameFocus.dispose();
@@ -1123,7 +1117,6 @@ class _TemplateFieldPageState extends State<TemplateFieldPage> {
     final value = freshValue(f.options.map((o) => o.value), name);
     final color = colorHex(tagPalette[(f.options.length * 5) % tagPalette.length]);
     _saveField('Add value', (f) => f.copyWith(options: [...f.options, FieldOption(value, label: name, color: color)]));
-    setState(() => _selected = value);
   }
 
   @override
@@ -1133,106 +1126,139 @@ class _TemplateFieldPageState extends State<TemplateFieldPage> {
     final muted = TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant);
     final t = ws.project.template(widget.templateKey);
     final f = t?.field(widget.fieldKey);
-    if (t == null || f == null) return _gone(context, 'field', ws.closeField);
+    if (t == null || f == null) {
+      return Center(child: Text('This field no longer exists.', style: muted));
+    }
     if (!_nameFocus.hasFocus && _name.text != f.name) _name.text = f.name;
     if (!_meaningFocus.hasFocus && _meaning.text != (f.description ?? '')) _meaning.text = f.description ?? '';
     final isStatus = f.key == _status;
     final count = ws.project.artifacts.where((a) => a.type == t.key && (isStatus ? a.status != null : a.fields[f.key] != null)).length;
     final effective = t.effectiveFields[f.key]!;
-    final proxy = proxyOf(t, f);
     void save(String label, TypeDef Function(TypeDef p) change) =>
         _save(label, (t) => fromProxy(t, t.field(f.key)!, change(proxyOf(t, t.field(f.key)!))));
-    if (_selected != null && f.option(_selected!) == null) _selected = null;
     final shared = [
       for (final k in ws.project.schema.fields[f.key]?.types ?? const <String>[])
         if (k != t.key) ws.project.schema.type(k)?.name ?? k,
     ];
     final rules = t.rulesOn(f.key);
 
-    return _page([
-      _Breadcrumb(
-        template: t,
-        icon: filterPropertyIcon(ws.project, f.key),
-        text: '${isStatus ? 'Status' : 'Field'} · ${fieldKindLabel(f.kind).toLowerCase()} · $count document${count == 1 ? '' : 's'} with a value',
+    // A switch with its label and what it does, across the panel.
+    Widget toggle(String label, String help, bool value, ValueChanged<bool> onChanged) => Padding(
+      padding: const EdgeInsets.symmetric(vertical: 3),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(label, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                Text(help, style: muted.copyWith(fontSize: 12)),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          Switch(value: value, onChanged: onChanged),
+        ],
       ),
-      TextField(
-        controller: _name,
-        focusNode: _nameFocus,
-        onSubmitted: (_) => _nameFocus.unfocus(),
-        style: Theme.of(context).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w700, letterSpacing: -0.4),
-        decoration: const InputDecoration(border: InputBorder.none, filled: false, hintText: 'Name', contentPadding: EdgeInsets.symmetric(vertical: 6)),
-      ),
-      TextField(
-        controller: _meaning,
-        focusNode: _meaningFocus,
-        maxLines: null,
-        onSubmitted: (_) => _meaningFocus.unfocus(),
-        style: TextStyle(fontSize: 14, color: scheme.onSurfaceVariant),
-        decoration: const InputDecoration(
-          border: InputBorder.none,
-          filled: false,
-          isDense: true,
-          hintText: 'What it records',
-          contentPadding: EdgeInsets.symmetric(vertical: 4),
-        ),
-      ),
-      if (shared.isNotEmpty)
-        Padding(
-          padding: const EdgeInsets.only(top: 4),
-          child: Text('Also a field of ${shared.join(', ')}: one field for Kanban views, filters and search.', style: muted),
-        ),
-      const SizedBox(height: 4),
-      Align(
-        alignment: Alignment.centerLeft,
-        child: TextButton.icon(
-          style: TextButton.styleFrom(foregroundColor: scheme.onSurfaceVariant, visualDensity: VisualDensity.compact),
-          icon: const Icon(Icons.delete_outline_rounded, size: 16),
-          label: const Text('Remove'),
-          onPressed: () async {
-            final ok = await confirm(
-              context,
-              title: 'Remove ${f.name} from ${t.title}?',
-              message: [
-                if (count == 0) 'No document has a value in it.' else 'Its $count document${count == 1 ? '' : 's'} keep their value, no longer shown.',
-                if (rules.isNotEmpty) 'Its rules go with it.',
-              ].join(' '),
-              action: 'Remove',
-              destructive: true,
-            );
-            if (!ok) return;
-            ws.openTemplate(t.key);
-            _save('Remove field', (t) => withoutField(t, f.key));
-          },
-        ),
-      ),
-      const Divider(height: 24),
+    );
 
-      pageSection(context, 'HOW IT SHOWS', isStatus ? 'Where a document stands, shown with its title.' : 'Among the document\'s properties, and on cards if you want.'),
-      if (!isStatus)
-        _toggle(context, 'On cards', 'Shown on whiteboard and Kanban cards', f.onCards, (v) => _saveField('Edit field', (f) => f.copyWith(onCards: v))),
-      if (f.isChoice && !isStatus)
-        _toggle(context, 'Other values', 'A value outside the list is accepted too', f.open, (v) => _saveField('Edit field', (f) => f.copyWith(open: v))),
-      PropertyRow(
-        label: 'Starts as',
-        tooltip: 'What new ${t.title.toLowerCase()} documents start with',
-        child: FieldValueEditor(
-          field: effective,
-          value: t.values[f.key],
-          onSet: (v) => _save('Set starting value', (t) {
-            final values = {...t.values};
-            final empty = v == null || v == '' || (v is List && v.isEmpty);
-            empty ? values.remove(f.key) : values[f.key] = v;
-            return t.copyWith(values: values);
-          }),
+    return SingleChildScrollView(
+      padding: const EdgeInsets.fromLTRB(14, 10, 14, 60),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text.rich(
+                TextSpan(
+                  children: [
+                    WidgetSpan(
+                      alignment: PlaceholderAlignment.middle,
+                      child: Icon(iconNamed(t.icon) ?? Icons.description_outlined, size: 14, color: hexColor(t.color) ?? scheme.onSurfaceVariant),
+                    ),
+                    TextSpan(text: ' ${t.title} '),
+                    WidgetSpan(
+                      alignment: PlaceholderAlignment.middle,
+                      child: Icon(Icons.chevron_right_rounded, size: 14, color: scheme.onSurfaceVariant),
+                    ),
+                    WidgetSpan(
+                      alignment: PlaceholderAlignment.middle,
+                      child: Icon(filterPropertyIcon(ws.project, f.key), size: 14, color: scheme.onSurfaceVariant),
+                    ),
+                    TextSpan(text: ' ${isStatus ? 'Status' : 'Field'} · ${fieldKindLabel(f.kind).toLowerCase()}'),
+                  ],
+                ),
+                style: muted,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+            // On a rule's page the panel shows the rule's field: nothing to close.
+            if (ws.openedTemplate != null)
+            IconButton(
+              tooltip: 'Close',
+              visualDensity: VisualDensity.compact,
+              iconSize: 16,
+              icon: const Icon(Icons.close_rounded),
+              onPressed: ws.closeField,
+            ),
+          ],
         ),
-      ),
-      if (!isStatus)
-        _toggle(
-          context,
-          'Required',
-          'Never empty: documents start with the value above and can\'t clear it, so a value with moves changes only by them',
-          f.required,
-          (v) {
+        TextField(
+          controller: _name,
+          focusNode: _nameFocus,
+          onSubmitted: (_) => _nameFocus.unfocus(),
+          style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w700, letterSpacing: -0.3),
+          decoration: const InputDecoration(border: InputBorder.none, filled: false, hintText: 'Name', contentPadding: EdgeInsets.symmetric(vertical: 4)),
+        ),
+        TextField(
+          controller: _meaning,
+          focusNode: _meaningFocus,
+          maxLines: null,
+          onSubmitted: (_) => _meaningFocus.unfocus(),
+          style: TextStyle(fontSize: 13.5, color: scheme.onSurfaceVariant),
+          decoration: const InputDecoration(
+            border: InputBorder.none,
+            filled: false,
+            isDense: true,
+            hintText: 'What it records',
+            contentPadding: EdgeInsets.symmetric(vertical: 4),
+          ),
+        ),
+        const SizedBox(height: 4),
+        Text(
+          [
+            '$count document${count == 1 ? '' : 's'} with a value.',
+            if (shared.isNotEmpty) 'Also a field of ${shared.join(', ')}: one field for Kanban views, filters and search.',
+          ].join(' '),
+          style: muted,
+        ),
+        const Divider(height: 24),
+
+        Padding(
+          padding: const EdgeInsets.only(bottom: 4),
+          child: Text('New documents start with', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+        ),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: FieldValueEditor(
+            field: effective,
+            value: t.values[f.key],
+            onSet: (v) => _save('Set starting value', (t) {
+              final values = {...t.values};
+              _blankValue(v) ? values.remove(f.key) : values[f.key] = v;
+              return t.copyWith(values: values);
+            }),
+          ),
+        ),
+        const SizedBox(height: 6),
+        if (!isStatus)
+          toggle('On cards', 'Shown on whiteboard and Kanban cards', f.onCards, (v) => _saveField('Edit field', (f) => f.copyWith(onCards: v))),
+        if (f.isChoice && !isStatus)
+          toggle('Other values', 'A value outside the list is accepted too', f.open, (v) => _saveField('Edit field', (f) => f.copyWith(open: v))),
+        if (!isStatus)
+          toggle('Required', 'Never empty: documents start with the value above and can\'t clear it', f.required, (v) {
             if (v && _blankValue(t.values[f.key])) {
               // A starting value first: a choice's first value, a checkbox's no.
               final start = f.kind == FieldKind.choice
@@ -1241,59 +1267,320 @@ class _TemplateFieldPageState extends State<TemplateFieldPage> {
                   ? false
                   : null;
               if (start == null) {
-                showToast(context, 'Give it a starting value first (Starts as).');
+                showToast(context, 'Give it a starting value first.');
                 return;
               }
               _save('Required field', (t) => withField(t, f.copyWith(required: true)).copyWith(values: {...t.values, f.key: start}));
               return;
             }
             _saveField('Edit field', (f) => f.copyWith(required: v));
-          },
-        ),
-      const Divider(height: 28),
+          }),
+        const Divider(height: 24),
 
-      if (f.isChoice) ...[
-        pageSection(
-          context,
-          isStatus ? 'STATUSES' : 'VALUES',
-          isStatus
-              ? 'Where a document can stand, in order. Click one to rename, describe, colour or reorder it. Which can become which is a rule, below.'
-              : 'What it can be set to${f.kind == FieldKind.choices ? ', several at once' : ''}. Click a value to rename, describe, colour or reorder it.',
-        ),
-        if (f.options.isNotEmpty)
-          StatusMachine(
-            type: copyType(proxy, transitions: const <Transition>[]),
-            selection: (status: _selected, move: null),
-            onSelect: (s) => setState(() => _selected = s.status),
-            onConnect: (_, _) {},
+        if (f.isChoice) ...[
+          pageSection(
+            context,
+            isStatus ? 'STATUSES' : 'VALUES',
+            isStatus
+                ? 'Where a document can stand, in order: drag to reorder. Which can become which is a rule, below.'
+                : 'What it can be set to${f.kind == FieldKind.choices ? ', several at once' : ''}, in order: drag to reorder.',
           ),
-        const SizedBox(height: 6),
+          ValueList(type: proxyOf(t, f), fieldKey: isStatus ? null : f.key, onSave: save),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              style: TextButton.styleFrom(foregroundColor: scheme.onSurfaceVariant, visualDensity: VisualDensity.compact),
+              onPressed: () => _addValue(f),
+              icon: const Icon(Icons.add_rounded, size: 16),
+              label: Text(isStatus ? 'Add a status' : 'Add a value'),
+            ),
+          ),
+          const Divider(height: 24),
+        ],
+
+        pageSection(context, 'RULES ON IT', 'Checked whenever a value is set, by you or by Claude: a change that breaks one is refused.'),
+        for (final r in rules) RuleTile(template: t, rule: r),
+        if (rules.isEmpty && rulesFor(t, f).isEmpty) Text('None for this kind of field.', style: muted),
+        Align(alignment: Alignment.centerLeft, child: AddRuleButton(template: t, field: f)),
+        const Divider(height: 24),
         Align(
           alignment: Alignment.centerLeft,
           child: TextButton.icon(
-            style: TextButton.styleFrom(foregroundColor: scheme.onSurfaceVariant, visualDensity: VisualDensity.compact),
-            onPressed: () => _addValue(f),
-            icon: const Icon(Icons.add_rounded, size: 16),
-            label: Text(isStatus ? 'Add a status' : 'Add a value'),
+            style: TextButton.styleFrom(foregroundColor: scheme.error, visualDensity: VisualDensity.compact),
+            icon: const Icon(Icons.delete_outline_rounded, size: 16),
+            label: Text('Remove ${f.name} from ${t.title}'),
+            onPressed: () async {
+              final ok = await confirm(
+                context,
+                title: 'Remove ${f.name} from ${t.title}?',
+                message: [
+                  if (count == 0) 'No document has a value in it.' else 'Its $count document${count == 1 ? '' : 's'} keep their value, no longer shown.',
+                  if (rules.isNotEmpty) 'Its rules go with it.',
+                ].join(' '),
+                action: 'Remove',
+                destructive: true,
+              );
+              if (!ok) return;
+              ws.closeField();
+              _save('Remove field', (t) => withoutField(t, f.key));
+            },
           ),
         ),
-        if (_selected case final value?)
-          _StatusEditor(
-            key: ValueKey('value-$value'),
-            type: proxy,
-            value: value,
-            fieldKey: isStatus ? null : f.key,
-            onSave: save,
-            onDeleted: () => setState(() => _selected = null),
-          ),
-        const Divider(height: 28),
-      ],
+        ],
+      ),
+    );
+  }
+}
 
-      pageSection(context, 'RULES ON IT', 'Checked whenever a value is set, by you or by Claude: a change that breaks one is refused, with the reason.'),
-      for (final r in rules) RuleTile(template: t, rule: r),
-      if (rules.isEmpty && rulesFor(t, f).isEmpty) Text('None for this kind of field.', style: muted),
-      Align(alignment: Alignment.centerLeft, child: AddRuleButton(template: t, field: f)),
-    ]);
+/// The values of a choice field (or the statuses), top to bottom: each
+/// with a handle to drag it, its colour, its name and what it means,
+/// edited in place.
+class ValueList extends StatelessWidget {
+  const ValueList({super.key, required this.type, required this.onSave, this.fieldKey});
+
+  /// The field as a type ([proxyOf]): its values are the statuses.
+  final TypeDef type;
+
+  /// Set for a field other than the status: values have no strike-through.
+  final String? fieldKey;
+  final void Function(String label, TypeDef Function(TypeDef t) change) onSave;
+
+  @override
+  Widget build(BuildContext context) {
+    final options = type.statuses;
+    return ReorderableListView(
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      buildDefaultDragHandles: false,
+      onReorderItem: (from, to) => onSave('Reorder ${fieldKey == null ? 'statuses' : 'values'}', (t) {
+        final list = [...t.statuses];
+        list.insert(to, list.removeAt(from));
+        return copyType(t, statuses: list);
+      }),
+      children: [
+        for (final (i, o) in options.indexed)
+          _ValueRow(key: ValueKey(o.value), index: i, type: type, option: o, fieldKey: fieldKey, onSave: onSave),
+      ],
+    );
+  }
+}
+
+class _ValueRow extends StatefulWidget {
+  const _ValueRow({
+    super.key,
+    required this.index,
+    required this.type,
+    required this.option,
+    required this.fieldKey,
+    required this.onSave,
+  });
+  final int index;
+  final TypeDef type;
+  final FieldOption option;
+  final String? fieldKey;
+  final _Saver onSave;
+
+  @override
+  State<_ValueRow> createState() => _ValueRowState();
+}
+
+class _ValueRowState extends State<_ValueRow> {
+  late final _name = TextEditingController(text: widget.option.name);
+  late final _meaning = TextEditingController(text: widget.option.description ?? '');
+  final _nameFocus = FocusNode();
+  final _meaningFocus = FocusNode();
+
+  String get _noun => widget.fieldKey == null ? 'status' : 'value';
+
+  void _edit(String label, FieldOption Function(FieldOption s) change) => widget.onSave(
+    label,
+    (t) => copyType(t, statuses: [for (final s in t.statuses) s.value == widget.option.value ? change(s) : s]),
+  );
+
+  @override
+  void initState() {
+    super.initState();
+    _nameFocus.addListener(() {
+      final v = _name.text.trim();
+      if (_nameFocus.hasFocus) return;
+      if (v.isEmpty) {
+        _name.text = widget.option.name;
+      } else if (v != widget.option.name) {
+        _edit('Rename $_noun', (s) => copyOption(s, label: v));
+      }
+    });
+    _meaningFocus.addListener(() {
+      final v = _meaning.text.trim();
+      if (!_meaningFocus.hasFocus && v != (widget.option.description ?? '')) _edit('Edit $_noun', (s) => copyOption(s, description: v));
+    });
+  }
+
+  @override
+  void didUpdateWidget(_ValueRow old) {
+    super.didUpdateWidget(old);
+    if (!_nameFocus.hasFocus && _name.text != widget.option.name) _name.text = widget.option.name;
+    final meaning = widget.option.description ?? '';
+    if (!_meaningFocus.hasFocus && _meaning.text != meaning) _meaning.text = meaning;
+  }
+
+  @override
+  void dispose() {
+    _name.dispose();
+    _meaning.dispose();
+    _nameFocus.dispose();
+    _meaningFocus.dispose();
+    super.dispose();
+  }
+
+  Future<void> _remove() async {
+    final ws = WorkspaceScope.read(context);
+    final t = widget.type;
+    final s = widget.option;
+    final field = widget.fieldKey;
+    final inIt = field == null
+        ? ws.project.artifacts.where((a) => a.type == t.key && a.status == s.value).length
+        : ws.project.artifacts.where((a) => switch (a.fields[field]) {
+            final List<Object?> l => l.contains(s.value),
+            final v => v == s.value,
+          }).length;
+    final ok = await confirm(
+      context,
+      title: 'Remove the $_noun "${s.name}"?',
+      message: [
+        if (inIt > 0)
+          field == null
+              ? '$inIt document${inIt == 1 ? ' is' : 's are'} in it and keep it, shown as unknown.'
+              : '$inIt document${inIt == 1 ? ' has' : 's have'} it and keep it, unknown to the field.',
+        'Moves to it go; moves from it leave from the other ${field == null ? 'statuses' : 'values'} only.',
+      ].join(' '),
+      action: 'Remove',
+      destructive: true,
+    );
+    if (ok) widget.onSave('Remove $_noun', (t) => withoutStatus(t, s.value));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final o = widget.option;
+    final color = hexColor(o.color);
+    final isStatus = widget.fieldKey == null;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 4),
+      child: Material(
+        color: scheme.surfaceContainer,
+        borderRadius: BorderRadius.circular(8),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(2, 4, 2, 4),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              ReorderableDragStartListener(
+                index: widget.index,
+                child: MouseRegion(
+                  cursor: SystemMouseCursors.grab,
+                  child: Tooltip(
+                    message: 'Drag to reorder',
+                    waitDuration: const Duration(milliseconds: 600),
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(2, 6, 2, 6),
+                      child: Icon(Icons.drag_indicator_rounded, size: 18, color: scheme.onSurfaceVariant),
+                    ),
+                  ),
+                ),
+              ),
+              Builder(
+                builder: (dot) => Tooltip(
+                  message: 'Colour',
+                  child: InkWell(
+                    customBorder: const CircleBorder(),
+                    onTap: () => showPopover<void>(
+                      dot,
+                      (popover) => Padding(
+                        padding: const EdgeInsets.all(10),
+                        child: ColorSwatches(
+                          selected: o.color,
+                          onPick: (hex) {
+                            Navigator.pop(popover);
+                            _edit('Edit $_noun', (s) => copyOption(s, color: hex, clearColor: hex == null));
+                          },
+                        ),
+                      ),
+                      width: 260,
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.all(9),
+                      child: Container(
+                        width: 12,
+                        height: 12,
+                        decoration: BoxDecoration(
+                          color: color,
+                          shape: BoxShape.circle,
+                          border: color == null ? Border.all(color: scheme.outline) : null,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    TextField(
+                      controller: _name,
+                      focusNode: _nameFocus,
+                      onSubmitted: (_) => _nameFocus.unfocus(),
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w600,
+                        decoration: o.strike ? TextDecoration.lineThrough : null,
+                      ),
+                      decoration: InputDecoration(
+                        border: InputBorder.none,
+                        filled: false,
+                        isDense: true,
+                        hintText: isStatus ? 'Status' : 'Value',
+                        contentPadding: const EdgeInsets.only(top: 7, bottom: 2),
+                      ),
+                    ),
+                    TextField(
+                      controller: _meaning,
+                      focusNode: _meaningFocus,
+                      maxLines: null,
+                      style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant),
+                      decoration: InputDecoration(
+                        border: InputBorder.none,
+                        filled: false,
+                        isDense: true,
+                        hintText: 'What it means',
+                        contentPadding: const EdgeInsets.only(top: 2, bottom: 6),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (isStatus)
+                IconButton(
+                  tooltip: o.strike ? 'Looks done: titles struck through' : 'Make it look done: titles struck through',
+                  visualDensity: VisualDensity.compact,
+                  iconSize: 16,
+                  isSelected: o.strike,
+                  icon: Icon(Icons.format_strikethrough_rounded, color: o.strike ? scheme.primary : scheme.onSurfaceVariant),
+                  onPressed: () => _edit('Edit status', (s) => copyOption(s, strike: !s.strike)),
+                ),
+              IconButton(
+                tooltip: 'Remove',
+                visualDensity: VisualDensity.compact,
+                iconSize: 16,
+                icon: Icon(Icons.close_rounded, color: scheme.onSurfaceVariant),
+                onPressed: _remove,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 }
 

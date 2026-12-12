@@ -58,11 +58,13 @@ void main() {
 
   testWidgets('the moves are a rule on the status: drawn, added by dragging, and edited', (tester) async {
     await pumpField(tester, 'idea', 'status');
-    expect(find.byType(TemplateFieldPage), findsOneWidget);
+    expect(find.byType(FieldPanel), findsOneWidget);
     expect(idea().transitions, isNull, reason: 'ideas start with any move');
 
     // A moves rule, made from the status page: any move, drawn, is a move
     // from Any to each.
+    await tester.ensureVisible(find.text('Add a rule'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Add a rule'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Moves between values'));

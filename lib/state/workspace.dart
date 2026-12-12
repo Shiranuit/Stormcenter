@@ -15,6 +15,9 @@ enum PanelTab {
   /// The view settings of a Kanban, a whiteboard or a document, shown
   /// only on those.
   view,
+
+  /// The field picked on a template's page, shown while that page is.
+  field,
 }
 
 /// A request to bring a block into view. [serial] changes on every request,
@@ -122,11 +125,18 @@ class Workspace extends ChangeNotifier {
   /// The tab shown: the view settings and the links share a place, which
   /// shows one or the other by what is shown ([_opensOnView]).
   PanelTab get panelTab {
+    // A template's or a rule's page: its field, or the Claude chat.
+    if (_template != null || _rule != null) return _panelTab == PanelTab.claude ? PanelTab.claude : PanelTab.field;
     if (_panelTab != PanelTab.links) return _panelTab;
     return hasViewSettings && _opensOnView ? PanelTab.view : PanelTab.links;
   }
 
   set panelTab(PanelTab value) {
+    if (value == PanelTab.field) {
+      _panelTab = PanelTab.links;
+      notifyListeners();
+      return;
+    }
     if (hasViewSettings && (value == PanelTab.links || value == PanelTab.view)) {
       final view = value == PanelTab.view;
       if (current?.kind == ArtifactKind.document) {
@@ -222,7 +232,7 @@ class Workspace extends ChangeNotifier {
   /// Opens template [key]'s page; opening an artifact leaves it.
   void openTemplate(String key) {
     _template = key;
-    _field = null;
+    if (_field?.template != key) _field = null;
     _rule = null;
     notifyListeners();
   }
@@ -231,24 +241,30 @@ class Workspace extends ChangeNotifier {
   void closeTemplate() {
     if (_template == null) return;
     _template = null;
+    _field = null;
     notifyListeners();
   }
 
-  /// The field of a template whose page (what it is, its values, its
-  /// rules) is open in place of [current], if any.
-  ({String template, String field})? get openedField => _field;
+  /// The field shown in the side panel (what it is, its values, its
+  /// rules): the one picked on the open template page, or the open rule's.
+  ({String template, String field})? get openedField => switch (_rule) {
+    final r? => (template: r.template, field: r.field),
+    null => _template == null ? null : _field,
+  };
   ({String template, String field})? _field;
 
-  /// Opens field [field] of template [template]; opening an artifact
-  /// leaves it.
+  /// Opens template [template]'s page with its field [field] in the side
+  /// panel (brought back if hidden); opening an artifact leaves it.
   void openField(String template, String field) {
     _field = (template: template, field: field);
-    _template = null;
+    _template = template;
     _rule = null;
+    _panelTab = PanelTab.links;
+    panelRequest++;
     notifyListeners();
   }
 
-  /// Leaves the field page for what was open before.
+  /// Unpicks the field shown in the side panel.
   void closeField() {
     if (_field == null) return;
     _field = null;
@@ -312,7 +328,6 @@ class Workspace extends ChangeNotifier {
 
   void back() {
     if (_template != null) return closeTemplate();
-    if (_field != null) return closeField();
     if (_rule != null) return closeRule();
     if (_back.isEmpty) return;
     if (_selected != null) _forward.add(_selected!);
