@@ -82,6 +82,6 @@ create_artifact
 
 ## Tags, fields, types
 
-- **Tag:** a theme across sections, such as combat, lore or ui. Keep it to a few per document, the most telling first, because a card takes the first tag's colour.
+- **Tag:** a theme across sections, such as combat, lore or ui. Keep it to a few per document, the most telling first, because a card takes the first tag's colour. Give each tag a description with `describe_tag`: one sentence on what belongs under it ("Fights, damage and the moves the player makes in them"). The app shows it when the tag is hovered, and `list_tags` returns it, so the next tagging uses the tag the same way. When you create a tag, describe it; when `list_tags` shows tags without one, describe them from what they hold. `set_tag_color` sets its colour.
 - **Field:** anything with a fixed set of values: priority, milestone, area, owner.
 - **Type:** what the document is: an idea, a question, or one the project defines (catalogue, source, task). A list of candidates is a catalogue, not an idea.
