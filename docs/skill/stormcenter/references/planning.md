@@ -28,7 +28,8 @@ Tracking works best in **tied columns**: a column shows every document carrying 
    - Roadmap: `["M1 #milestone:m1-prototype", "M2 #milestone:m2-slice", ...]`, one column per milestone value.
    - Priorities: `["Now #priority:now", "Next #priority:next", "Later #priority:later"]`.
    - Questions: scope type question, columns by status. Many projects have it already.
-6. **On the map:** each tracker goes as a card in its section's frame, and the Roadmap goes in the Start here frame. The user can open them in place.
+6. **On the map:** each tracker goes as a card in its section's frame, and the Roadmap goes in the Start here frame. The user can open them in place. A tracker with all its cards is tall; at map scale, place it with `counts: true` and `fill: true` (`place_on_board` with `frame`): one tile per column with its count, as wide as the frame, readable zoomed out.
+7. **Views** (`set_kanban_view`) look at the same cards another way without new Kanbans: grouped by a field (`group: priority`), filtered (`filter: "type:question status:open"`), sorted, as a table or a list. Each is a tab in the app, and a card on a board shows the one named in `kanban_view`. A section tracker might keep its status columns and add "By milestone" (`group: milestone`); a Kanban card showing only "Now" and "In progress" is a view with the other columns in `hidden`.
 
 ## What a section tracker shows
 

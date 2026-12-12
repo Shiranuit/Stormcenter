@@ -9,7 +9,10 @@ import 'package:path/path.dart' as p;
 import 'board.dart';
 import 'board_snapshot.dart';
 import 'card_size.dart';
+import 'ids.dart' show newId;
 import 'kanban.dart';
+import 'kanban_view.dart';
+import 'kanban_views.dart';
 import 'markdown.dart';
 import 'mcp_guide.dart';
 import 'model.dart';
@@ -1027,14 +1030,56 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
         description:
             'Columns of a Kanban board (left to right) with their cards in '
             'order; each card is an artifact. A column tied to a tag (#tag) '
-            'shows every document with that tag, within the board\'s scope.',
+            'shows every document with that tag, within the board\'s scope. '
+            'It lists the Kanban\'s views; with view, the cards as that view '
+            'groups (and swimlanes) them.',
         inputSchema: Schema.object(
-          properties: {'id': Schema.string()},
+          properties: {
+            'id': Schema.string(),
+            'view': Schema.string(description: 'A view (id or name): its groups and their cards.'),
+          },
           required: ['id'],
         ),
         annotations: ToolAnnotations(readOnlyHint: true),
       ),
       _readKanban,
+    ),
+    (
+      Tool(
+        name: 'set_kanban_view',
+        description:
+            'Adds, changes or deletes a view of a Kanban: a way of looking at its cards, shown as a tab in the app '
+            'and choosable for its card on a whiteboard. view names one to change (id or name); without it, or '
+            'with a name no view has, a new one is made. Give only what changes. The first view added keeps the '
+            "Kanban's own columns as a view before it.",
+        inputSchema: Schema.object(
+          properties: {
+            'kanban': Schema.string(),
+            'view': Schema.string(description: 'The view to change (id or name).'),
+            'name': Schema.string(),
+            'layout': Schema.string(description: 'board (columns; a subgroup makes swimlanes), table or list.'),
+            'source': Schema.string(
+              description: "board (the Kanban's cards) or scope (every document in its scope, on it or not).",
+            ),
+            'filter': Schema.string(description: 'Which cards show, in the search syntax ("" for all).'),
+            'group': _orNull(
+              Schema.string(),
+              "Columns by status, type, tags, folder or a field's key; null: the Kanban's own columns.",
+            ),
+            'subgroup': _orNull(Schema.string(), 'Swimlanes by a second property; null: none.'),
+            'sort': Schema.list(
+              items: Schema.string(),
+              description: 'Keys in turn, "-" first for descending (["priority", "-updated"]); [] for by hand.',
+            ),
+            'properties': Schema.list(items: Schema.string(), description: 'What each card shows.'),
+            'hidden': Schema.list(items: Schema.string(), description: 'Group values (or column ids) not shown.'),
+            'hide_empty': Schema.bool(description: 'Leave out groups and lanes without a card.'),
+            'delete': Schema.bool(description: 'Delete the view.'),
+          },
+          required: ['kanban'],
+        ),
+      ),
+      _setKanbanView,
     ),
     (
       Tool(
@@ -1180,6 +1225,13 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
                   'fill': Schema.bool(
                     description: 'With frame: as wide as the inside of the frame, on a row of its own (a tracker '
                         'across a section); a document card takes the height its text then needs.',
+                  ),
+                  'kanban_view': Schema.string(
+                    description: "A Kanban card: the view it shows (id or name, see read_kanban); default the Kanban's first.",
+                  ),
+                  'counts': Schema.bool(
+                    description: 'A Kanban card: only each column (group) with its count, about 150 tall: progress at '
+                        'map scale.',
                   ),
                   'group': Schema.string(
                     description:
@@ -1465,6 +1517,14 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
                   'fill': Schema.bool(
                     description: 'As wide as the inside of its frame (the one given, else its own), at its left '
                         'padding; a document card takes the height its text then needs.',
+                  ),
+                  'kanban_view': _orNull(
+                    Schema.string(),
+                    "A Kanban card: the view it shows (id or name); null: the Kanban's first. Sizes the card to it "
+                    'unless w/h are given.',
+                  ),
+                  'counts': Schema.bool(
+                    description: 'A Kanban card: true shows only each column (group) with its count; false its cards.',
                   ),
                   'group': _orNull(
                     Schema.string(),
@@ -1796,6 +1856,9 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
   /// A note when document card [n] hides text it would show at its
   /// default size.
   static String _cut(BoardNode n, Artifact a) {
+    if (a.kind == ArtifactKind.kanban && (n.kanbanView != null || n.compact)) {
+      return ' (${[if (n.kanbanView != null) 'view ${n.kanbanView}', if (n.compact) 'counts only'].join(', ')})';
+    }
     if (a.kind != ArtifactKind.document || n.compact) return '';
     final needs = cutCardNeeds(a, n.w, n.h);
     return needs == null ? '' : ' (cut: about ${n.w.round()}x${needs.round()} shows its text; fit sizes it)';
@@ -2669,7 +2732,105 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
 
   CallToolResult _readKanban(Map<String, Object?> args) {
     final id = _string(args, 'id');
-    return _text(_kanbanText(id, project.readKanban(id)));
+    final kanban = project.readKanban(id);
+    final view = _optString(args, 'view');
+    if (view == null) return _text('${_kanbanText(id, kanban)}${_viewsLine(kanban)}');
+    return _text(_viewText(id, project.viewOf(kanban, view)));
+  }
+
+  String _viewsLine(Kanban k) => k.views.isEmpty
+      ? ''
+      : '\nviews (read_kanban with view): ${[for (final v in k.views) '${v.name} [${v.id}]${_viewSummary(v)}'].join('; ')}\n';
+
+  String _viewSummary(KanbanView v) {
+    final parts = [
+      if (v.layout != KanbanLayout.board) v.layout.name,
+      if (v.source != KanbanSource.board) 'every document in scope',
+      v.group == null ? 'its columns' : 'by ${v.group}',
+      if (v.subgroup != null) 'lanes by ${v.subgroup}',
+      if (v.filter.isNotEmpty) 'filter "${v.filter}"',
+      if (v.sort.isNotEmpty) 'sort ${v.sort.join(', ')}',
+      if (v.hidden.isNotEmpty) 'hiding ${v.hidden.join(', ')}',
+      if (v.hideEmpty) 'no empty groups',
+    ];
+    return ' (${parts.join('; ')})';
+  }
+
+  String _viewText(String id, KanbanView v) {
+    final r = project.resolveView(id, view: v.id.isEmpty ? null : v.id);
+    final b = StringBuffer('# ${project.require(id).title} [$id], view ${v.name}${v.id.isEmpty ? '' : ' [${v.id}]'}${_viewSummary(v)}\n');
+    b.writeln('${r.total} document(s)');
+    for (final g in r.groups) {
+      b.writeln('\n## ${g.title.isEmpty ? '(none)' : g.title} (${g.cards.toSet().length})');
+      for (final lane in g.lanes) {
+        if (r.lanes.length > 1 || lane.key.isNotEmpty) {
+          final title = r.lanes.where((l) => l.key == lane.key).firstOrNull?.title ?? lane.key;
+          if (lane.cards.isEmpty) continue;
+          b.writeln('### ${title.isEmpty ? '(none)' : title}');
+        }
+        for (final card in lane.cards) {
+          final a = project.artifact(card);
+          b.writeln(a == null ? '- missing artifact $card' : '  ${_line(a)}');
+        }
+      }
+    }
+    return b.toString();
+  }
+
+  CallToolResult _setKanbanView(Map<String, Object?> args) {
+    final id = _string(args, 'kanban');
+    final kanban = project.readKanban(id);
+    final named = _optString(args, 'view');
+    final existing = named == null ? null : kanban.view(named);
+    if (args['delete'] == true) {
+      if (existing == null) throw ProjectException('No view "$named" on this Kanban');
+      project.deleteKanbanView(id, existing.id);
+      return _text('Deleted view ${existing.name}.${_viewsLine(project.readKanban(id))}');
+    }
+    String? key(String arg) {
+      final v = (args[arg] as String?)?.trim();
+      if (v == null || v.isEmpty) return null;
+      if (!project.viewProperties.contains(v)) {
+        throw ProjectException('No property "$v" to group by: ${project.viewProperties.join(', ')}');
+      }
+      return v;
+    }
+
+    final v = existing ?? KanbanView(id: 'v${newId(5)}', name: _optString(args, 'name') ?? named ?? 'View');
+    if (_optString(args, 'name') case final n?) v.name = n;
+    if (args['layout'] is String) {
+      v.layout = KanbanLayout.values.firstWhere(
+        (l) => l.name == args['layout'],
+        orElse: () => throw ProjectException('layout is board, table or list'),
+      );
+    }
+    if (args['source'] is String) {
+      v.source = KanbanSource.values.firstWhere(
+        (l) => l.name == args['source'],
+        orElse: () => throw ProjectException('source is board or scope'),
+      );
+    }
+    if (args['filter'] is String) v.filter = (args['filter'] as String).trim();
+    if (args.containsKey('group')) v.group = key('group');
+    if (args.containsKey('subgroup')) v.subgroup = key('subgroup');
+    if (_optStrings(args, 'sort') case final sort?) {
+      v.sort
+        ..clear()
+        ..addAll(sort.map(KanbanSort.parse));
+    }
+    if (_optStrings(args, 'properties') case final props?) {
+      v.properties
+        ..clear()
+        ..addAll(props);
+    }
+    if (_optStrings(args, 'hidden') case final hidden?) {
+      v.hidden
+        ..clear()
+        ..addAll(hidden);
+    }
+    if (args['hide_empty'] is bool) v.hideEmpty = args['hide_empty'] as bool;
+    project.saveKanbanView(id, v);
+    return _text('${existing == null ? 'Added' : 'Changed'} view ${v.name} [${v.id}].\n${_viewText(id, v)}');
   }
 
   CallToolResult _placeOnKanban(Map<String, Object?> args) {
@@ -2849,11 +3010,15 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
           // Fitted, but a long document (a glossary) stays a card: 640
           // wide and 900 tall at most; fit in update_board_nodes shows all.
           final kanban = project.artifact(s['artifact'] as String? ?? '')?.kind == ArtifactKind.kanban;
+          final kanbanView = !kanban || s['kanban_view'] is! String
+              ? null
+              : project.viewOf(project.readKanban(s['artifact'] as String), s['kanban_view'] as String).id;
+          final counts = kanban && s['counts'] == true;
           final fitted = s['w'] != null
               ? null
               // A Kanban card shows all its columns, at board scale.
               : kanban
-              ? estimateKanbanCardSize(project.readKanban(s['artifact'] as String))
+              ? project.kanbanCardSize(s['artifact'] as String, view: kanbanView, counts: counts)
               // A document card shows its whole text, up to 640x900.
               : doc == null
               ? null
@@ -2872,6 +3037,8 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
             fontSize: (s['fontSize'] as num?)?.toDouble(),
             strokeWidth: (s['strokeWidth'] as num?)?.toDouble(),
             dash: s['dash'] as String?,
+            compact: counts,
+            kanbanView: kanbanView == null || kanbanView.isEmpty ? null : kanbanView,
             group: s['group'] is String && (s['group'] as String).trim().isNotEmpty
                 ? (s['group'] as String).trim()
                 : null,
