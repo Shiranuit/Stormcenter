@@ -173,14 +173,15 @@ class _QueryFieldState extends State<QueryField> {
         onSubmitted: widget.onSubmitted,
       ),
     );
-    if (_suggestions.isEmpty) return field;
+    // The field keeps its place whether suggestions show or not: moved in
+    // the tree, it would be rebuilt and lose the focus at each keystroke.
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         field,
-        const SizedBox(height: 6),
-        Wrap(
+        if (_suggestions.isNotEmpty) const SizedBox(height: 6),
+        if (_suggestions.isNotEmpty) Wrap(
           spacing: 6,
           runSpacing: 6,
           children: [
