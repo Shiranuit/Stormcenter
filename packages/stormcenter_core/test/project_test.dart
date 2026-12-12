@@ -174,10 +174,18 @@ void main() {
       expect(() => project.updateTagGroup('Play', to: 'Places'), throwsA(isA<ProjectException>()));
       project.ungroupTags(['stamina']);
       expect(project.tagGroupOf('stamina'), isNull);
+      project.updateTagGroup('Places', color: '#3A7BD5');
+      expect(project.tagGroups.first.color, '#3a7bd5');
+      expect(project.tagSections(['stamina', 'forest']).map((s) => (s.$1?.name, s.$2.join(' '))), [
+        ('Places', 'forest'),
+        (null, 'stamina'),
+      ]);
+      expect(project.queryValues('tags').map((v) => '${v.v}:${v.detail}'), ['forest:Places', 'stamina:tag'], reason: 'by group');
+      expect(() => project.updateTagGroup('Places', color: 'blue'), throwsA(isA<ProjectException>()));
       project.transaction('Remove group', () => project.removeTagGroup('Play'));
       expect(groups(), ['Places: forest']);
 
-      expect(Project.open(project.root).tagGroups.map((g) => '${g.name}: ${g.tags.join(' ')}'), ['Places: forest']);
+      expect(Project.open(project.root).tagGroups.map((g) => '${g.name} ${g.color}: ${g.tags.join(' ')}'), ['Places #3a7bd5: forest']);
       project.undo();
       expect(project.tagGroups.map((g) => g.name), ['Places', 'Play']);
     });

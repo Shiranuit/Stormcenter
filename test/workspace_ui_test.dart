@@ -675,6 +675,33 @@ void main() {
     await drain(tester);
   });
 
+  testWidgets("the Tag picker heads tags by group; a group's colour goes to its tags", variant: _linux, (tester) async {
+    project.createArtifact(title: 'Parry', tags: ['combat', 'stamina']);
+    final a = project.createArtifact(title: 'Forest', tags: ['forest']);
+    project.groupTags('Play', ['combat', 'stamina']);
+    project.updateTagGroup('Play', color: '#3f6fd8');
+    project.setTagColor('stamina', '#d9534f');
+    await pumpApp(tester);
+    expect(tagColor(project, 'combat'), const Color(0xFF3F6FD8), reason: "the group's");
+    expect(tagColor(project, 'stamina'), const Color(0xFFD9534F), reason: 'its own wins');
+
+    ws.open(a.id);
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(TextButton, 'Tag'));
+    await tester.pumpAndSettle();
+    final picker = find.byType(Dialog);
+    expect(find.descendant(of: picker, matching: find.text('PLAY')), findsOneWidget);
+    expect(find.descendant(of: picker, matching: find.text('OTHER TAGS')), findsNothing, reason: 'forest is on it already');
+    expect(
+      tester.getTopLeft(find.descendant(of: picker, matching: find.text('PLAY'))).dy,
+      lessThan(tester.getTopLeft(find.descendant(of: picker, matching: find.byWidgetPredicate((w) => w is TagChip && w.tag == 'combat'))).dy),
+    );
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(errors, isEmpty);
+    await drain(tester);
+  });
+
   testWidgets('questions with a leaning say so and come after those with no answer', variant: _linux, (tester) async {
     project.createArtifact(title: 'Leaning one?', type: ProjectSchema.question, status: ProjectSchema.leaning);
     project.createArtifact(title: 'Unanswered one?', type: ProjectSchema.question);

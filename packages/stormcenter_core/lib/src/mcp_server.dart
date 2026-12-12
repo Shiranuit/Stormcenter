@@ -964,13 +964,16 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
             'they change nothing on documents, filters or searches. With group '
             'and tags, puts the tags in it (made if new); a tag leaves the '
             'group it was in. With tags and no group, takes them out of their '
-            'groups. With group and rename, position or delete, changes the group.',
+            'groups. With group and rename, position, color or delete, changes the group.',
         inputSchema: Schema.object(
           properties: {
             'group': Schema.string(description: 'The group\'s name.'),
             'tags': Schema.list(items: Schema.string()),
             'rename': Schema.string(description: 'A new name for the group.'),
             'position': Schema.int(description: 'Where the group goes in the order, from 0.'),
+            'color': Schema.string(
+              description: 'Like #3a7bd5: the colour of its tags that have none of their own; "" removes it.',
+            ),
             'delete': Schema.bool(description: 'Remove the group; its tags stay, ungrouped.'),
           },
         ),
@@ -2716,7 +2719,7 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
     final rest = [for (final t in counts.keys) if (project.tagGroupOf(t) == null) t];
     return _text([
       for (final g in groups) ...[
-        '## ${g.name}',
+        '## ${g.name}${g.color == null ? '' : ' (${g.color}, for its tags without one)'}',
         for (final t in g.tags) if (counts.containsKey(t)) line(t),
         if (!g.tags.any(counts.containsKey)) '(no tag in use)',
         '',
@@ -2743,9 +2746,15 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
     if (tags != null || !exists) project.groupTags(group, tags ?? const []);
     final rename = _optString(args, 'rename');
     final position = _optInt(args, 'position');
-    if (rename != null || position != null) project.updateTagGroup(group, to: rename, index: position);
+    final color = args['color'] is String ? args['color'] as String : null;
+    if (rename != null || position != null || color != null) {
+      project.updateTagGroup(group, to: rename, index: position, color: color);
+    }
     final now = project.tagGroups.firstWhere((g) => g.name == (rename?.trim() ?? group.trim()));
-    return _text('Group ${now.name}${exists ? '' : ' (new)'}: ${now.tags.isEmpty ? 'no tags yet' : now.tags.map((t) => '#$t').join(' ')}.');
+    return _text(
+      'Group ${now.name}${exists ? '' : ' (new)'}${now.color == null ? '' : ' (${now.color})'}: '
+      '${now.tags.isEmpty ? 'no tags yet' : now.tags.map((t) => '#$t').join(' ')}.',
+    );
   }
 
   CallToolResult _describeTag(Map<String, Object?> args) {

@@ -717,17 +717,19 @@ class _KanbanViewPanelState extends State<KanbanViewPanel> {
           selected: scope.tag == null,
           onTap: () => _setScope(context, kanbanId, folder: scope.folder, tag: null, type: scope.type),
         ),
-      for (final e in counts.entries)
-        if (_found(e.key))
+      for (final (group, tags) in project.tagSections(counts.keys.where(_found))) ...[
+        if (project.tagGroups.isNotEmpty) PanelSection(group?.name ?? 'Other tags'),
+        for (final t in tags)
           PanelRow(
             icon: Icons.sell_outlined,
-            iconColor: tagColor(project, e.key),
-            label: '#${e.key}',
-            description: project.tagDescription(e.key),
-            value: '${e.value}',
-            selected: scope.tag == e.key,
-            onTap: () => _setScope(context, kanbanId, folder: scope.folder, tag: e.key, type: scope.type),
+            iconColor: tagColor(project, t),
+            label: '#$t',
+            description: project.tagDescription(t),
+            value: '${counts[t]}',
+            selected: scope.tag == t,
+            onTap: () => _setScope(context, kanbanId, folder: scope.folder, tag: t, type: scope.type),
           ),
+      ],
     ];
   }
 

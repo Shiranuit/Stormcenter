@@ -487,7 +487,16 @@ class _RulePopoverState extends State<RulePopover> {
               shrinkWrap: true,
               padding: const EdgeInsets.only(bottom: 6),
               children: [
-                for (final v in values)
+                for (final (i, v) in values.indexed) ...[
+                  // Tags come by group (their detail): head each group.
+                  if (r.key == 'tags' && p.tagGroups.isNotEmpty && (i == 0 || values[i - 1].detail != v.detail))
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(12, 8, 10, 2),
+                      child: Text(
+                        v.detail == 'tag' ? 'Other tags' : v.detail ?? '',
+                        style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: scheme.onSurfaceVariant),
+                      ),
+                    ),
                   InkWell(
                     onTap: () {
                       setState(() {
@@ -534,6 +543,7 @@ class _RulePopoverState extends State<RulePopover> {
                       ),
                     ),
                   ),
+                ],
               ],
             ),
           ),

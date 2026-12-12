@@ -816,6 +816,19 @@ class Project {
   /// The group [tag] is listed under, if any.
   TagGroup? tagGroupOf(String tag) => _tagGroups.where((g) => g.tags.contains(tag)).firstOrNull;
 
+  /// [tags] under the groups they are listed in: each group in order with
+  /// those of [tags] it holds, in its order, then the others (group null)
+  /// in the order given. Groups holding none of them are left out.
+  List<(TagGroup?, List<String>)> tagSections(Iterable<String> tags) {
+    final given = tags.toList();
+    final wanted = given.toSet();
+    return [
+      for (final g in _tagGroups)
+        if (g.tags.any(wanted.contains)) (g, [for (final t in g.tags) if (wanted.contains(t)) t]),
+      if (given.where((t) => tagGroupOf(t) == null).toList() case final rest when rest.isNotEmpty) (null, rest),
+    ];
+  }
+
   /// Colours chosen for tags, as `#rrggbb`.
   Map<String, String> get tagColors => Map.unmodifiable(_tagColors);
 
@@ -848,7 +861,11 @@ class Project {
         groups = _cleanGroups([
           for (final g in (json['groups'] as List? ?? const []).whereType<Map>())
             if (g['name'] is String)
-              TagGroup(g['name'] as String, [for (final t in (g['tags'] as List? ?? const [])) if (t is String) t]),
+              TagGroup(
+                g['name'] as String,
+                [for (final t in (g['tags'] as List? ?? const [])) if (t is String) t],
+                color: g['color'] is String && _hexColor.hasMatch(g['color'] as String) ? g['color'] as String : null,
+              ),
         ]);
       } catch (e) {
         // Malformed JSON, or JSON of the wrong shape: keep the defaults.
@@ -865,8 +882,10 @@ class Project {
 
   static bool _sameGroups(List<TagGroup> a, List<TagGroup> b) =>
       a.length == b.length &&
-      [for (var i = 0; i < a.length; i++) a[i].name == b[i].name && a[i].tags.join('\n') == b[i].tags.join('\n')]
-          .every((x) => x);
+      [
+        for (var i = 0; i < a.length; i++)
+          a[i].name == b[i].name && a[i].color == b[i].color && a[i].tags.join('\n') == b[i].tags.join('\n'),
+      ].every((x) => x);
 
   /// [groups] with trimmed, distinct names and each tag (normalised) in
   /// the first group that lists it only.
@@ -879,7 +898,7 @@ class Project {
           TagGroup(g.name.trim(), [
             for (final t in g.tags.map(normalizeTag))
               if (t.isNotEmpty && seen.add(t)) t,
-          ]),
+          ], color: g.color),
     ];
   }
 
@@ -890,14 +909,12 @@ class Project {
     final name = group.trim();
     if (name.isEmpty) throw ProjectException('A group needs a name');
     final moved = [for (final t in tags.map(normalizeTag)) if (t.isNotEmpty) t];
-    final next = [
-      for (final g in _tagGroups) TagGroup(g.name, [for (final t in g.tags) if (!moved.contains(t)) t]),
-    ];
+    final next = [for (final g in _tagGroups) g.withTags([for (final t in g.tags) if (!moved.contains(t)) t])];
     final i = next.indexWhere((g) => g.name == name);
     if (i < 0) {
       next.add(TagGroup(name, moved));
     } else {
-      next[i] = TagGroup(name, [...next[i].tags, ...moved]);
+      next[i] = next[i].withTags([...next[i].tags, ...moved]);
     }
     _saveTags(groups: next);
   }
@@ -905,19 +922,25 @@ class Project {
   /// Takes [tags] out of their groups: they are listed with the others.
   void ungroupTags(List<String> tags) {
     final out = tags.map(normalizeTag).toSet();
-    _saveTags(groups: [for (final g in _tagGroups) TagGroup(g.name, [for (final t in g.tags) if (!out.contains(t)) t])]);
+    _saveTags(groups: [for (final g in _tagGroups) g.withTags([for (final t in g.tags) if (!out.contains(t)) t])]);
   }
 
-  /// Renames group [from] to [to], and moves it to [index] in the order
-  /// when given.
-  void updateTagGroup(String from, {String? to, int? index}) {
+  /// Renames group [from] to [to], moves it to [index] in the order, and
+  /// sets its [color] (`#rrggbb`, the colour of its tags that have none of
+  /// their own; '' removes it), each when given.
+  void updateTagGroup(String from, {String? to, int? index, String? color}) {
+    if (color != null && color.isNotEmpty && !_hexColor.hasMatch(color)) {
+      throw ProjectException('Colours look like #3a7bd5, not "$color"');
+    }
     final i = _tagGroups.indexWhere((g) => g.name == from);
     if (i < 0) throw ProjectException('There is no tag group "$from": ${_tagGroups.map((g) => g.name).join(', ')}');
     final name = to?.trim() ?? from;
     if (name.isEmpty) throw ProjectException('A group needs a name');
     if (name != from && _tagGroups.any((g) => g.name == name)) throw ProjectException('There is already a group "$name"');
     final next = [..._tagGroups]..removeAt(i);
-    next.insert((index ?? i).clamp(0, next.length), TagGroup(name, _tagGroups[i].tags));
+    final was = _tagGroups[i];
+    final hue = color == null ? was.color : (color.isEmpty ? null : color.toLowerCase());
+    next.insert((index ?? i).clamp(0, next.length), TagGroup(name, was.tags, color: hue));
     _saveTags(groups: next);
   }
 
@@ -999,7 +1022,7 @@ class Project {
         },
         groups: [
           for (final g in _tagGroups)
-            TagGroup(g.name, [
+            g.withTags([
               for (final t in g.tags)
                 if (t != from) t else if (!targetGrouped) target,
             ]),
@@ -1033,7 +1056,10 @@ class Project {
         'version': 1,
         'colors': sorted(colors),
         if (descriptions.isNotEmpty) 'descriptions': sorted(descriptions),
-        if (groups.isNotEmpty) 'groups': [for (final g in groups) {'name': g.name, 'tags': g.tags}],
+        if (groups.isNotEmpty)
+          'groups': [
+            for (final g in groups) {'name': g.name, 'color': ?g.color, 'tags': g.tags},
+          ],
       }),
     );
     _tagColors = colors;
@@ -5558,10 +5584,16 @@ double? _size(Object? value, double min, double max, String what) {
   return value.toDouble();
 }
 
-/// A heading tags are listed under ([Project.tagGroups]): [name] and its
-/// [tags] in order. It only organises the list.
+/// A heading tags are listed under ([Project.tagGroups]): [name], its
+/// [tags] in order, and a [color] its tags take when they have none of
+/// their own. It only organises the list.
 class TagGroup {
-  const TagGroup(this.name, this.tags);
+  const TagGroup(this.name, this.tags, {this.color});
   final String name;
   final List<String> tags;
+
+  /// `#rrggbb`, or null.
+  final String? color;
+
+  TagGroup withTags(List<String> tags) => TagGroup(name, tags, color: color);
 }

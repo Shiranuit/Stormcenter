@@ -37,7 +37,7 @@ A catalogue of what the project can hold and show, by goal, with the tool and ar
 
 - `list_tags`: every tag with its count, colour and description; tags without a description are marked.
 - `describe_tag`: one sentence on what belongs under the tag, shown when the user hovers it. Give every tag one.
-- `group_tags`: headings the tags are listed under in the app and in `list_tags` (by theme, area, kind…). They only organise the list: filters, searches and Kanban columns still use the tags themselves. Worth it once the tags no longer fit on a screen; a tag sits in one group at most.
+- `group_tags`: headings the tags are listed under in the app and in `list_tags` (by theme, area, kind…). They only organise the list: filters, searches and Kanban columns still use the tags themselves. Worth it once the tags no longer fit on a screen; a tag sits in one group at most. A group's `color` goes to its tags that have none of their own, so a theme reads at a glance on cards.
 - `set_tag_color`: its colour. A card takes the colour of its first tag: `tag_artifacts` with `first: true` puts a tag first.
 - `rename_tag`: renames everywhere, with its colour and the Kanban columns tied to it; onto an existing tag, it merges the two.
 - `tag_artifacts`: adds and removes tags on many documents at once.
