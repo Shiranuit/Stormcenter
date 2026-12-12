@@ -6,14 +6,10 @@ import 'package:stormcenter_core/stormcenter_core.dart';
 import '../state/workspace.dart';
 import 'dialogs.dart';
 import 'fields.dart';
+import 'filter_editor.dart' show showPopover;
 import 'style.dart';
 
 /// The icon names a type or status can take (see [iconNamed]).
-const typeIconNames = [
-  'idea', 'question', 'leaning', 'answered', 'decided', 'parked', 'dropped', //
-  'flag', 'star', 'book', 'list', 'source', 'person', 'place',
-];
-
 /// What is selected in the diagram: a status (by value) or a move (by its
 /// index in the type's transitions).
 typedef StatusSelection = ({String? status, int? move});
@@ -185,10 +181,9 @@ class _TypePageState extends State<TypePage> {
                   children: [
                     Builder(
                       builder: (button) => IconButton(
-                        tooltip: 'Its icon',
+                        tooltip: 'Its icon: shown in the tree for its documents whose status has none',
                         onPressed: () async {
-                          final box = button.findRenderObject()! as RenderBox;
-                          final name = await _pickIcon(button, box.localToGlobal(box.size.bottomLeft(Offset.zero)));
+                          final name = await pickIconName(button, current: t.icon, color: hexColor(t.color));
                           if (name != null) _save('Edit type', (t) => copyType(t, icon: name));
                         },
                         icon: Icon(iconNamed(t.icon) ?? Icons.label_outline_rounded, color: hexColor(t.color), size: 26),
@@ -320,10 +315,55 @@ class _TypePageState extends State<TypePage> {
     );
   }
 
-  Future<String?> _pickIcon(BuildContext anchor, Offset at) => menuAt(anchor, at, [
-    for (final n in typeIconNames) optionItem(n, n[0].toUpperCase() + n.substring(1), icon: iconNamed(n)),
-  ]);
 }
+
+/// Picks an icon (its name, from [typeIconNames]) in a grid under
+/// [anchor], [current] marked.
+Future<String?> pickIconName(BuildContext anchor, {String? current, Color? color}) => showPopover<String>(
+  anchor,
+  width: 340,
+  (context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.all(10),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(left: 4, bottom: 8),
+            child: Text('Icon', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: scheme.onSurfaceVariant)),
+          ),
+          Wrap(
+            spacing: 4,
+            runSpacing: 4,
+            children: [
+              for (final n in typeIconNames)
+                Tooltip(
+                  message: n[0].toUpperCase() + n.substring(1),
+                  waitDuration: const Duration(milliseconds: 300),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(6),
+                    onTap: () => Navigator.pop(context, n),
+                    child: Container(
+                      width: 34,
+                      height: 34,
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(6),
+                        color: n == current ? scheme.primary.withValues(alpha: 0.15) : null,
+                        border: n == current ? Border.all(color: scheme.primary) : null,
+                      ),
+                      child: Icon(iconNamed(n), size: 19, color: color ?? scheme.onSurface),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
+  },
+);
 
 /// A row of colours to pick from, and none.
 class _Swatches extends StatelessWidget {
