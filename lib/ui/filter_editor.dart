@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:stormcenter_core/stormcenter_core.dart';
 
 import '../state/workspace.dart';
+import 'clipped_text.dart';
 import 'query_field.dart';
 
 /// A filter edited as rules, as Notion does: a chip per rule, each opening
@@ -180,7 +181,7 @@ class _Chip extends StatelessWidget {
               if (icon != null) ...[Icon(icon, size: 15, color: color), const SizedBox(width: 4)],
               ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 260),
-                child: Text(label, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12.5, color: color)),
+                child: ClippedText(label, style: TextStyle(fontSize: 12.5, color: color)),
               ),
               if (active && icon == null) Icon(Icons.arrow_drop_down_rounded, size: 16, color: color),
             ],
@@ -532,11 +533,7 @@ class _RulePopoverState extends State<RulePopover> {
                           if (v.detail != null && r.key == 'status') ...[
                             const SizedBox(width: 6),
                             Flexible(
-                              child: Text(
-                                v.detail!,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(fontSize: 11.5, color: scheme.onSurfaceVariant),
-                              ),
+                              child: ClippedText(v.detail!, style: TextStyle(fontSize: 11.5, color: scheme.onSurfaceVariant)),
                             ),
                           ],
                         ],
@@ -586,7 +583,7 @@ class _ValuePill extends StatelessWidget {
       borderRadius: BorderRadius.circular(5),
       border: Border.all(color: color.withValues(alpha: 0.45)),
     ),
-    child: Text(label, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12.5, color: color)),
+    child: ClippedText(label, style: TextStyle(fontSize: 12.5, color: color)),
   );
 }
 
@@ -830,11 +827,7 @@ class _Cell extends StatelessWidget {
           children: [
             if (icon != null) ...[Icon(icon, size: 15, color: scheme.onSurfaceVariant), const SizedBox(width: 6)],
             Flexible(
-              child: Text(
-                label,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(fontSize: 13, color: muted ? scheme.onSurfaceVariant : scheme.onSurface),
-              ),
+              child: ClippedText(label, style: TextStyle(fontSize: 13, color: muted ? scheme.onSurfaceVariant : scheme.onSurface)),
             ),
             Icon(Icons.arrow_drop_down_rounded, size: 16, color: scheme.onSurfaceVariant),
           ],

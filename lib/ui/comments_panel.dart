@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../agent/agent_service.dart';
 import '../state/workspace.dart';
+import 'clipped_text.dart';
 import 'document/markdown_view.dart';
 
 /// Comment threads on the open artifact. A comment that mentions `@claude`
@@ -256,7 +257,7 @@ class _ComposerState extends State<_Composer> {
             child: Row(
               children: [
                 Expanded(
-                  child: Text(snippet, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12.5)),
+                  child: ClippedText(snippet, maxLines: 2, style: const TextStyle(fontSize: 12.5)),
                 ),
                 IconButton(
                   tooltip: 'Comment on the whole page instead',
@@ -380,12 +381,7 @@ class _ThreadCardState extends State<_ThreadCard> {
                           decoration: BoxDecoration(
                             border: Border(left: BorderSide(color: scheme.outlineVariant, width: 3)),
                           ),
-                          child: Text(
-                            snippet,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
-                          ),
+                          child: ClippedText(snippet, maxLines: 2, style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
                         ),
                       ),
               ),
@@ -617,12 +613,7 @@ class _BoardCommentCardState extends State<BoardCommentCard> {
                     Icon(Icons.mode_comment_outlined, size: 15, color: scheme.onSurfaceVariant),
                     const SizedBox(width: 6),
                     Expanded(
-                      child: Text(
-                        label ?? 'Comment',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
-                      ),
+                      child: ClippedText(label ?? 'Comment', maxLines: 1, style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
                     ),
                     if (thread != null)
                       IconButton(

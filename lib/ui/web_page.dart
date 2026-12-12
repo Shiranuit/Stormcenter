@@ -6,6 +6,7 @@ import 'package:stormcenter_core/stormcenter_core.dart';
 import 'package:webview_windows/webview_windows.dart';
 
 import '../state/workspace.dart';
+import 'clipped_text.dart';
 import 'dialogs.dart' show defaultPlace;
 import 'toast.dart';
 
@@ -176,13 +177,8 @@ class WebLinkCard extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  title ?? host,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
-                ),
-                Text(url, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
+                ClippedText(title ?? host, maxLines: 2, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14)),
+                ClippedText(url, maxLines: 1, style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
               ],
             ),
           ),

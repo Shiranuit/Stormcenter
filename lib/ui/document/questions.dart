@@ -2,6 +2,7 @@ import 'package:stormcenter_core/stormcenter_core.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../state/workspace.dart';
+import '../clipped_text.dart';
 import '../dialogs.dart';
 import '../style.dart';
 
@@ -188,12 +189,7 @@ class QuestionsAbout extends StatelessWidget {
               artifactIcon(context, q, size: 16),
               const SizedBox(width: 8),
               Expanded(
-                child: Text(
-                  q.title,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(color: isOpen ? scheme.onSurface : scheme.onSurfaceVariant),
-                ),
+                child: ClippedText(q.title, maxLines: 2, style: TextStyle(color: isOpen ? scheme.onSurface : scheme.onSurfaceVariant)),
               ),
             ],
           ),
@@ -233,7 +229,7 @@ class _ArtifactChip extends StatelessWidget {
     if (a == null) return const SizedBox.shrink();
     return ActionChip(
       avatar: artifactIcon(context, a, size: 14),
-      label: Text(anchor == null ? a.title : '${a.title} (a block)', overflow: TextOverflow.ellipsis),
+      label: ClippedText(anchor == null ? a.title : '${a.title} (a block)'),
       labelStyle: const TextStyle(fontSize: 12.5),
       visualDensity: VisualDensity.compact,
       materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,

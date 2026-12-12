@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'clipped_text.dart';
+
 /// The pieces of a settings panel in a popover: a header (with a way
 /// back to the page before), a search box, sections with a title and an
 /// action, rows with an icon, a value and a way further in, switches and
@@ -30,11 +32,7 @@ class PanelHeader extends StatelessWidget {
         children: [
           if (onBack != null) button(Icons.arrow_back_rounded, 'Back', onBack!),
           Expanded(
-            child: Text(
-              title,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
-            ),
+            child: ClippedText(title, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
           ),
           if (onClose != null) button(Icons.close_rounded, 'Close', onClose!),
         ],
@@ -201,11 +199,7 @@ class PanelRow extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Text(
-                      label,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 13, color: color),
-                    ),
+                    ClippedText(label, style: TextStyle(fontSize: 13, color: color)),
                     if (description != null)
                       Padding(
                         padding: const EdgeInsets.only(top: 1),
@@ -222,11 +216,7 @@ class PanelRow extends StatelessWidget {
                   padding: const EdgeInsets.only(left: 8),
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(maxWidth: 140),
-                    child: Text(
-                      value!,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant),
-                    ),
+                    child: ClippedText(value!, style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant)),
                   ),
                 ),
               ?trailing,

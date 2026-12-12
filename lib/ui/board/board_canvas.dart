@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../state/workspace.dart';
+import '../clipped_text.dart';
 import '../comments_panel.dart';
 import '../dialogs.dart';
 import '../filter_editor.dart';
@@ -20,7 +21,6 @@ import 'board_inspector.dart';
 import 'board_nodes.dart';
 import 'board_painters.dart';
 import '../toast.dart';
-import '../clipped_text.dart';
 
 enum BoardTool { select, note, frame, sticky, text, rect, ellipse, polygon, line, arrow, comment }
 
@@ -1689,7 +1689,7 @@ class BoardCanvasState extends State<BoardCanvas> {
         children: [
           Icon(icon, size: 17, color: color ?? scheme.onSurfaceVariant),
           const SizedBox(width: 10),
-          Flexible(child: Text(label, overflow: TextOverflow.ellipsis)),
+          Flexible(child: ClippedText(label)),
         ],
       ),
     );
@@ -3553,11 +3553,7 @@ class _HidingChip extends StatelessWidget {
                 const SizedBox(width: 6),
                 ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 320),
-                  child: Text(
-                    'Hiding $what · $n card${n == 1 ? '' : 's'}',
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant),
-                  ),
+                  child: ClippedText('Hiding $what · $n card${n == 1 ? '' : 's'}', style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant)),
                 ),
               ],
             ),

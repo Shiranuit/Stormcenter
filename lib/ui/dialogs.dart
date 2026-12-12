@@ -7,6 +7,7 @@ import 'package:path/path.dart' as p;
 
 import '../app/theme.dart';
 import '../state/workspace.dart';
+import 'clipped_text.dart';
 import 'style.dart';
 import 'query_field.dart';
 import 'toast.dart';
@@ -248,12 +249,7 @@ class _ArtifactSearchState extends State<ArtifactSearch> {
                                 Icon(e.icon, size: 18, color: scheme.onSurfaceVariant),
                                 const SizedBox(width: 10),
                                 Expanded(
-                                  child: Text(
-                                    e.title,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(fontWeight: FontWeight.w500),
-                                  ),
+                                  child: ClippedText(e.title, maxLines: 1, style: const TextStyle(fontWeight: FontWeight.w500)),
                                 ),
                                 if (e.detail != null)
                                   Text(e.detail!, style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
@@ -290,19 +286,9 @@ class _ArtifactSearchState extends State<ArtifactSearch> {
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    Text(
-                                      h.artifact.title,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(fontWeight: FontWeight.w500),
-                                    ),
+                                    ClippedText(h.artifact.title, maxLines: 1, style: const TextStyle(fontWeight: FontWeight.w500)),
                                     if (parent != null)
-                                      Text(
-                                        'in ${parent.title}',
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
-                                      ),
+                                      ClippedText('in ${parent.title}', maxLines: 1, style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
                                     if (h.artifact.tags.isNotEmpty)
                                       Padding(
                                         padding: const EdgeInsets.only(top: 3),
@@ -318,12 +304,7 @@ class _ArtifactSearchState extends State<ArtifactSearch> {
                                     if (h.snippet != null)
                                       Padding(
                                         padding: const EdgeInsets.only(top: 2),
-                                        child: Text(
-                                          h.snippet!.replaceAll(RegExp(r'\*\*|__|`'), ''),
-                                          maxLines: 2,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant),
-                                        ),
+                                        child: ClippedText(h.snippet!.replaceAll(RegExp(r'\*\*|__|`'), ''), maxLines: 2, style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant)),
                                       ),
                                   ],
                                 ),
@@ -801,7 +782,7 @@ class _CreateDialogState extends State<_CreateDialog> {
                         children: [
                           Icon(place.icon, size: 16, color: scheme.onSurfaceVariant),
                           const SizedBox(width: 8),
-                          Flexible(child: Text(place.label, overflow: TextOverflow.ellipsis)),
+                          Flexible(child: ClippedText(place.label)),
                         ],
                       ),
                     ),
@@ -824,7 +805,7 @@ class _CreateDialogState extends State<_CreateDialog> {
                       children: [
                         Icon(Icons.notes_rounded, size: 16, color: scheme.onSurfaceVariant),
                         const SizedBox(width: 8),
-                        const Flexible(child: Text('Plain document · no fields', overflow: TextOverflow.ellipsis)),
+                        const Flexible(child: ClippedText('Plain document · no fields')),
                       ],
                     ),
                   ),
@@ -836,7 +817,7 @@ class _CreateDialogState extends State<_CreateDialog> {
                           Icon(iconNamed(t.icon) ?? Icons.description_outlined, size: 16, color: hexColor(t.color) ?? scheme.onSurfaceVariant),
                           const SizedBox(width: 8),
                           Flexible(
-                            child: Text([t.title, ?t.description].join(' · '), overflow: TextOverflow.ellipsis),
+                            child: ClippedText([t.title, ?t.description].join(' · ')),
                           ),
                         ],
                       ),
@@ -875,7 +856,7 @@ class _CreateDialogState extends State<_CreateDialog> {
                   children: [
                     artifactIcon(context, about),
                     const SizedBox(width: 8),
-                    Expanded(child: Text(about.title, overflow: TextOverflow.ellipsis)),
+                    Expanded(child: ClippedText(about.title)),
                     TextButton(
                       onPressed: () => setState(() => _about = null),
                       child: const Text('Remove'),
@@ -934,11 +915,7 @@ Future<void> moveToFolderFlow(BuildContext context, Artifact artifact) async {
                   Icon(place.icon, size: 17, color: scheme.onSurfaceVariant),
                   const SizedBox(width: 10),
                   Flexible(
-                    child: Text(
-                      place.label,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontWeight: place.id == artifact.parent ? FontWeight.w600 : null),
-                    ),
+                    child: ClippedText(place.label, style: TextStyle(fontWeight: place.id == artifact.parent ? FontWeight.w600 : null)),
                   ),
                 ],
               ),
@@ -1125,7 +1102,7 @@ Future<void> importFlow(BuildContext context) async {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               for (final f in files.take(6))
-                Text('• ${p.basename(f.path)}', overflow: TextOverflow.ellipsis),
+                ClippedText('• ${p.basename(f.path)}'),
               if (files.length > 6) Text('… and ${files.length - 6} more'),
               const SizedBox(height: 12),
               DropdownButtonFormField<String?>(
@@ -1142,7 +1119,7 @@ Future<void> importFlow(BuildContext context) async {
                           children: [
                             Icon(place.icon, size: 16),
                             const SizedBox(width: 8),
-                            Flexible(child: Text(place.label, overflow: TextOverflow.ellipsis)),
+                            Flexible(child: ClippedText(place.label)),
                           ],
                         ),
                       ),
@@ -1288,12 +1265,7 @@ class _MermaidDialogState extends State<_MermaidDialog> {
               ),
             ),
             const SizedBox(height: 8),
-            Text(
-              summary,
-              maxLines: 3,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(fontSize: 12.5, color: ok ? scheme.onSurfaceVariant : scheme.error),
-            ),
+            ClippedText(summary, maxLines: 3, style: TextStyle(fontSize: 12.5, color: ok ? scheme.onSurfaceVariant : scheme.error)),
             const SizedBox(height: 4),
             Text(
               'Shapes and lines are laid out along its direction; subgraphs become frames. '

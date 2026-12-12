@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
 import '../../state/workspace.dart';
+import '../clipped_text.dart';
 import '../document/markdown_view.dart';
 import '../kanban/kanban_screen.dart';
 import '../media.dart';
@@ -16,7 +17,6 @@ import '../fields.dart';
 import '../style.dart';
 import 'board_canvas.dart';
 import 'board_painters.dart';
-import '../clipped_text.dart';
 
 const stickyColors = {
   'yellow': Color(0xFFFFF0A3),
@@ -629,7 +629,7 @@ class _ArtifactCard extends StatelessWidget {
                             artifactIcon(context, c, size: 14),
                             const SizedBox(width: 6),
                             Expanded(
-                              child: Text(c.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12.5)),
+                              child: ClippedText(c.title, maxLines: 1, style: const TextStyle(fontSize: 12.5)),
                             ),
                           ],
                         ),
@@ -793,12 +793,7 @@ class _BlockFeedback extends StatelessWidget {
           borderRadius: BorderRadius.circular(8),
           border: Border.all(color: scheme.primary),
         ),
-        child: Text(
-          text.trim(),
-          maxLines: 4,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(fontSize: 13, color: scheme.onSurface),
-        ),
+        child: ClippedText(text.trim(), maxLines: 4, style: TextStyle(fontSize: 13, color: scheme.onSurface)),
       ),
     );
   }
@@ -816,18 +811,13 @@ class FrameLabel extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final title = node.text ?? '';
-    return Text(
-      title.isEmpty ? 'Frame' : title,
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
-      style: TextStyle(
+    return ClippedText(title.isEmpty ? 'Frame' : title, maxLines: 1, style: TextStyle(
         fontSize: size,
         height: 1.2,
         fontWeight: FontWeight.w700,
         color: (tint == null ? scheme.onSurfaceVariant : Color.lerp(tint, scheme.onSurface, 0.25)!)
             .withValues(alpha: title.isEmpty ? 0.5 : 1),
-      ),
-    );
+      ));
   }
 }
 
@@ -1034,12 +1024,7 @@ class CardTitleTip extends StatelessWidget {
               artifactIcon(context, artifact, size: 14),
               const SizedBox(width: 6),
               Flexible(
-                child: Text(
-                  artifact.title,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: scheme.onInverseSurface),
-                ),
+                child: ClippedText(artifact.title, maxLines: 2, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: scheme.onInverseSurface)),
               ),
             ],
           ),

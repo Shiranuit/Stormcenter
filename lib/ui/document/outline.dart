@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:stormcenter_core/stormcenter_core.dart';
 
+import '../clipped_text.dart';
+
 /// A heading of a document, as its outline lists it.
 typedef OutlineEntry = ({int block, int level, String title});
 
@@ -113,17 +115,12 @@ class DocumentOutline extends StatelessWidget {
           ),
         ),
         padding: EdgeInsets.fromLTRB(10 + (e.level - _top) * 12.0, 4, 6, 4),
-        child: Text(
-          e.title,
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(
+        child: ClippedText(e.title, maxLines: 2, style: TextStyle(
             fontSize: e.level == _top ? 13 : 12.5,
             height: 1.3,
             color: on ? scheme.primary : scheme.onSurfaceVariant,
             fontWeight: on ? FontWeight.w600 : null,
-          ),
-        ),
+          )),
       ),
     );
   }

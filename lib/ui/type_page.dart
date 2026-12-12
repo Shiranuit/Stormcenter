@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:stormcenter_core/stormcenter_core.dart';
 
 import '../state/workspace.dart';
+import 'clipped_text.dart';
 import 'dialogs.dart';
 import 'fields.dart';
 import 'filter_editor.dart' show filterPropertyIcon, showPopover;
@@ -916,7 +917,7 @@ class _Breadcrumb extends StatelessWidget {
         Icon(Icons.chevron_right_rounded, size: 14, color: scheme.onSurfaceVariant),
         Icon(icon, size: 14, color: scheme.onSurfaceVariant),
         const SizedBox(width: 4),
-        Flexible(child: Text(text, style: muted, overflow: TextOverflow.ellipsis)),
+        Flexible(child: ClippedText(text, style: muted)),
       ],
     );
   }

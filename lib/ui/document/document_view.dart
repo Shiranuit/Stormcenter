@@ -8,6 +8,7 @@ import 'package:re_editor/re_editor.dart';
 
 import '../../app/app_state.dart';
 import '../board/board_screen.dart';
+import '../clipped_text.dart';
 import '../editor/markdown_editor.dart';
 import '../kanban/kanban_screen.dart';
 import '../media.dart';
@@ -572,12 +573,7 @@ class _FolderContents extends StatelessWidget {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Text(
-                                c.title,
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                                style: titleStyleFor(context, c, const TextStyle(fontWeight: FontWeight.w500)),
-                              ),
+                              ClippedText(c.title, maxLines: 2, style: titleStyleFor(context, c, const TextStyle(fontWeight: FontWeight.w500))),
                               Text(
                                 _describe(ws.project, c),
                                 style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
@@ -721,7 +717,7 @@ class _ArtifactWindowState extends State<_ArtifactWindow> {
                         icon: const Icon(Icons.arrow_back_rounded, size: 18),
                         label: ConstrainedBox(
                           constraints: const BoxConstraints(maxWidth: 220),
-                          child: Text(previous.title, overflow: TextOverflow.ellipsis),
+                          child: ClippedText(previous.title),
                         ),
                         onPressed: _back,
                       ),

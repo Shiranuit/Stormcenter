@@ -4,6 +4,7 @@ import 'package:re_editor/re_editor.dart';
 import 'package:stormcenter_core/stormcenter_core.dart';
 
 import '../state/workspace.dart';
+import 'clipped_text.dart';
 import 'dialogs.dart';
 import 'document/markdown_view.dart';
 import 'editor/markdown_editor.dart';
@@ -177,7 +178,7 @@ class _TemplatePageState extends State<TemplatePage> {
                       ),
                       const SizedBox(width: 8),
                       Flexible(
-                        child: Text(f.name, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                        child: ClippedText(f.name, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
                       ),
                     ],
                   ),
@@ -187,7 +188,7 @@ class _TemplatePageState extends State<TemplatePage> {
           ),
           SizedBox(
             width: 110,
-            child: Text('${fieldKindLabel(f.kind)}${f.required ? ' · required' : ''}', overflow: TextOverflow.ellipsis, style: muted),
+            child: ClippedText('${fieldKindLabel(f.kind)}${f.required ? ' · required' : ''}', style: muted),
           ),
           Expanded(
             child: Align(

@@ -2,6 +2,7 @@ import 'package:stormcenter_core/stormcenter_core.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../state/workspace.dart';
+import 'clipped_text.dart';
 import 'dialogs.dart';
 import 'field_form.dart';
 import 'style.dart';
@@ -287,17 +288,13 @@ class PropertyRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final Widget text = onLabel == null
-        ? Text(label, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant))
+        ? ClippedText(label, style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant))
         : Builder(
             builder: (cell) => InkWell(
               borderRadius: BorderRadius.circular(4),
               onTapUp: (d) => onLabel!(cell, d.globalPosition),
               onTap: () {},
-              child: Text(
-                label,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant, decoration: TextDecoration.underline, decorationStyle: TextDecorationStyle.dotted),
-              ),
+              child: ClippedText(label, style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant, decoration: TextDecoration.underline, decorationStyle: TextDecorationStyle.dotted)),
             ),
           );
     return ConstrainedBox(
@@ -415,12 +412,7 @@ class _OptionLabel extends StatelessWidget {
             children: [
               Text(name),
               if (description != null)
-                Text(
-                  description!,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 11.5, color: scheme.onSurfaceVariant),
-                ),
+                ClippedText(description!, maxLines: 2, style: TextStyle(fontSize: 11.5, color: scheme.onSurfaceVariant)),
             ],
           ),
         ),
@@ -594,11 +586,7 @@ class FieldValueEditor extends StatelessWidget {
                   children: [
                     if (target != null) ...[artifactIcon(context, target, size: 15), const SizedBox(width: 6)],
                     Flexible(
-                      child: Text(
-                        target?.title ?? '$value (missing)',
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: 13, color: Theme.of(context).colorScheme.primary),
-                      ),
+                      child: ClippedText(target?.title ?? '$value (missing)', style: TextStyle(fontSize: 13, color: Theme.of(context).colorScheme.primary)),
                     ),
                   ],
                 )
