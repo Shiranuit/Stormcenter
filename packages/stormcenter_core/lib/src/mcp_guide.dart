@@ -125,7 +125,7 @@ A template is a kind of document: a document's type names its template. The temp
 ## Statuses
 - question: open, leaning (a tentative answer, written under ## Leaning; still open), answered (the answer is written under ## Answer). Made by create_artifact with about; answered by writing the answer, then set_fields status answered.
 - idea: proposal, favoured (preferred so far), decided (settled by the user), parked (deferred on purpose), dropped (rejected, kept as history; its title is struck through, and a line in it says why).
-- A document without a type is a plain note, with no fields. Give ideas the type idea; a document that only lists candidates or holds source material suits a template the project defines for it.
+- A document without a type is a plain note. Any document can also carry fields of its own (own_fields on create_artifact and set_fields), without rules, for what only it records; a field several documents need belongs in their template. Give ideas the type idea; a document that only lists candidates or holds source material suits a template the project defines for it.
 - A status changes only by its template's moves: set_fields with status. A status further on is reached in one call through the statuses between (the shortest chain of allowed moves, each requirement checked). The reply lists the moves open next and the statuses further on. A question can't become answered before its answer is written (or it is linked to what it shaped).
 
 ## Fields and rules

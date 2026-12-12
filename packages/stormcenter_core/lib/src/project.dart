@@ -381,13 +381,16 @@ class Project {
   ChangeSet refresh() {
     problems.clear();
     final templates = _refreshTemplates();
-    return ChangeSet()
+    final changes = ChangeSet()
       ..artifacts.addAll(_items.refresh(problems))
       ..relations.addAll(_relations.refresh(problems))
       ..threads.addAll(_threads.refresh(problems))
       ..tags = _refreshTags()
-      ..templates = templates
-      ..schema = templates;
+      ..templates = templates;
+    // Documents' fields of their own are in the schema too.
+    final before = _fieldsStamp;
+    if (templates || changes.artifacts.isNotEmpty) _rebuildSchema();
+    return changes..schema = templates || _fieldsStamp != before;
   }
 
   // ------------------------------------------------------------- templates
@@ -404,8 +407,50 @@ class Project {
   Map<String, DocTemplate> _templates = {};
   String _templatesStamp = '';
 
-  /// The templates as types and fields (see [ProjectSchema]).
+  /// The templates as types and fields (see [ProjectSchema]), with the
+  /// documents' fields of their own.
   ProjectSchema get schema => _schema;
+
+  String _fieldsStamp = '';
+
+  void _rebuildSchema() {
+    _schema = ProjectSchema.fromTemplates(
+      _templates.values.where((t) => t.legacy == null),
+      docs: artifacts.where((a) => a.ownFields.isNotEmpty),
+    );
+    _fieldsStamp = jsonEncode({for (final f in _schema.fields.values) f.key: f.toJson()});
+  }
+
+  /// [f] as a field of [a]'s own (or of a new document of [type]), checked:
+  /// a key of its own, not one its template has; values for a choice; the
+  /// kind the same key has elsewhere (the same key is one field). Without
+  /// rules: those are a template's.
+  FieldDef _ownField(Artifact? a, String? type, FieldDef f) {
+    if (!_key.hasMatch(f.key) || ProjectSchema.reserved.contains(f.key)) {
+      throw ProjectException('"${f.key}" can\'t be a field: use lowercase words joined by -, not ${ProjectSchema.reserved.join(', ')}');
+    }
+    if (_schema.perType[type]?[f.key] case final t?) {
+      throw ProjectException('Its template already has ${t.name}: set its value instead');
+    }
+    if (f.isChoice && f.options.isEmpty && !f.open) throw ProjectException('${f.name} needs values, or to accept others');
+    if ({for (final o in f.options) o.value}.length != f.options.length) throw ProjectException('Two values of ${f.name} are the same');
+    final elsewhere = <(FieldKind, String)>[
+      for (final t in _templates.values.where((t) => t.legacy == null))
+        for (final x in t.fields)
+          if (x.key == f.key) (x.kind, 'template ${t.title}'),
+      for (final o in artifacts)
+        if (o.id != a?.id)
+          for (final x in o.ownFields)
+            if (x.key == f.key) (x.kind, '"${o.title}"'),
+    ];
+    for (final (kind, where) in elsewhere) {
+      if (kind == f.kind) continue;
+      throw ProjectException(
+        '"${f.key}" is a ${kind.name} field in $where: the same key is the same field everywhere, so it is a ${kind.name} here too (or give it another key)',
+      );
+    }
+    return f.bare;
+  }
 
   /// The templates, by name.
   List<DocTemplate> get templates => _templates.values.toList()..sort((a, b) => a.title.compareTo(b.title));
@@ -450,7 +495,7 @@ class Project {
       }
     }
     _templates = next;
-    _schema = ProjectSchema.fromTemplates(next.values.where((t) => t.legacy == null));
+    _rebuildSchema();
     return true;
   }
 
@@ -574,7 +619,7 @@ class Project {
     _journalled(_templatePath(t.key), t.serialize());
     _templates[t.key] = t;
     _templatesStamp = '';
-    _schema = ProjectSchema.fromTemplates(_templates.values.where((t) => t.legacy == null));
+    _rebuildSchema();
   }
 
   static final _key = RegExp(r'^[a-z][a-z0-9-]*$');
@@ -821,7 +866,7 @@ class Project {
     File(path).deleteSync();
     _templates.remove(key);
     _templatesStamp = '';
-    _schema = ProjectSchema.fromTemplates(_templates.values.where((t) => t.legacy == null));
+    _rebuildSchema();
   }
 
   /// Throws when a document of [type] in [status], with [values], lacks a
@@ -901,6 +946,7 @@ class Project {
     bool clearType = false,
     String? status,
     Map<String, Object?> values = const {},
+    Map<String, FieldDef?> ownFields = const {},
   }) {
     final a = require(id);
     final s = _schema;
@@ -945,8 +991,24 @@ class Project {
       }
       newStatus = status;
     }
+    // Its fields of its own: added, changed, or removed with their value.
+    final own = [...a.ownFields];
+    final dropped = <String>[];
+    for (final e in ownFields.entries) {
+      final at = own.indexWhere((f) => f.key == e.key);
+      if (e.value == null) {
+        if (at < 0) throw ProjectException('"${a.title}" has no field "${e.key}" of its own');
+        own.removeAt(at);
+        if (s.perType[newType]?[e.key] == null) dropped.add(e.key);
+      } else {
+        final f = _ownField(a, newType, e.value!);
+        at < 0 ? own.add(f) : own[at] = f;
+      }
+    }
+    if (ownFields.isNotEmpty && a.kind != ArtifactKind.document) throw ProjectException('Only documents have fields');
     for (final e in values.entries) {
-      if (s.check(e.key, e.value, newType, exists: (x) => artifact(x) != null) case final why?) {
+      if (dropped.contains(e.key) && e.value != null) throw ProjectException('"${e.key}" is removed from "${a.title}"');
+      if (s.check(e.key, e.value, newType, own: own, exists: (x) => artifact(x) != null) case final why?) {
         throw ProjectException(why);
       }
       // A field with moves changes value by them, as a status does (a first
@@ -991,7 +1053,12 @@ class Project {
     for (final e in values.entries) {
       e.value == null ? a.fields.remove(e.key) : a.fields[e.key] = e.value;
     }
+    if (ownFields.isNotEmpty) {
+      a.ownFields = own;
+      dropped.forEach(a.fields.remove);
+    }
     _saveArtifact(a);
+    if (ownFields.isNotEmpty) _rebuildSchema();
     if (changedStatus && a.isQuestion && a.status == ProjectSchema.answered) _foldEverywhere();
     _hideEverywhere();
     return a;
@@ -2179,6 +2246,7 @@ class Project {
     String? type,
     String? status,
     Map<String, Object?> fields = const {},
+    List<FieldDef> ownFields = const [],
     double? order,
     KanbanTemplate kanbanTemplate = KanbanTemplate.priority,
     String? template,
@@ -2221,8 +2289,14 @@ class Project {
     if (status != null && def!.status(status) == null) {
       throw ProjectException('${def.name} has no status "$status": ${def.statuses.map((x) => x.value).join(', ')}');
     }
+    if (ownFields.isNotEmpty && kind != ArtifactKind.document) throw ProjectException('Only documents have fields');
+    final own = <FieldDef>[];
+    for (final f in ownFields) {
+      if (own.any((x) => x.key == f.key)) throw ProjectException('Two fields "${f.key}"');
+      own.add(_ownField(null, type, f));
+    }
     for (final e in fields.entries) {
-      if (_schema.check(e.key, e.value, type, exists: (x) => artifact(x) != null) case final why?) {
+      if (_schema.check(e.key, e.value, type, own: own, exists: (x) => artifact(x) != null) case final why?) {
         throw ProjectException(why);
       }
     }
@@ -2243,6 +2317,7 @@ class Project {
         for (final e in fields.entries)
           if (e.value != null) e.key: e.value,
       },
+      ownFields: own,
       url: url,
       created: now,
       updated: now,

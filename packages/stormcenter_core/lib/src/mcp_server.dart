@@ -362,6 +362,13 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
             'status': Schema.string(description: 'One of its template\'s statuses; default where the template starts.'),
             'blank': Schema.bool(description: 'A document of a template without its body, tags and starting values.'),
             'fields': Schema.object(description: 'Field values by key, e.g. {"priority": "P1"}.'),
+            'own_fields': Schema.object(
+              description:
+                  'Fields of the document itself, beside those of its template (a plain document has only these), by key: '
+                  '{kind: text|number|date|choice|choices|checkbox|link, label, description, options: [{value, label, description, color}], open, on_cards}, '
+                  'No rules: rules belong to templates. A key a template or another document has '
+                  'comes with the kind and options it has there (the same field).',
+            ),
             'about': Schema.string(description: 'A question: the artifact id it is about (type defaults to question).'),
             'about_anchor': Schema.string(description: 'A question: the block anchor within about.'),
             'template': Schema.string(
@@ -426,6 +433,13 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
             'type': Schema.string(description: 'A template key; "" makes it a plain document again.'),
             'status': Schema.string(),
             'fields': Schema.object(description: 'Field values by key; null removes one.'),
+            'own_fields': Schema.object(
+              description:
+                  'Fields of the document itself, beside those of its template (a plain document has only these), by key: '
+                  '{kind: text|number|date|choice|choices|checkbox|link, label, description, options: [{value, label, description, color}], open, on_cards}, '
+                  'or null to remove one with its value. No rules: rules belong to templates. A key a template or another document has '
+                  'comes with the kind and options it has there (the same field).',
+            ),
           },
         ),
       ),
@@ -2034,6 +2048,7 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
       type: _optString(args, 'type'),
       status: _optString(args, 'status'),
       fields: _optMap(args, 'fields'),
+      ownFields: [for (final e in _optMap(args, 'own_fields').entries) _fieldSpec('own_fields', e.key, e.value, null)],
       url: _optString(args, 'url'),
       blank: args['blank'] == true,
       kanbanTemplate: switch (kanban ? template : null) {
@@ -2106,6 +2121,12 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
       clearType: type != null && type.isEmpty,
       status: _optString(args, 'status'),
       values: _optMap(args, 'fields'),
+      ownFields: {
+        for (final e in _optMap(args, 'own_fields').entries)
+          e.key: e.value == null
+              ? null
+              : _fieldSpec('own_fields', e.key, e.value, project.require(_string(args, 'id')).ownFields.where((f) => f.key == e.key).firstOrNull),
+      },
     );
     return _text(
       'Updated ${_line(a)}${switch (_nextMoves(a)) {
@@ -2174,6 +2195,28 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
   }
 
   CallToolResult _readTemplate(Map<String, Object?> args) => _text(_describeTemplate(project.requireTemplate(_string(args, 'key'))));
+  /// A field from its spec ({kind, label, description, options, open,
+  /// on_cards}) under [arg]: what [old] has stays unless given; a key
+  /// another template or document has comes as it is there (the same
+  /// field).
+  FieldDef _fieldSpec(String arg, String k, Object? value, FieldDef? old) {
+    if (value is! Map) throw _ArgumentError('$arg.$k is a field ({"kind": ...}) or null');
+    final spec = value.cast<String, Object?>();
+    final shared = old == null ? project.schema.fields[k] : null;
+    final base = old ?? shared?.bare;
+    final kind = spec['kind'] ?? base?.kind.name ?? (k == DocTemplate.status ? 'choice' : null);
+    if (FieldKind.parse(kind) == null) {
+      throw _ArgumentError('$arg.$k: kind must be one of ${FieldKind.values.map((k) => k.name).join(', ')}');
+    }
+    return FieldDef.fromJson(k, {
+      ...?base?.toJson(),
+      'type': kind,
+      for (final p in const ['label', 'description', 'options', 'open'])
+        if (spec.containsKey(p)) p: spec[p],
+      if (spec.containsKey('on_cards')) 'onCards': spec['on_cards'],
+    });
+  }
+
 
   CallToolResult _defineTemplate(Map<String, Object?> args) {
     final key = _string(args, 'key');
@@ -2202,22 +2245,7 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
           rules.removeWhere((r) => r.field == k || (k == DocTemplate.status && r.kind == RuleKind.needed));
           continue;
         }
-        if (e.value is! Map) throw _ArgumentError('fields.$k is a field ({"kind": ...}) or null');
-        final spec = (e.value as Map).cast<String, Object?>();
-        // A key another template has is the same field: it comes as it is there.
-        final shared = old == null ? project.schema.fields[k] : null;
-        final base = old ?? (shared == null ? null : FieldDef.fromJson(k, {...shared.toJson()}..remove('types')));
-        final kind = spec['kind'] ?? base?.kind.name ?? (k == DocTemplate.status ? 'choice' : null);
-        if (FieldKind.parse(kind) == null) {
-          throw _ArgumentError('fields.$k: kind must be one of ${FieldKind.values.map((k) => k.name).join(', ')}');
-        }
-        final f = FieldDef.fromJson(k, {
-          ...?base?.toJson(),
-          'type': kind,
-          for (final p in const ['label', 'description', 'options', 'open'])
-            if (spec.containsKey(p)) p: spec[p],
-          if (spec.containsKey('on_cards')) 'onCards': spec['on_cards'],
-        });
+        final f = _fieldSpec('fields', k, e.value, old);
         fields = old == null ? [...fields, f] : [for (final x in fields) x.key == k ? f : x];
         // Values no longer offered leave the moves and statuses that named them.
         if (f.isChoice) {
@@ -3523,8 +3551,14 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
       );
     if (_nextMoves(a) case final next when next.isNotEmpty) b.writeln(next);
     for (final e in a.fields.entries) {
-      final f = project.schema.fields[e.key];
-      b.writeln('${f?.name ?? e.key}: ${e.value is List ? (e.value as List).join(', ') : e.value}${f == null ? ' (field no longer defined)' : ''}');
+      final f = project.schema.fieldOfDoc(a, e.key);
+      b.writeln('${f?.name ?? e.key}: ${e.value is List ? (e.value as List).join(', ') : e.value}${f == null ? ' (no field of its own or of its template)' : ''}');
+    }
+    final own = [for (final f in a.ownFields) if (project.schema.perType[a.type]?[f.key] == null) f];
+    if (own.isNotEmpty) {
+      b.writeln(
+        'fields of its own: ${[for (final f in own) '${f.key} (${f.kind.name}${f.options.isEmpty ? '' : ': ${f.options.map((o) => o.value).join(', ')}'})'].join('; ')}',
+      );
     }
     final ancestors = project.ancestors(a.id);
     if (ancestors.isNotEmpty) {
