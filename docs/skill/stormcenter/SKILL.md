@@ -62,7 +62,7 @@ When a project differs from this shape, propose the change, say what moves, and 
 - **One idea per document**, titled with the idea itself: "Guests see only the boards shared with them", not "Sharing ideas".
 - **Questions are documents, never bullets.** Each is decision-shaped, ends with "?", and is asked about its origin.
 - **Prefer precise relations:** expands, depends-on, alternative-to, contradicts, example-of. Use `related` last.
-- **Tags are themes, fields are values.** A priority, milestone or area is a field, never a tag.
+- **Tags are themes, fields are values.** A priority, milestone or area is a field, never a tag. Every tag has a description (`describe_tag`) saying what belongs under it.
 - **Let the schema carry the shape.** Documents of one kind share a template, so `create_artifact` starts them with their sections. Statuses move by their type's transitions with `set_fields`; the reply lists the moves open next. A status further along the chain is reached in one call (from proposal straight to decided when proposal → favoured → decided is defined), as long as each move's requirement is met; the error names the one that isn't.
 - **Raw sources stay in their folder.** Once their ideas are drawn out, they aren't worked on: keep them off the whiteboards and out of other documents, and cite them by link.
 - **Folders are topics.** Never use folders for status ("Done", "To sort"), and avoid "Misc". Status lives in statuses, and order lives on Kanbans.

@@ -34,4 +34,4 @@ Other documents then link the term where it first appears: `[[<glossary id>#^sea
 - **Add the term when you coin it.** A new term goes in the same pass as the document that coins it, with `edit_body` inserting the section in alphabetical order.
 - **Ask about synonyms.** When two words name one thing (client and customer, enemy and monster), ask a question about which to keep, then record the loser under "Also called".
 - **Graduate a term that grows.** When a definition grows past a short paragraph, the term has become an idea: `promote` its section into its own document. The embed it leaves keeps the Glossary complete, and the term's links still lead somewhere.
-- **Keep tags in step.** Tags are the same vocabulary seen from the other side. When a term is renamed, rename its tag too (`rename_tag`).
+- **Keep tags in step.** Tags are the same vocabulary seen from the other side. When a term is renamed, rename its tag too (`rename_tag`). A tag that names a glossary term takes the term's definition, shortened to a sentence, as its description (`describe_tag`).

@@ -2635,10 +2635,12 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
     final counts = project.tagCounts();
     if (counts.isEmpty) return _text('No tags yet.');
     final colors = project.tagColors;
+    final bare = counts.keys.where((t) => project.tagDescription(t) == null).length;
     return _text([
       for (final e in counts.entries)
         '#${e.key}: ${e.value}${colors[e.key] == null ? '' : ' (${colors[e.key]})'}'
-            '${project.tagDescription(e.key) == null ? '' : ': ${project.tagDescription(e.key)}'}',
+            '${project.tagDescription(e.key) == null ? ' (no description)' : ': ${project.tagDescription(e.key)}'}',
+      if (bare > 0) '\n$bare tag(s) without a description: describe_tag says what belongs under one.',
     ].join('\n'));
   }
 
