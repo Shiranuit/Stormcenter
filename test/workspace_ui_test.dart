@@ -235,7 +235,8 @@ void main() {
     await tester.tap(find.descendant(of: page, matching: find.text('Status')));
     await tester.pumpAndSettle();
     expect(ws.openedField, (template: ProjectSchema.question, field: 'status'));
-    expect(find.byType(TemplateFieldPage), findsOneWidget);
+    expect(find.byType(FieldPanel), findsOneWidget);
+    expect(find.byType(TemplatePage), findsOneWidget, reason: 'the template stays in the middle');
     expect(find.text('STATUSES'), findsOneWidget);
 
     final moves = project.template(ProjectSchema.question)!.rule(RuleKind.moves, 'status')!;
@@ -294,7 +295,7 @@ void main() {
     await drain(tester);
   });
 
-  testWidgets("a field opens as a page: its values; its moves are a rule on it", variant: _linux, (tester) async {
+  testWidgets("a field opens in the side panel beside its template: its values a list to edit and drag; its moves a rule", variant: _linux, (tester) async {
     project.defineField(
       const FieldDef(
         key: 'build',
@@ -308,9 +309,12 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.descendant(of: find.byType(TemplatePage), matching: find.text('Build')));
     await tester.pumpAndSettle();
-    expect(find.byType(TemplateFieldPage), findsOneWidget, reason: 'in the middle, not a dialog');
+    final panel = find.byType(FieldPanel);
+    expect(panel, findsOneWidget, reason: 'in the side panel, not a dialog');
+    expect(find.byType(TemplatePage), findsOneWidget, reason: 'the template stays in the middle');
     expect(find.byType(Dialog), findsNothing);
     expect(find.text('VALUES'), findsOneWidget);
+    expect(find.byType(ValueList), findsOneWidget);
 
     // A value added from the page.
     await tester.tap(find.text('Add a value'));
@@ -320,7 +324,33 @@ void main() {
     await tester.pumpAndSettle();
     DocTemplate idea() => project.template('idea')!;
     expect(idea().field('build')!.options.map((o) => o.value), ['not-built', 'in-progress', 'built', 'to-review']);
-    expect(find.text('Value: To review'), findsOneWidget, reason: 'selected, to edit');
+
+    // A value renamed and described in its row.
+    await tester.enterText(find.widgetWithText(TextField, 'To review'), 'Review');
+    await tester.pump();
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pumpAndSettle();
+    expect(idea().field('build')!.option('to-review')!.name, 'Review');
+    final meaning = find.descendant(of: find.byType(ValueList), matching: find.widgetWithText(TextField, 'What it means')).first;
+    await tester.enterText(meaning, 'Not started');
+    await tester.pump();
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pumpAndSettle();
+    expect(idea().field('build')!.options.first.description, 'Not started');
+
+    // Dragged by its handle to the top.
+    final handle = find.descendant(of: find.byType(ValueList), matching: find.byIcon(Icons.drag_indicator_rounded)).last;
+    await tester.timedDrag(handle, const Offset(0, -400), const Duration(milliseconds: 600));
+    await tester.pumpAndSettle();
+    expect(idea().field('build')!.options.map((o) => o.value), ['to-review', 'not-built', 'in-progress', 'built']);
+    expect(ws.undoLabel, 'Reorder values');
+
+    // Removed from its row.
+    await tester.tap(find.descendant(of: find.byType(ValueList), matching: find.byTooltip('Remove')).first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Remove'));
+    await tester.pumpAndSettle();
+    expect(idea().field('build')!.options.map((o) => o.value), ['not-built', 'in-progress', 'built']);
 
     // Its moves: a rule, any move drawn to start with.
     await tester.ensureVisible(find.text('Add a rule'));
@@ -330,7 +360,7 @@ void main() {
     await tester.tap(find.text('Moves between values'));
     await tester.pumpAndSettle();
     expect(find.byType(RulePage), findsOneWidget);
-    expect(idea().rule(RuleKind.moves, 'build')!.moves.map((m) => m.to), ['not-built', 'in-progress', 'built', 'to-review']);
+    expect(idea().rule(RuleKind.moves, 'build')!.moves.map((m) => m.to), ['not-built', 'in-progress', 'built']);
     expect(errors, isEmpty);
     await drain(tester);
   });
@@ -351,7 +381,8 @@ void main() {
     await tester.enterText(find.widgetWithText(TextField, 'no highest'), '10');
     await tester.testTextInput.receiveAction(TextInputAction.done);
     await tester.pumpAndSettle();
-    await tester.tap(find.byType(Switch).last);
+    expect(find.byType(FieldPanel), findsOneWidget, reason: "the rule's field, beside it");
+    await tester.tap(find.descendant(of: find.byType(RulePage), matching: find.byType(Switch)).last);
     await tester.pumpAndSettle();
 
     ws.openField('idea', 'cost');
