@@ -45,7 +45,7 @@ base class StormcenterMcpServer extends MCPServer
         instructions: _instructions,
       ) {
     for (final (tool, handler) in _tools) {
-      registerTool(tool, (request) => _guard(request, handler));
+      registerTool(tool, (request) => _guard(tool, request, handler));
     }
     for (final (prompt, text) in _prompts) {
       addPrompt(prompt, (request) {
@@ -1692,17 +1692,46 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
   ];
 
   Future<CallToolResult> _guard(
+    Tool tool,
     CallToolRequest request,
     FutureOr<CallToolResult> Function(Map<String, Object?>) handler,
   ) async {
+    final args = request.arguments ?? const {};
+    // An argument the tool doesn't have is refused, not ignored: a
+    // misspelt or outdated one would otherwise look as if it had worked.
+    final known = tool.inputSchema.properties?.keys.toSet() ?? const <String>{};
+    final unknown = [for (final k in args.keys) if (!known.contains(k)) k];
+    if (unknown.isNotEmpty) {
+      String hint(String k) => switch (known.where((x) => _close(x, k)).firstOrNull) {
+        final x? => ' (did you mean $x?)',
+        null => '',
+      };
+      return _error(
+        '${tool.name} has no argument ${[for (final k in unknown) '"$k"${hint(k)}'].join(', ')}: nothing was done. '
+        'Its arguments: ${(known.toList()..sort()).join(', ')}.',
+      );
+    }
     try {
       project.refresh();
-      return await handler(request.arguments ?? const {});
+      return await handler(args);
     } on ProjectException catch (e) {
       return _error(e.message);
     } on _ArgumentError catch (e) {
       return _error(e.message);
     }
+  }
+
+  /// Whether [a] and [b] are near enough to be one meant for the other:
+  /// one inside the other, or one edit apart.
+  static bool _close(String a, String b) {
+    if (a.contains(b) || b.contains(a)) return true;
+    if ((a.length - b.length).abs() > 1) return false;
+    var i = 0;
+    while (i < a.length && i < b.length && a[i] == b[i]) {
+      i++;
+    }
+    String rest(String s, int from) => from >= s.length ? '' : s.substring(from);
+    return rest(a, i + 1) == rest(b, i + 1) || rest(a, i + 1) == rest(b, i) || rest(a, i) == rest(b, i + 1);
   }
 
   // ----------------------------------------------------------- navigation
