@@ -544,6 +544,15 @@ class _ArtifactCard extends StatelessWidget {
       ),
     );
     if (compact) return frame(Align(alignment: Alignment.topLeft, child: header));
+    // Counts carry their own title, at their scale.
+    if (counts && !nestedFocused) {
+      return frame(
+        Padding(
+          padding: const EdgeInsets.all(4),
+          child: KanbanPreview(kanbanId: a.id, view: node.kanbanView, counts: true, title: a.title),
+        ),
+      );
+    }
     final measuredHeader = _ReportHeight(onHeight: (h) => _headerHeights[node.id] = h, child: header);
 
     Widget body;

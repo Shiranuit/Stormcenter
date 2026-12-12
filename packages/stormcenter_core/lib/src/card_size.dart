@@ -12,8 +12,11 @@ const cardHeight = 220.0;
 /// them, on its page and on a whiteboard card alike.
 const kanbanColumnWidth = 290.0, kanbanColumnGap = 12.0, kanbanPadding = 10.0;
 
-/// Width of a group's tile on a Kanban card that shows only counts.
-const kanbanCountWidth = 170.0;
+/// A Kanban card that shows only counts: a group's tile at its narrowest
+/// usual width and its height, the title above the tiles, and the whole
+/// card's height (its padding, the title, the tiles), all at scale 1.
+const kanbanCountWidth = 170.0, kanbanCountTileHeight = 80.0, kanbanCountTitleHeight = 30.0;
+const kanbanCountsHeight = 8 + 2 * kanbanPadding + kanbanCountTitleHeight + kanbanCountTileHeight;
 
 /// The size a whiteboard card for [kanban] needs to show all its columns
 /// at board scale (a card draws them as large as text on any other card),

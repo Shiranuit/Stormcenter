@@ -190,7 +190,7 @@ extension KanbanViews on Project {
     final n = math.max(groups.length, 1);
     if (counts) {
       final width = n * (kanbanCountWidth + kanbanColumnGap) - kanbanColumnGap + 2 * kanbanPadding + 8;
-      return (width.roundToDouble(), 56 + 2 * kanbanPadding + 8 + 76);
+      return (width.roundToDouble(), kanbanCountsHeight);
     }
     final width = n * (kanbanColumnWidth + kanbanColumnGap) - kanbanColumnGap + 2 * kanbanPadding + 8;
     final longest = groups.fold(0, (m, g) => math.max(m, g.cards.toSet().length));

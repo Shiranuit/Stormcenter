@@ -3909,8 +3909,7 @@ class Project {
     // Counts scale with the card: it keeps their proportions.
     if (a?.kind == ArtifactKind.kanban && n.compact) {
       final (w, h) = kanbanCardSize(a!.id, view: n.kanbanView, counts: true);
-      const chrome = 64.0; // The card's header and padding, unscaled.
-      n.h = (chrome + (h - chrome) * (n.w - 8) / (w - 8)).roundToDouble();
+      n.h = (h * n.w / w).roundToDouble();
       return;
     }
     if (a?.kind == ArtifactKind.document) {
