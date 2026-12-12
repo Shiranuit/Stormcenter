@@ -498,8 +498,13 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
             'date (YYYY-MM-DD), choice (one option), choices (several), '
             'checkbox or link (an artifact id). Choice fields list their '
             'options (with colours and meanings), or are open to new values. '
-            'remove: true removes the field (documents keep their values, '
-            'unshown).',
+            'A choice field can have moves between its values, as a type has '
+            'between its statuses (a build stage: not-built -> in-progress -> '
+            'built): set_fields then changes its value by them, through the '
+            'values between in one go; a first value, or none, is always '
+            'allowed. transitions replaces the moves; omitted, the field keeps '
+            'the ones it has; any_move: true drops them. remove: true removes '
+            'the field (documents keep their values, unshown).',
         inputSchema: Schema.object(
           properties: {
             'key': Schema.string(description: 'Lowercase words joined by -, e.g. priority.'),
@@ -520,6 +525,19 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
             'open': Schema.bool(description: 'Choice fields: accept values beyond the options.'),
             'types': Schema.list(items: Schema.string(), description: 'The types it applies to; omit for all.'),
             'on_cards': Schema.bool(description: 'Shown on whiteboard and Kanban cards.'),
+            'transitions': Schema.list(
+              description: 'A choice field: the moves allowed between its values.',
+              items: Schema.object(
+                properties: {
+                  'from': Schema.list(items: Schema.string(), description: 'Values it leaves; omit for any.'),
+                  'to': Schema.string(),
+                  'label': Schema.string(description: 'The action, e.g. "Start building".'),
+                  'requires': Schema.string(description: '"answer": the document must hold an ## Answer section or be answered by a linked document.'),
+                },
+                required: ['to', 'label'],
+              ),
+            ),
+            'any_move': Schema.bool(description: 'Drop the moves: any value can become any other.'),
             'remove': Schema.bool(),
           },
           required: ['key'],
@@ -2159,6 +2177,9 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
       for (final o in f.options) {
         b.writeln('- ${o.value}${o.description == null ? '' : ': ${o.description}'}');
       }
+      for (final m in f.transitions ?? const <Transition>[]) {
+        b.writeln('- move "${m.label}": ${m.from.isEmpty ? 'any' : m.from.join('/')} -> ${m.to}${m.requires == null ? '' : ' (requires ${m.requires})'}');
+      }
     }
     return _text(b.toString());
   }
@@ -2251,9 +2272,28 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
         for (final k in const ['label', 'description', 'options', 'open', 'types'])
           if (args[k] != null) k: args[k],
         if (args['on_cards'] != null) 'onCards': args['on_cards'],
+        // The moves: those given, else the ones it has (less any to or from
+        // a value it no longer offers), unless dropped.
+        if (args['any_move'] != true)
+          if (args['transitions'] is List)
+            'transitions': args['transitions']
+          else if (project.schema.fields[key]?.transitions case final moves?)
+            'transitions': [
+              for (final m in moves)
+                if (_offers(args, m)) m.toJson(),
+            ],
       }),
     );
-    return _text('Field $key is defined.');
+    final f = project.schema.fields[key]!;
+    return _text('Field $key is defined${f.transitions == null ? '' : ', with ${f.transitions!.length} move(s)'}.');
+  }
+
+  /// Whether move [m] only joins values the options in [args] offer (all,
+  /// when no options are given).
+  bool _offers(Map<String, Object?> args, Transition m) {
+    if (args['options'] is! List) return true;
+    final values = {for (final o in args['options'] as List) if (o is Map) '${o['value']}'};
+    return values.contains(m.to) && m.from.every(values.contains);
   }
 
   CallToolResult _editBody(Map<String, Object?> args) {

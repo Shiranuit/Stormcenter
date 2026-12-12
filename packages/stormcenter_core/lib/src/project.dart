@@ -460,6 +460,16 @@ class Project {
     }
     final unknown = field.types.where((t) => !_schema.types.containsKey(t));
     if (unknown.isNotEmpty) throw ProjectException('Unknown types: ${unknown.join(', ')}');
+    if (field.transitions case final moves?) {
+      if (field.kind != FieldKind.choice) throw ProjectException('Only a choice field (one value) has moves between its values');
+      final values = {for (final o in field.options) o.value};
+      for (final m in moves) {
+        final strays = [m.to, ...m.from].where((v) => !values.contains(v));
+        if (strays.isNotEmpty) {
+          throw ProjectException('${field.name} has no option ${strays.map((v) => '"$v"').join(', ')}: ${values.join(', ')}');
+        }
+      }
+    }
     _saveSchema(ProjectSchema(types: _schema.types, fields: {..._schema.fields, field.key: field}));
   }
 
@@ -709,6 +719,32 @@ class Project {
     for (final e in values.entries) {
       if (s.check(e.key, e.value, newType, exists: (x) => artifact(x) != null) case final why?) {
         throw ProjectException(why);
+      }
+      // A field with moves changes value by them, as a status does (a first
+      // value, or none, is always allowed).
+      final field = s.fields[e.key];
+      final was = a.fields[e.key];
+      if (field?.transitions == null || was == null || e.value == null || '$was' == '${e.value}') continue;
+      final to = '${e.value}';
+      bool met(Transition t) {
+        if (t.requires == null) return true;
+        try {
+          _checkRequirement(a, t.requires!, t);
+          return true;
+        } on ProjectException {
+          return false;
+        }
+      }
+
+      final path = field!.pathTo('$was', to, allowed: met) ?? field.pathTo('$was', to);
+      if (path == null) {
+        final allowed = field.reachableFrom('$was').map((r) => r.to);
+        throw ProjectException(
+          '${field.name}: "$was" can\'t become "$to"${allowed.isEmpty ? '' : '; it can become ${allowed.join(', ')}'}',
+        );
+      }
+      for (final move in path) {
+        if (move.requires case final r?) _checkRequirement(a, r, move);
       }
     }
     final changedStatus = newStatus != a.status;
