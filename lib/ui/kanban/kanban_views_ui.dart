@@ -104,27 +104,40 @@ class _ViewTabs extends StatelessWidget {
 
   Future<void> _menu(BuildContext context, KanbanView view, Offset at) async {
     final ws = WorkspaceScope.read(context);
+    final scheme = Theme.of(context).colorScheme;
+    PopupMenuItem<String> item(String value, IconData icon, String label, {bool danger = false}) => PopupMenuItem(
+      value: value,
+      height: 34,
+      child: Row(
+        children: [
+          Icon(icon, size: 17, color: danger ? scheme.error : scheme.onSurfaceVariant),
+          const SizedBox(width: 10),
+          Text(label, style: TextStyle(color: danger ? scheme.error : null)),
+        ],
+      ),
+    );
     final choice = await menuAt(context, at, [
-      const PopupMenuItem(value: 'rename', height: 34, child: Text('Rename')),
-      const PopupMenuItem(value: 'duplicate', height: 34, child: Text('Duplicate')),
+      item('settings', Icons.tune_rounded, 'View settings'),
+      item('rename', Icons.edit_outlined, 'Rename'),
+      item('duplicate', Icons.copy_rounded, 'Duplicate'),
       if (kanban.views.length > 1) ...[
-        const PopupMenuItem(value: 'left', height: 34, child: Text('Move left')),
-        const PopupMenuItem(value: 'right', height: 34, child: Text('Move right')),
-        const PopupMenuItem(value: 'delete', height: 34, child: Text('Delete view')),
+        item('left', Icons.arrow_back_rounded, 'Move left'),
+        item('right', Icons.arrow_forward_rounded, 'Move right'),
+        const PopupMenuDivider(),
+        item('delete', Icons.delete_outline_rounded, 'Delete view', danger: true),
       ],
     ]);
     if (!context.mounted) return;
     switch (choice) {
+      case 'settings':
+        onSelect(view.id);
+        ws.showViewSettings();
       case 'rename':
         final name = await promptText(context, title: 'Rename view', initial: view.name, action: 'Rename');
         if (name == null || name.trim().isEmpty || !context.mounted) return;
         _saveView(context, kanbanId, _editable(view)..name = name.trim(), label: 'Rename view');
       case 'duplicate':
-        final copy = KanbanView.fromJson(_editable(view).toJson()
-          ..['id'] = 'v${newId(5)}'
-          ..['name'] = '${view.name} copy');
-        if (view.id.isEmpty) _saveView(context, kanbanId, _editable(view));
-        _saveView(context, kanbanId, copy, label: 'Duplicate view');
+        _duplicateView(context, kanbanId, view);
       case 'left' || 'right':
         final ids = [for (final v in kanban.views) v.id];
         final i = ids.indexOf(view.id), j = choice == 'left' ? i - 1 : i + 1;
@@ -133,8 +146,7 @@ class _ViewTabs extends StatelessWidget {
         ids[j] = view.id;
         ws.mutate(label: 'Move view', (p) => p.reorderKanbanViews(kanbanId, ids));
       case 'delete':
-        ws.kanbanViews.remove(kanbanId);
-        ws.mutate(label: 'Delete view', (p) => p.deleteKanbanView(kanbanId, view.id));
+        _deleteView(context, kanbanId, view);
     }
   }
 
@@ -204,177 +216,46 @@ class _ViewTabs extends StatelessWidget {
 
 // --------------------------------------------------------------- toolbar
 
-/// How the view shown is made: its filter, groups, order, what cards show,
-/// where they come from, its layout.
-class _ViewBar extends StatelessWidget {
-  const _ViewBar({required this.kanbanId, required this.kanban, required this.view});
-  final String kanbanId;
-  final Kanban kanban;
+/// Opens the view's settings in the side panel; says when the view is
+/// filtered or sorted.
+class _SettingsButton extends StatelessWidget {
+  const _SettingsButton({required this.view});
   final KanbanView view;
-
-  void _change(BuildContext context, void Function(KanbanView v) edit) {
-    final v = _editable(view);
-    edit(v);
-    _saveView(context, kanbanId, v);
-  }
 
   @override
   Widget build(BuildContext context) {
     final ws = WorkspaceScope.of(context);
+    final scheme = Theme.of(context).colorScheme;
     final project = ws.project;
-    final properties = project.viewProperties;
-    String name(String? key, String none) => key == null ? none : project.propertyName(key);
-
-    PopupMenuItem<String> item(String value, String label, {bool checked = false}) => PopupMenuItem(
-      value: value,
-      height: 32,
-      child: Row(
-        children: [
-          SizedBox(width: 22, child: checked ? const Icon(Icons.check_rounded, size: 16) : null),
-          Text(label),
-        ],
+    final filtered = view.filter.trim().isNotEmpty;
+    Widget badge(IconData icon, String tip) => Tooltip(
+      message: tip,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 3),
+        child: Icon(icon, size: 16, color: scheme.primary),
       ),
     );
-
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
-      child: Wrap(
-        spacing: 4,
-        runSpacing: 4,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        children: [
-          FilterBar(filter: view.filter, onChange: (f) => _change(context, (v) => v.filter = f)),
-          const SizedBox(width: 6),
-          PopupMenuButton<String>(
-            tooltip: 'Group by',
-            onSelected: (k) => _change(context, (v) {
-              v.group = k.isEmpty ? null : k;
-              v.hidden.clear();
-              if (v.subgroup == v.group) v.subgroup = null;
-            }),
-            itemBuilder: (_) => [
-              item('', 'The Kanban\'s columns', checked: view.group == null),
-              const PopupMenuDivider(),
-              for (final k in properties) item(k, project.propertyName(k), checked: view.group == k),
-            ],
-            child: _Pill(icon: Icons.view_column_outlined, label: 'Group: ${name(view.group, 'columns')}'),
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (filtered) badge(Icons.filter_alt_rounded, 'Filtered: ${view.filter}'),
+        if (view.sort.isNotEmpty)
+          badge(
+            Icons.sort_rounded,
+            'Sorted by ${view.sort.map((s) => '${project.propertyName(s.key)} ${s.descending ? '↓' : '↑'}').join(', ')}',
           ),
-          PopupMenuButton<String>(
-            tooltip: view.layout == KanbanLayout.board ? 'Swimlanes' : 'Sub-group',
-            onSelected: (k) => _change(context, (v) => v.subgroup = k.isEmpty ? null : k),
-            itemBuilder: (_) => [
-              item('', 'None', checked: view.subgroup == null),
-              const PopupMenuDivider(),
-              for (final k in properties)
-                if (k != view.group) item(k, project.propertyName(k), checked: view.subgroup == k),
-            ],
-            child: _Pill(
-              icon: Icons.table_rows_outlined,
-              label: view.subgroup == null
-                  ? (view.layout == KanbanLayout.board ? 'No swimlanes' : 'No sub-group')
-                  : '${view.layout == KanbanLayout.board ? 'Lanes' : 'Sub-group'}: ${name(view.subgroup, '')}',
-            ),
+        if (view.group != null) badge(Icons.view_column_rounded, 'Grouped by ${project.propertyName(view.group!)}'),
+        const SizedBox(width: 4),
+        TextButton.icon(
+          style: TextButton.styleFrom(
+            visualDensity: VisualDensity.compact,
+            backgroundColor: ws.panelTab == PanelTab.view ? scheme.secondaryContainer : null,
           ),
-          _SortButton(view: view, onChange: (sort) => _change(context, (v) {
-            v.sort
-              ..clear()
-              ..addAll(sort);
-          })),
-          PopupMenuButton<String>(
-            tooltip: 'What the cards show',
-            onSelected: (k) => _change(context, (v) => v.properties.contains(k) ? v.properties.remove(k) : v.properties.add(k)),
-            itemBuilder: (_) => [
-              for (final k in [...properties, 'created', 'updated'])
-                item(k, project.propertyName(k), checked: view.properties.contains(k)),
-            ],
-            child: _Pill(
-              icon: Icons.tune_rounded,
-              label: view.properties.isEmpty ? 'Properties' : 'Properties: ${view.properties.length}',
-            ),
-          ),
-          PopupMenuButton<String>(
-            tooltip: 'Options',
-            onSelected: (k) => _change(context, (v) {
-              switch (k) {
-                case 'board' || 'scope':
-                  v.source = KanbanSource.parse(k);
-                case 'empty':
-                  v.hideEmpty = !v.hideEmpty;
-                case 'unhide':
-                  v.hidden.clear();
-                case final l:
-                  v.layout = KanbanLayout.parse(l.substring(1));
-              }
-            }),
-            itemBuilder: (_) => [
-              item('board', 'Show the cards on this Kanban', checked: view.source == KanbanSource.board),
-              item('scope', 'Show every document in its scope', checked: view.source == KanbanSource.scope),
-              const PopupMenuDivider(),
-              item('empty', 'Hide empty groups', checked: view.hideEmpty),
-              if (view.hidden.isNotEmpty) item('unhide', 'Show the ${view.hidden.length} hidden group(s)'),
-              const PopupMenuDivider(),
-              for (final l in KanbanLayout.values) item('=${l.name}', 'As a ${l.name}', checked: view.layout == l),
-            ],
-            child: const _Pill(icon: Icons.more_horiz_rounded, label: 'View'),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-/// The sort keys of a view, in a menu: pick a property to sort by it
-/// (again to turn it round, a third time to drop it).
-class _SortButton extends StatelessWidget {
-  const _SortButton({required this.view, required this.onChange});
-  final KanbanView view;
-  final void Function(List<KanbanSort> sort) onChange;
-
-  @override
-  Widget build(BuildContext context) {
-    final project = WorkspaceScope.of(context).project;
-    final keys = ['title', ...project.viewProperties, 'created', 'updated'];
-    String label(KanbanSort s) => '${project.propertyName(s.key)} ${s.descending ? '↓' : '↑'}';
-    return PopupMenuButton<String>(
-      tooltip: 'Sort: pick a property; again to turn it round, a third time to drop it',
-      onSelected: (k) {
-        final sort = [...view.sort];
-        if (k.isEmpty) return onChange(const []);
-        final i = sort.indexWhere((s) => s.key == k);
-        if (i < 0) {
-          sort.add(KanbanSort(k));
-        } else if (!sort[i].descending) {
-          sort[i] = KanbanSort(k, descending: true);
-        } else {
-          sort.removeAt(i);
-        }
-        onChange(sort);
-      },
-      itemBuilder: (_) => [
-        PopupMenuItem(value: '', height: 32, child: Text(view.sort.isEmpty ? '✓ By hand (drag to order)' : 'By hand (drag to order)')),
-        const PopupMenuDivider(),
-        for (final k in keys)
-          PopupMenuItem(
-            value: k,
-            height: 32,
-            child: Row(
-              children: [
-                SizedBox(
-                  width: 22,
-                  child: switch (view.sort.where((s) => s.key == k).firstOrNull) {
-                    null => null,
-                    final s => Icon(s.descending ? Icons.arrow_downward_rounded : Icons.arrow_upward_rounded, size: 15),
-                  },
-                ),
-                Text(project.propertyName(k)),
-              ],
-            ),
-          ),
+          onPressed: ws.showViewSettings,
+          icon: const Icon(Icons.tune_rounded, size: 16),
+          label: const Text('View settings'),
+        ),
       ],
-      child: _Pill(
-        icon: Icons.sort_rounded,
-        label: view.sort.isEmpty ? 'By hand' : 'Sort: ${view.sort.map(label).join(', ')}',
-      ),
     );
   }
 }

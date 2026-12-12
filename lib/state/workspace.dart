@@ -7,7 +7,14 @@ import '../agent/agent_service.dart';
 
 enum SidebarTab { tree, questions, parked, tags, templates, types }
 
-enum PanelTab { links, comments, claude }
+enum PanelTab {
+  links,
+  comments,
+  claude,
+
+  /// A Kanban's view settings, shown only on a Kanban.
+  view,
+}
 
 /// A request to bring a block into view. [serial] changes on every request,
 /// so asking for the same block twice still scrolls.
@@ -87,9 +94,36 @@ class Workspace extends ChangeNotifier {
   }
 
   PanelTab _panelTab = PanelTab.links;
-  PanelTab get panelTab => _panelTab;
+
+  /// Links picked on a Kanban: Kanbans then open on them, not on their
+  /// view settings, until the view settings are picked again.
+  bool _linksOnKanban = false;
+
+  /// The tab shown: on a Kanban, its view settings in place of the links
+  /// (unless the links were picked there); elsewhere, the links in place
+  /// of view settings.
+  PanelTab get panelTab {
+    final kanban = current?.kind == ArtifactKind.kanban;
+    if (_panelTab == PanelTab.view && !kanban) return PanelTab.links;
+    if (_panelTab == PanelTab.links && kanban && !_linksOnKanban) return PanelTab.view;
+    return _panelTab;
+  }
+
   set panelTab(PanelTab value) {
-    _panelTab = value;
+    if (value == PanelTab.links && current?.kind == ArtifactKind.kanban) _linksOnKanban = true;
+    if (value == PanelTab.view) _linksOnKanban = false;
+    // The view settings are the links' place on a Kanban.
+    _panelTab = value == PanelTab.view ? PanelTab.links : value;
+    notifyListeners();
+  }
+
+  /// Bumped to bring the side panel back when it is hidden.
+  int panelRequest = 0;
+
+  /// Shows a Kanban's view settings in the side panel.
+  void showViewSettings() {
+    panelTab = PanelTab.view;
+    panelRequest++;
     notifyListeners();
   }
 
@@ -123,6 +157,12 @@ class Workspace extends ChangeNotifier {
 
   /// The view shown of each Kanban this session, by its id.
   final kanbanViews = <String, String>{};
+
+  /// Shows view [viewId] of Kanban [kanbanId] (its page and its settings).
+  void showKanbanView(String kanbanId, String viewId) {
+    kanbanViews[kanbanId] = viewId;
+    notifyListeners();
+  }
 
   /// The sides of the next polygon drawn on a board: the last chosen.
   int polygonSides = BoardNode.defaultSides;

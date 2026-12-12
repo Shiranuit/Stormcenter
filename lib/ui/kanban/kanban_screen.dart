@@ -13,11 +13,13 @@ import '../dialogs.dart';
 import '../media.dart';
 import '../fields.dart';
 import '../filter_editor.dart';
+import '../menu_panel.dart';
 import '../document/document_view.dart';
 import '../document/markdown_view.dart';
 import '../style.dart';
 import '../clipped_text.dart';
 
+part 'kanban_settings.dart';
 part 'kanban_views_ui.dart';
 
 const _columnWidth = kanbanColumnWidth;
@@ -61,7 +63,7 @@ class _KanbanScreenState extends State<KanbanScreen> {
     final ViewGroups resolved;
     try {
       kanban = ws.project.readKanban(kanbanId);
-      view = kanban.view(ws.kanbanViews[kanbanId] ?? '') ?? kanban.views.firstOrNull ?? KanbanViews.columnsView();
+      view = _shownView(ws, kanbanId, kanban);
       resolved = ws.project.resolveViewOf(kanbanId, kanban, view);
     } on ProjectException catch (e) {
       return Center(child: Text(e.message));
@@ -114,15 +116,21 @@ class _KanbanScreenState extends State<KanbanScreen> {
           if (!inPlace) ...[
             Padding(
               padding: const EdgeInsets.fromLTRB(12, 6, 16, 0),
-              child: _ViewTabs(
-                kanbanId: kanbanId,
-                kanban: kanban,
-                current: view,
-                onSelect: (id) => setState(() => ws.kanbanViews[kanbanId] = id),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: _ViewTabs(
+                      kanbanId: kanbanId,
+                      kanban: kanban,
+                      current: view,
+                      onSelect: (id) => ws.showKanbanView(kanbanId, id),
+                    ),
+                  ),
+                  _SettingsButton(view: view),
+                ],
               ),
             ),
-            _ScopeBar(kanbanId: kanbanId, kanban: kanban),
-            _ViewBar(kanbanId: kanbanId, kanban: kanban, view: view),
+            const SizedBox(height: 4),
           ],
           Expanded(child: body),
         ],
@@ -215,159 +223,6 @@ Future<void> addColumn(BuildContext context, String kanbanId, Kanban kanban, {re
   ws.mutate(label: 'Add column', (p) => p.setKanbanColumns(kanbanId, specs));
 }
 
-/// What the tied columns draw from (a folder, a tag, a type), and a way to
-/// fill the columns from a status or a field.
-class _ScopeBar extends StatelessWidget {
-  const _ScopeBar({required this.kanbanId, required this.kanban});
-  final String kanbanId;
-  final Kanban kanban;
-
-  KanbanScope get scope => kanban.scope;
-
-  void _set(BuildContext context, {required String? folder, required String? tag, required String? type}) =>
-      WorkspaceScope.read(context).mutate(
-        label: 'Kanban scope',
-        (p) => p.setKanbanScope(kanbanId, folder: folder, tag: tag, type: type),
-      );
-
-  @override
-  Widget build(BuildContext context) {
-    final ws = WorkspaceScope.of(context);
-    final scheme = Theme.of(context).colorScheme;
-    final schema = ws.project.schema;
-    final folder = scope.folder == null ? null : ws.project.artifact(scope.folder!);
-    final type = schema.type(scope.type);
-    final muted = TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant);
-    final tied = kanban.columns.any((c) => c.isTied);
-    return Container(
-      padding: const EdgeInsets.fromLTRB(16, 6, 16, 0),
-      child: Wrap(
-        spacing: 4,
-        runSpacing: 4,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        children: [
-          if (tied) ...[
-            Icon(Icons.filter_alt_outlined, size: 16, color: scheme.onSurfaceVariant),
-            const SizedBox(width: 2),
-            Text('Tied columns show documents', style: muted),
-            PopupMenuButton<String?>(
-              tooltip: 'Which folder',
-              onSelected: (id) => _set(context, folder: id, tag: scope.tag, type: scope.type),
-              itemBuilder: (_) => [
-                for (final place in placesIn(ws.project))
-                  PopupMenuItem(
-                    value: place.id,
-                    height: 32,
-                    child: Padding(
-                      padding: EdgeInsets.only(left: place.depth * 14.0),
-                      child: Row(
-                        children: [
-                          Icon(place.icon, size: 16, color: scheme.onSurfaceVariant),
-                          const SizedBox(width: 8),
-                          Text(place.id == null ? 'Anywhere in the project' : place.label),
-                        ],
-                      ),
-                    ),
-                  ),
-              ],
-              child: _Pill(
-                icon: folder == null ? Icons.public_rounded : Icons.folder_outlined,
-                label: folder == null ? 'anywhere' : 'in ${folder.title}',
-              ),
-            ),
-            PopupMenuButton<String>(
-              tooltip: 'Which type',
-              onSelected: (t) => _set(context, folder: scope.folder, tag: scope.tag, type: t.isEmpty ? null : t),
-              itemBuilder: (_) => [
-                const PopupMenuItem(value: '', height: 32, child: Text('Of any type')),
-                for (final t in schema.types.values)
-                  PopupMenuItem(
-                    value: t.key,
-                    height: 32,
-                    child: Row(
-                      children: [
-                        Icon(iconNamed(t.icon) ?? Icons.label_outline_rounded, size: 16, color: hexColor(t.color)),
-                        const SizedBox(width: 8),
-                        Text(t.name),
-                      ],
-                    ),
-                  ),
-              ],
-              child: _Pill(
-                icon: type == null ? Icons.category_outlined : iconNamed(type.icon) ?? Icons.label_outline_rounded,
-                label: type == null ? 'of any type' : '${type.name.toLowerCase()}s only',
-              ),
-            ),
-            if (scope.tag case final tag?)
-              TagChip(
-                tag: tag,
-                color: tagColor(ws.project, tag),
-                dense: true,
-                onDeleted: () => _set(context, folder: scope.folder, tag: null, type: scope.type),
-              )
-            else
-              InkWell(
-                borderRadius: BorderRadius.circular(12),
-                onTap: () async {
-                  final tag = await pickTag(context);
-                  if (tag != null && context.mounted) _set(context, folder: scope.folder, tag: tag, type: scope.type);
-                },
-                child: const _Pill(icon: Icons.sell_outlined, label: 'with any tag'),
-              ),
-            const SizedBox(width: 12),
-          ],
-          PopupMenuButton<String>(
-            tooltip: 'One column for each value of a status or a field',
-            onSelected: (by) => _groupBy(context, by),
-            itemBuilder: (_) => [
-              for (final t in schema.types.values.where((t) => t.statuses.isNotEmpty))
-                PopupMenuItem(value: 'status:${t.key}', height: 34, child: Text('${t.name} status')),
-              for (final f in schema.fields.values.where((f) => f.isChoice && f.options.isNotEmpty))
-                PopupMenuItem(value: 'field:${f.key}', height: 34, child: Text(f.name)),
-              const PopupMenuItem(value: 'type', height: 34, child: Text('Type')),
-            ],
-            child: const _Pill(icon: Icons.view_column_outlined, label: 'Columns from…'),
-          ),
-        ],
-      ),
-    );
-  }
-
-  /// One tied column per value of [by] (`status:<type>`, `field:<key>` or
-  /// `type`), in order, then the plain columns as they were. Columns
-  /// already tied to one of the values keep their order of cards.
-  void _groupBy(BuildContext context, String by) {
-    final ws = WorkspaceScope.read(context);
-    final schema = ws.project.schema;
-    final statusOf = by.startsWith('status:') ? schema.type(by.substring(7)) : null;
-    final field = by.startsWith('field:') ? schema.fields[by.substring(6)] : null;
-    final wanted = <(String, String)>[
-      if (statusOf != null)
-        for (final s in statusOf.statuses) ('status:${s.value}', s.name)
-      else if (field != null)
-        for (final o in field.options) ('${field.key}:${o.value}', o.name)
-      else
-        for (final t in schema.types.values) ('type:${t.key}', t.name),
-    ];
-    final existing = {for (final c in kanban.columns) ?c.tie: c};
-    final specs = <KanbanColumnSpec>[
-      for (final (tie, title) in wanted) (id: existing[tie]?.id, title: existing[tie]?.title ?? title, tag: tie),
-      for (final c in kanban.columns)
-        if (!c.isTied) (id: c.id, title: c.title, tag: null),
-    ];
-    ws.mutate(label: 'Columns from ${statusOf != null ? 'status' : field?.name ?? 'type'}', (p) {
-      p.setKanbanScope(
-        kanbanId,
-        folder: scope.folder,
-        tag: scope.tag,
-        // Statuses belong to a type; grouping by type shows every type.
-        type: statusOf?.key ?? (field == null ? null : scope.type),
-      );
-      p.setKanbanColumns(kanbanId, specs);
-    });
-  }
-}
-
 /// Asks what a column shows: a status, a choice field's option, a type or a
 /// tag. The answer is a tie as [Project.setKanbanColumns] reads it
 /// (`status:open`, `priority:P1`, `combat`).
@@ -441,33 +296,6 @@ Future<String?> pickTie(BuildContext context, Kanban kanban) async {
   if (choice != aTag) return choice;
   if (!context.mounted) return null;
   return pickTag(context, exclude: kanban.columnTags.toSet());
-}
-
-class _Pill extends StatelessWidget {
-  const _Pill({required this.icon, required this.label});
-  final IconData icon;
-  final String label;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-      decoration: BoxDecoration(
-        border: Border.all(color: scheme.outlineVariant),
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, size: 14, color: scheme.onSurfaceVariant),
-          const SizedBox(width: 5),
-          Text(label, style: const TextStyle(fontSize: 12.5)),
-          Icon(Icons.arrow_drop_down_rounded, size: 16, color: scheme.onSurfaceVariant),
-        ],
-      ),
-    );
-  }
 }
 
 class _Column extends StatefulWidget {
