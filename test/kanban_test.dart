@@ -121,7 +121,8 @@ void main() {
     final other = project.ask('Two-handed parry?');
     project.answer(other.id, text: 'No.');
     await pumpApp(tester, k.id);
-    expect(find.text('Tied columns show documents'), findsOneWidget);
+    // A Kanban opens with its view settings in the side panel.
+    expect(find.byType(KanbanViewPanel), findsOneWidget);
 
     final from = tester.getCenter(find.text('Parry arrows?').last);
     final to = tester.getCenter(find.text('Two-handed parry?').last);
@@ -163,7 +164,7 @@ void main() {
     final kb = project.readKanban(k.id);
     expect(kb.scope.folder, folder.id);
     expect([for (final c in kb.columns) c.tie], ['status:open', 'status:leaning', 'status:answered']);
-    expect(find.text('in Combat'), findsOneWidget);
+    expect(find.descendant(of: find.byType(KanbanViewPanel), matching: find.text('Combat')), findsOneWidget);
   });
 
   testWidgets('a Kanban preview shows only the cards that fit', (tester) async {
@@ -277,4 +278,49 @@ void main() {
     expect(kb.columns.first.cards, [q.id]);
     expect(find.text('Open'), findsWidgets, reason: 'the header shows the status');
   });
+
+  testWidgets('the view settings group a view and pick a folder', variant: TargetPlatformVariant.only(TargetPlatform.linux), (
+    tester,
+  ) async {
+    final folder = project.createArtifact(title: 'Combat', kind: ArtifactKind.folder);
+    final k = project.createArtifact(title: 'Questions', kind: ArtifactKind.kanban, kanbanTemplate: KanbanTemplate.questions);
+    await pumpApp(tester, k.id);
+    final panel = find.byType(KanbanViewPanel);
+
+    await tester.tap(find.descendant(of: panel, matching: find.text('Group by')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.descendant(of: panel, matching: find.text('Status')).first);
+    await tester.pumpAndSettle();
+    expect(project.readKanban(k.id).views.single.group, 'status');
+    await tester.tap(find.byTooltip('Back'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.descendant(of: panel, matching: find.text('Folder')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.descendant(of: panel, matching: find.text('Combat')));
+    await tester.pumpAndSettle();
+    expect(project.readKanban(k.id).scope.folder, folder.id);
+
+    // The links stay one tab away, and Kanbans then open on them.
+    await tester.tap(find.byTooltip('Links'));
+    await tester.pumpAndSettle();
+    expect(panel, findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('the view settings follow the view tab picked', variant: TargetPlatformVariant.only(TargetPlatform.linux), (
+    tester,
+  ) async {
+    final k = project.createArtifact(title: 'Questions', kind: ArtifactKind.kanban, kanbanTemplate: KanbanTemplate.questions);
+    project.saveKanbanView(k.id, KanbanView(id: 'va', name: 'Plain'), keepColumns: false);
+    project.saveKanbanView(k.id, KanbanView(id: 'vb', name: 'By type')..group = 'type', keepColumns: false);
+    await pumpApp(tester, k.id);
+    final panel = find.byType(KanbanViewPanel);
+    expect(find.descendant(of: panel, matching: find.text('Kanban columns')), findsOneWidget);
+    await tester.tap(find.text('By type'));
+    await tester.pumpAndSettle();
+    expect(find.descendant(of: panel, matching: find.text('Kanban columns')), findsNothing);
+    expect(find.descendant(of: panel, matching: find.text('Type')), findsWidgets);
+  });
 }
+
