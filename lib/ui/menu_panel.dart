@@ -101,8 +101,8 @@ class PanelSection extends StatelessWidget {
             ),
           ),
           if (action != null)
-            InkWell(
-              borderRadius: BorderRadius.circular(4),
+            PanelInk(
+              radius: 4,
               onTap: onAction,
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
@@ -174,8 +174,7 @@ class PanelRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final color = danger ? scheme.error : (dimmed ? scheme.onSurfaceVariant : scheme.onSurface);
-    Widget row = InkWell(
-      borderRadius: BorderRadius.circular(6),
+    Widget row = PanelInk(
       onTap: onTap,
       child: ConstrainedBox(
         constraints: const BoxConstraints(minHeight: 34),
@@ -244,6 +243,32 @@ class PanelRow extends StatelessWidget {
     );
     if (tooltip != null) row = Tooltip(message: tooltip!, waitDuration: const Duration(milliseconds: 500), child: row);
     return Padding(padding: const EdgeInsets.symmetric(horizontal: 6), child: row);
+  }
+}
+
+/// Something to click in a panel, lit up under the mouse. It carries its
+/// own (transparent) Material, so the highlight shows over a coloured
+/// panel too, not drawn on a Material behind it and hidden.
+class PanelInk extends StatelessWidget {
+  const PanelInk({super.key, required this.child, this.onTap, this.radius = 6});
+  final Widget child;
+  final VoidCallback? onTap;
+  final double radius;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Material(
+      type: MaterialType.transparency,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(radius),
+        hoverColor: scheme.onSurface.withValues(alpha: 0.08),
+        highlightColor: scheme.onSurface.withValues(alpha: 0.10),
+        splashColor: scheme.onSurface.withValues(alpha: 0.06),
+        onTap: onTap,
+        child: child,
+      ),
+    );
   }
 }
 
