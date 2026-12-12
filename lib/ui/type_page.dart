@@ -1051,17 +1051,8 @@ Future<void> editFieldMoves(BuildContext context, String key) {
 }
 
 /// [f] with moves [moves] (null: any).
-FieldDef fieldWithMoves(FieldDef f, List<Transition>? moves) => FieldDef(
-  key: f.key,
-  kind: f.kind,
-  label: f.label,
-  description: f.description,
-  options: f.options,
-  open: f.open,
-  types: f.types,
-  onCards: f.onCards,
-  transitions: moves,
-);
+FieldDef fieldWithMoves(FieldDef f, List<Transition>? moves) =>
+    f.copyWith(transitions: moves, clearTransitions: moves == null);
 
 class _FieldMovesDialog extends StatefulWidget {
   const _FieldMovesDialog({required this.fieldKey});

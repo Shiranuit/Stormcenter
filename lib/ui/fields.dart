@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../state/workspace.dart';
 import 'dialogs.dart';
+import 'filter_editor.dart' show filterPropertyIcon;
 import 'style.dart';
 import 'type_page.dart' show editFieldMoves, freshValue;
 import 'toast.dart';
@@ -788,13 +789,33 @@ class _FieldEditorDialogState extends State<_FieldEditorDialog> {
   late var _open = widget.field?.open ?? false;
   late var _onCards = widget.field?.onCards ?? true;
   late final _types = {...?widget.field?.types, if (widget.field == null) ?widget.forType};
+  late final _min = TextEditingController(text: _number(widget.field?.min));
+  late final _max = TextEditingController(text: _number(widget.field?.max));
+  late var _whole = widget.field?.whole ?? false;
+  late final _needed = {...?widget.field?.requiredIn};
+
+  static String _number(num? n) => n == null ? '' : (n == n.roundToDouble() ? '${n.round()}' : '$n');
 
   @override
   void dispose() {
     _name.dispose();
     _description.dispose();
     _options.dispose();
+    _min.dispose();
+    _max.dispose();
     super.dispose();
+  }
+
+  /// The statuses the field can be needed in: those of the types it is
+  /// for (every type when for every document), each value once.
+  List<({String value, String name})> _statuses(Project project) {
+    final seen = <String>{};
+    return [
+      for (final t in project.schema.types.values)
+        if (_types.isEmpty || _types.contains(t.key))
+          for (final st in t.statuses)
+            if (seen.add(st.value)) (value: st.value, name: st.name),
+    ];
   }
 
   static String keyOf(String name) =>
@@ -818,9 +839,16 @@ class _FieldEditorDialogState extends State<_FieldEditorDialog> {
           ),
     ];
     final choice = _kind == FieldKind.choice || _kind == FieldKind.choices;
+    final number = _kind == FieldKind.number;
+    final statuses = {for (final st in _statuses(WorkspaceScope.read(context).project)) st.value};
     Navigator.pop(
       context,
       FieldDef(
+        min: number ? num.tryParse(_min.text.trim()) : null,
+        max: number ? num.tryParse(_max.text.trim()) : null,
+        whole: number && _whole,
+        // Only statuses its types still have.
+        requiredIn: [for (final v in _needed) if (statuses.contains(v)) v],
         key: key,
         kind: _kind,
         label: name.isEmpty ? null : name,
@@ -852,79 +880,175 @@ class _FieldEditorDialogState extends State<_FieldEditorDialog> {
     return AlertDialog(
       title: Text(widget.field == null ? 'New field' : 'Edit ${widget.field!.name}'),
       content: SizedBox(
-        width: 480,
+        width: 820,
         child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              TextField(
-                controller: _name,
-                autofocus: true,
-                decoration: const InputDecoration(labelText: 'Name', hintText: 'e.g. Priority'),
-              ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: _description,
-                decoration: const InputDecoration(labelText: 'What it means (optional)'),
-              ),
-              const SizedBox(height: 14),
-              Text('Kind', style: label),
-              DropdownButton<FieldKind>(
-                value: _kind,
-                isExpanded: true,
-                items: [
-                  for (final k in FieldKind.values) DropdownMenuItem(value: k, child: Text(fieldKindLabel(k))),
-                ],
-                // Changing the kind of a field in use would strand its values.
-                onChanged: widget.field == null ? (k) => setState(() => _kind = k ?? _kind) : null,
-              ),
-              if (choice) ...[
-                const SizedBox(height: 10),
-                TextField(
-                  controller: _options,
-                  minLines: 3,
-                  maxLines: 8,
-                  decoration: const InputDecoration(
-                    labelText: 'Options, one per line',
-                    hintText: 'P1: this milestone\nP2: the next one',
-                    alignLabelWithHint: true,
-                  ),
-                ),
-                CheckboxListTile(
-                  dense: true,
-                  contentPadding: EdgeInsets.zero,
-                  value: _open,
-                  onChanged: (v) => setState(() => _open = v ?? false),
-                  title: const Text('Accept other values too'),
-                ),
-              ],
-              CheckboxListTile(
-                dense: true,
-                contentPadding: EdgeInsets.zero,
-                value: _onCards,
-                onChanged: (v) => setState(() => _onCards = v ?? false),
-                title: const Text('Show on cards'),
-              ),
-              const SizedBox(height: 6),
-              Text('For', style: label),
-              const SizedBox(height: 4),
-              Wrap(
-                spacing: 6,
-                runSpacing: 6,
-                children: [
-                  FilterChip(
-                    label: const Text('Every document'),
-                    selected: _types.isEmpty,
-                    onSelected: (_) => setState(_types.clear),
-                  ),
-                  for (final t in ws.project.schema.types.values)
-                    FilterChip(
-                      label: Text(t.name),
-                      selected: _types.contains(t.key),
-                      onSelected: (on) => setState(() => on ? _types.add(t.key) : _types.remove(t.key)),
+              // What it is, then who it is for and its rules, side by side.
+              Expanded(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    TextField(
+                      controller: _name,
+                      autofocus: true,
+                      decoration: const InputDecoration(labelText: 'Name', hintText: 'e.g. Priority'),
                     ),
-                ],
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: _description,
+                      decoration: const InputDecoration(labelText: 'What it means (optional)'),
+                    ),
+                    const SizedBox(height: 14),
+                    Text('Kind', style: label),
+                    DropdownButton<FieldKind>(
+                      value: _kind,
+                      isExpanded: true,
+                      items: [
+                        for (final k in FieldKind.values) DropdownMenuItem(value: k, child: Text(fieldKindLabel(k))),
+                      ],
+                      // Changing the kind of a field in use would strand its values.
+                      onChanged: widget.field == null ? (k) => setState(() => _kind = k ?? _kind) : null,
+                    ),
+                    if (choice) ...[
+                      const SizedBox(height: 10),
+                      TextField(
+                        controller: _options,
+                        minLines: 3,
+                        maxLines: 8,
+                        decoration: const InputDecoration(
+                          labelText: 'Options, one per line',
+                          hintText: 'P1: this milestone\nP2: the next one',
+                          alignLabelWithHint: true,
+                        ),
+                      ),
+                      CheckboxListTile(
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        value: _open,
+                        onChanged: (v) => setState(() => _open = v ?? false),
+                        title: const Text('Accept other values too'),
+                      ),
+                    ],
+                    CheckboxListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      value: _onCards,
+                      onChanged: (v) => setState(() => _onCards = v ?? false),
+                      title: const Text('Show on cards'),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 28),
+              Expanded(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text('For', style: label),
+                    const SizedBox(height: 4),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: [
+                        FilterChip(
+                          label: const Text('Every document'),
+                          selected: _types.isEmpty,
+                          onSelected: (_) => setState(_types.clear),
+                        ),
+                        for (final t in ws.project.schema.types.values)
+                          FilterChip(
+                            label: Text(t.name),
+                            selected: _types.contains(t.key),
+                            onSelected: (on) => setState(() => on ? _types.add(t.key) : _types.remove(t.key)),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 18),
+                    Text('Rules', style: label),
+                    Text(
+                      'Checked on every change, by you or by Claude.',
+                      style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+                    ),
+                    if (_kind == FieldKind.number) ...[
+                      const SizedBox(height: 8),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: TextField(
+                              controller: _min,
+                              keyboardType: const TextInputType.numberWithOptions(decimal: true, signed: true),
+                              decoration: const InputDecoration(labelText: 'At least', hintText: 'No lowest value', isDense: true),
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: TextField(
+                              controller: _max,
+                              keyboardType: const TextInputType.numberWithOptions(decimal: true, signed: true),
+                              decoration: const InputDecoration(labelText: 'At most', hintText: 'No highest value', isDense: true),
+                            ),
+                          ),
+                        ],
+                      ),
+                      CheckboxListTile(
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        value: _whole,
+                        onChanged: (v) => setState(() => _whole = v ?? false),
+                        title: const Text('Whole numbers only'),
+                      ),
+                    ],
+                    if (_kind == FieldKind.choice) ...[
+                      const SizedBox(height: 8),
+                      Row(
+                        children: [
+                          Icon(Icons.alt_route_rounded, size: 17, color: scheme.onSurfaceVariant),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              switch (ws.project.schema.fields[widget.field?.key]?.transitions) {
+                                null => 'Any value can become any other.',
+                                final moves => '${moves.length} move${moves.length == 1 ? '' : 's'} drawn between its values.',
+                              },
+                              style: const TextStyle(fontSize: 13),
+                            ),
+                          ),
+                          TextButton(
+                            // The moves are drawn on the field as saved.
+                            onPressed: widget.field == null
+                                ? null
+                                : () async {
+                                    await editFieldMoves(context, widget.field!.key);
+                                    if (mounted) setState(() {});
+                                  },
+                            child: Text(widget.field == null ? 'Add the field first' : 'Draw the moves…'),
+                          ),
+                        ],
+                      ),
+                    ],
+                    if (_statuses(ws.project) case final statuses when statuses.isNotEmpty) ...[
+                      const SizedBox(height: 10),
+                      Text('Needs a value when the document is', style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant)),
+                      const SizedBox(height: 4),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: [
+                          for (final st in statuses)
+                            FilterChip(
+                              label: Text(st.name),
+                              selected: _needed.contains(st.value),
+                              onSelected: (on) => setState(() => on ? _needed.add(st.value) : _needed.remove(st.value)),
+                            ),
+                        ],
+                      ),
+                    ],
+                  ],
+                ),
               ),
             ],
           ),
@@ -954,10 +1078,68 @@ Future<void> addTypeFlow(BuildContext context) async {
   if (ws.project.schema.types.containsKey(key) && context.mounted) await openTypeFlow(context, key);
 }
 
-/// The project's types, each with its statuses in order; one clicked opens
-/// its page, where its statuses and the moves between them are edited.
-class TypeList extends StatelessWidget {
+/// The project's types as a tree: a type unfolds to its statuses, its
+/// fields and its templates, a template to the fields its documents get
+/// (with the values it sets). A type or template clicked opens its page
+/// and unfolds; a field clicked opens its settings and rules.
+class TypeList extends StatefulWidget {
   const TypeList({super.key});
+
+  @override
+  State<TypeList> createState() => _TypeListState();
+}
+
+class _TypeListState extends State<TypeList> {
+  void _toggle(Workspace ws, String key) =>
+      setState(() => ws.schemaOpen.contains(key) ? ws.schemaOpen.remove(key) : ws.schemaOpen.add(key));
+
+  /// Opens a page and unfolds its row; a second click on the row of the
+  /// page already open folds it.
+  void _openAndToggle(Workspace ws, String key, bool isOpen, VoidCallback open) {
+    if (isOpen) {
+      _toggle(ws, key);
+    } else {
+      setState(() => ws.schemaOpen.add(key));
+      open();
+    }
+  }
+
+  /// The fields documents of [type] get (null: those for every document),
+  /// as rows under [indent]; with [template], the values it sets.
+  List<Widget> _fields(Workspace ws, String? type, double indent, {DocTemplate? template}) {
+    final fields = [
+      for (final f in ws.project.schema.fields.values)
+        if (type == null ? f.types.isEmpty : f.appliesTo(type)) f,
+    ];
+    return [
+      for (final f in fields)
+        _SchemaRow(
+          indent: indent,
+          icon: filterPropertyIcon(ws.project, f.key),
+          title: f.name,
+          detail: [
+            if (template != null) _presetLabel(ws.project, f, template.fields[f.key]) else fieldKindLabel(f.kind).toLowerCase(),
+            ...f.rules,
+          ].join(' · '),
+          tooltip: [
+            ?f.description,
+            if (f.rules.isNotEmpty) 'Rules: ${f.rules.join('; ')}',
+            'Click to change it and its rules.',
+          ].join('\n'),
+          onTap: () => editFieldFlow(context, f),
+        ),
+      if (template == null)
+        _SchemaRow(
+          indent: indent,
+          icon: Icons.add_rounded,
+          title: 'New field',
+          muted: true,
+          onTap: () => editFieldFlow(context, null, forType: type),
+        ),
+      if (template != null && fields.isEmpty)
+        _SchemaRow(indent: indent, icon: Icons.remove_rounded, title: 'No fields yet', muted: true),
+    ];
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -965,6 +1147,27 @@ class TypeList extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final muted = TextStyle(fontSize: 12, color: scheme.onSurfaceVariant);
     final types = ws.project.schema.types.values.toList();
+    final open = ws.schemaOpen;
+
+    List<Widget> templates(String? type, double indent) => [
+      for (final tpl in templatesOf(ws.project, type)) ...[
+        TemplateRow(
+          template: tpl,
+          indent: indent,
+          expanded: open.contains('template:${tpl.key}'),
+          onToggle: () => _toggle(ws, 'template:${tpl.key}'),
+          onTap: () => _openAndToggle(
+            ws,
+            'template:${tpl.key}',
+            ws.openedTemplate == tpl.key && open.contains('template:${tpl.key}'),
+            () => editTemplateFlow(context, tpl),
+          ),
+        ),
+        if (open.contains('template:${tpl.key}')) ..._fields(ws, type, indent + 22, template: tpl),
+      ],
+      NewTemplateButton(type: type, indent: indent),
+    ];
+
     return ListView(
       padding: const EdgeInsets.fromLTRB(8, 6, 8, 12),
       children: [
@@ -989,82 +1192,186 @@ class TypeList extends StatelessWidget {
         Padding(
           padding: const EdgeInsets.fromLTRB(8, 0, 8, 6),
           child: Text(
-            'What documents are, the statuses they move through, and the templates they start from. '
-            'Open a type to edit its statuses and moves.',
+            'What documents are, the statuses they move through, their fields and the templates they start from. '
+            'Click a type or a template to open it; a field, to set its rules.',
             style: muted,
           ),
         ),
         for (final t in types) ...[
-          Material(
-            color: ws.openedType == t.key ? scheme.secondaryContainer : Colors.transparent,
-            borderRadius: BorderRadius.circular(6),
-            child: InkWell(
-              borderRadius: BorderRadius.circular(6),
-              onTap: () => ws.openType(t.key),
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(8, 7, 4, 7),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.only(top: 1),
-                      child: Icon(iconNamed(t.icon) ?? Icons.label_outline_rounded, size: 16, color: hexColor(t.color) ?? scheme.onSurfaceVariant),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            children: [
-                              Flexible(
-                                child: Text(t.name, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600)),
-                              ),
-                              const SizedBox(width: 6),
-                              Text(
-                                t.transitions == null ? 'any move' : '${t.transitions!.length} moves',
-                                style: muted,
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 4),
-                          Wrap(
-                            spacing: 4,
-                            runSpacing: 4,
-                            children: [for (final s in t.statuses) StatusBadge(status: s)],
-                          ),
-                        ],
-                      ),
-                    ),
-                    Icon(Icons.chevron_right_rounded, size: 18, color: scheme.onSurfaceVariant),
-                  ],
-                ),
-              ),
-            ),
+          _SchemaRow(
+            expanded: open.contains('type:${t.key}'),
+            onToggle: () => _toggle(ws, 'type:${t.key}'),
+            icon: iconNamed(t.icon) ?? Icons.label_outline_rounded,
+            iconColor: hexColor(t.color),
+            title: t.name,
+            strong: true,
+            detail: [
+              '${t.statuses.length} status${t.statuses.length == 1 ? '' : 'es'}',
+              if (templatesOf(ws.project, t.key).length case final n when n > 0) '$n template${n == 1 ? '' : 's'}',
+            ].join(' · '),
+            tooltip: t.description,
+            selected: ws.openedType == t.key,
+            onTap: () => _openAndToggle(ws, 'type:${t.key}', ws.openedType == t.key && open.contains('type:${t.key}'), () => ws.openType(t.key)),
           ),
-          for (final tpl in templatesOf(ws.project, t.key)) TemplateRow(template: tpl, indent: 22),
-          NewTemplateButton(type: t.key, indent: 22),
-          const SizedBox(height: 4),
+          if (open.contains('type:${t.key}')) ...[
+            _SchemaRow(
+              indent: 22,
+              icon: Icons.alt_route_rounded,
+              title: 'Statuses',
+              detail: [
+                t.statuses.map((x) => x.name).join(' → '),
+                t.transitions == null ? 'any move' : '${t.transitions!.length} moves',
+              ].join(' · '),
+              tooltip: 'Its statuses and the moves between them: click to open them.',
+              onTap: () => ws.openType(t.key),
+            ),
+            _SchemaRow(
+              indent: 22,
+              expanded: open.contains('fields:${t.key}'),
+              onToggle: () => _toggle(ws, 'fields:${t.key}'),
+              icon: Icons.tune_rounded,
+              title: 'Fields',
+              detail: '${ws.project.schema.fields.values.where((f) => f.appliesTo(t.key)).length}',
+              tooltip: 'What documents of this type record, and the rules on each.',
+              onTap: () => _toggle(ws, 'fields:${t.key}'),
+            ),
+            if (open.contains('fields:${t.key}')) ..._fields(ws, t.key, 44),
+            ...templates(t.key, 22),
+          ],
+          const SizedBox(height: 2),
         ],
         const Divider(height: 16),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(8, 4, 8, 2),
+        _SchemaRow(
+          expanded: open.contains('type:'),
+          onToggle: () => _toggle(ws, 'type:'),
+          icon: Icons.description_outlined,
+          title: 'Plain documents',
+          strong: true,
+          detail: [
+            if (templatesOf(ws.project, null).length case final n when n > 0) '$n template${n == 1 ? '' : 's'}',
+          ].join(),
+          tooltip: 'Documents without a type: the fields every document gets, and their templates.',
+          onTap: () => _toggle(ws, 'type:'),
+        ),
+        if (open.contains('type:')) ...[
+          _SchemaRow(
+            indent: 22,
+            expanded: open.contains('fields:'),
+            onToggle: () => _toggle(ws, 'fields:'),
+            icon: Icons.tune_rounded,
+            title: 'Fields',
+            detail: '${ws.project.schema.fields.values.where((f) => f.types.isEmpty).length}',
+            tooltip: 'The fields every document gets.',
+            onTap: () => _toggle(ws, 'fields:'),
+          ),
+          if (open.contains('fields:')) ..._fields(ws, null, 44),
+          ...templates(null, 22),
+        ],
+      ],
+    );
+  }
+}
+
+/// What a template sets [f] to, in words; "—" when it leaves it empty.
+String _presetLabel(Project project, FieldDef f, Object? value) => switch (value) {
+  null => '—',
+  final bool b => b ? 'Yes' : 'No',
+  final List<Object?> l => l.map((v) => f.option('$v')?.name ?? '$v').join(', '),
+  final String v when f.kind == FieldKind.link => project.artifact(v)?.title ?? v,
+  final v => f.option('$v')?.name ?? '$v',
+};
+
+/// A row of the Types and templates tree: a chevron when it folds
+/// ([expanded] non-null), an icon, its title and a muted detail.
+class _SchemaRow extends StatelessWidget {
+  const _SchemaRow({
+    required this.icon,
+    required this.title,
+    this.indent = 0,
+    this.expanded,
+    this.onToggle,
+    this.iconColor,
+    this.detail,
+    this.tooltip,
+    this.selected = false,
+    this.strong = false,
+    this.muted = false,
+    this.onTap,
+  });
+
+  final IconData icon;
+  final String title;
+  final double indent;
+  final bool? expanded;
+  final VoidCallback? onToggle;
+  final Color? iconColor;
+  final String? detail;
+  final String? tooltip;
+  final bool selected;
+  final bool strong;
+  final bool muted;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final row = Material(
+      color: selected ? scheme.secondaryContainer : Colors.transparent,
+      borderRadius: BorderRadius.circular(6),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(6),
+        onTap: onTap,
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(indent + 2, 5, 6, 5),
           child: Row(
             children: [
-              Icon(Icons.description_outlined, size: 16, color: scheme.onSurfaceVariant),
+              SizedBox(
+                width: 20,
+                child: expanded == null
+                    ? null
+                    : InkWell(
+                        borderRadius: BorderRadius.circular(4),
+                        onTap: onToggle,
+                        child: Icon(
+                          expanded! ? Icons.expand_more_rounded : Icons.chevron_right_rounded,
+                          size: 17,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+              ),
+              Icon(icon, size: 16, color: muted ? scheme.outline : iconColor ?? scheme.onSurfaceVariant),
               const SizedBox(width: 8),
-              const Text('Plain documents', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600)),
+              Flexible(
+                flex: 0,
+                child: Text(
+                  title,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: strong ? 13.5 : 13,
+                    fontWeight: strong ? FontWeight.w600 : null,
+                    color: muted ? scheme.onSurfaceVariant : null,
+                  ),
+                ),
+              ),
+              if (detail != null && detail!.isNotEmpty) ...[
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    detail!,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+                  ),
+                ),
+              ] else
+                const Spacer(),
             ],
           ),
         ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(32, 0, 8, 2),
-          child: Text('Templates for documents without a type.', style: muted),
-        ),
-        for (final tpl in templatesOf(ws.project, null)) TemplateRow(template: tpl, indent: 22),
-        NewTemplateButton(type: null, indent: 22),
-      ],
+      ),
     );
+    return tooltip == null || tooltip!.isEmpty
+        ? row
+        : Tooltip(message: tooltip!, waitDuration: const Duration(milliseconds: 700), child: row);
   }
 }
 
@@ -1133,9 +1440,16 @@ Future<void> newTemplateFor(BuildContext context, String? type) async {
 /// default, what it is for; click to open it, right-click or ⋯ for the
 /// rest (start a document, duplicate, default, remove).
 class TemplateRow extends StatelessWidget {
-  const TemplateRow({super.key, required this.template, this.indent = 0});
+  const TemplateRow({super.key, required this.template, this.indent = 0, this.expanded, this.onToggle, this.onTap});
   final DocTemplate template;
   final double indent;
+
+  /// Whether its fields show under it, in a tree; null: no chevron.
+  final bool? expanded;
+  final VoidCallback? onToggle;
+
+  /// What a click does; by default, opens its page.
+  final VoidCallback? onTap;
 
   Future<void> _menu(BuildContext context, Offset at) async {
     final t = template;
@@ -1192,12 +1506,25 @@ class TemplateRow extends StatelessWidget {
           borderRadius: BorderRadius.circular(6),
           child: InkWell(
             borderRadius: BorderRadius.circular(6),
-            onTap: () => editTemplateFlow(context, t),
+            onTap: onTap ?? () => editTemplateFlow(context, t),
             onSecondaryTapUp: (d) => _menu(row, d.globalPosition),
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(8, 4, 2, 4),
+              padding: EdgeInsets.fromLTRB(expanded == null ? 8 : 2, 4, 2, 4),
               child: Row(
                 children: [
+                  if (expanded != null)
+                    SizedBox(
+                      width: 20,
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(4),
+                        onTap: onToggle,
+                        child: Icon(
+                          expanded! ? Icons.expand_more_rounded : Icons.chevron_right_rounded,
+                          size: 17,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
                   Icon(Icons.description_outlined, size: 15, color: scheme.onSurfaceVariant),
                   const SizedBox(width: 8),
                   Expanded(
@@ -1211,6 +1538,8 @@ class TemplateRow extends StatelessWidget {
                       child: Row(
                         children: [
                           Flexible(
+                            // The name before the tags, which give way first.
+                            flex: 3,
                             child: Text(t.title, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13)),
                           ),
                           if (t.isDefault) ...[

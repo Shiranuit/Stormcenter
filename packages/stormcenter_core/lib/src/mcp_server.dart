@@ -540,6 +540,16 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
               ),
             ),
             'any_move': Schema.bool(description: 'Drop the moves: any value can become any other.'),
+            'min': Schema.num(description: 'A number field: the lowest value allowed.'),
+            'max': Schema.num(description: 'A number field: the highest value allowed.'),
+            'whole': Schema.bool(description: 'A number field: whole numbers only.'),
+            'no_range': Schema.bool(description: 'Drop min and max.'),
+            'required_in': Schema.list(
+              items: Schema.string(),
+              description:
+                  'Statuses a document can\'t be in without a value here: it can\'t move into one (nor be made '
+                  'there) with the field empty, nor lose the value there. [] drops the rule.',
+            ),
             'remove': Schema.bool(),
           },
           required: ['key'],
@@ -2210,6 +2220,8 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
       for (final m in f.transitions ?? const <Transition>[]) {
         b.writeln('- move "${m.label}": ${m.from.isEmpty ? 'any' : m.from.join('/')} -> ${m.to}${m.requires == null ? '' : ' (requires ${m.requires})'}');
       }
+      final range = [for (final r in f.rules) if (!r.contains('move')) r];
+      if (range.isNotEmpty) b.writeln('- rules: ${range.join('; ')}');
     }
     return _text(b.toString());
   }
@@ -2308,6 +2320,13 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
         for (final k in const ['label', 'description', 'options', 'open', 'types'])
           if (args[k] != null) k: args[k],
         if (args['on_cards'] != null) 'onCards': args['on_cards'],
+        // Its rules: those given, else the ones it has.
+        if (args['no_range'] != true) ...{
+          if ((args['min'] ?? project.schema.fields[key]?.min) case final num v) 'min': v,
+          if ((args['max'] ?? project.schema.fields[key]?.max) case final num v) 'max': v,
+        },
+        'whole': args['whole'] ?? project.schema.fields[key]?.whole ?? false,
+        'requiredIn': args['required_in'] ?? project.schema.fields[key]?.requiredIn ?? const <String>[],
         // The moves: those given, else the ones it has (less any to or from
         // a value it no longer offers), unless dropped.
         if (args['any_move'] != true)
@@ -2321,7 +2340,7 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
       }),
     );
     final f = project.schema.fields[key]!;
-    return _text('Field $key is defined${f.transitions == null ? '' : ', with ${f.transitions!.length} move(s)'}.');
+    return _text('Field $key is defined${f.rules.isEmpty ? '' : ' (${f.rules.join('; ')})'}.');
   }
 
   /// Whether move [m] only joins values the options in [args] offer (all,

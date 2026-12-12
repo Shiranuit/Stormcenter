@@ -2057,6 +2057,39 @@ Intro to places.
       expect(project.artifacts.where((a) => a.title == 'X'), isEmpty, reason: 'nothing written');
     });
 
+    test('field rules: a range, whole numbers, and statuses that need a value', () {
+      project.defineField(const FieldDef(key: 'cost', kind: FieldKind.number, min: 0, max: 10, whole: true));
+      project.defineField(
+        const FieldDef(key: 'milestone', kind: FieldKind.text, types: ['idea'], requiredIn: ['decided']),
+      );
+      final a = project.createArtifact(title: 'Parry', type: 'idea');
+      project.setFields(a.id, values: {'cost': 3});
+      for (final bad in [11, -1, 2.5]) {
+        expect(() => project.setFields(a.id, values: {'cost': bad}), throwsA(isA<ProjectException>()), reason: '$bad');
+      }
+      expect(
+        () => project.setFields(a.id, status: 'decided'),
+        throwsA(isA<ProjectException>().having((e) => e.message, 'message', 'Milestone needs a value for idea to be decided')),
+      );
+      project.setFields(a.id, status: 'decided', values: {'milestone': 'Vertical slice'});
+      expect(() => project.setFields(a.id, values: {'milestone': null}), throwsA(isA<ProjectException>()));
+      project.setFields(a.id, values: {'cost': null}, status: 'decided');
+      expect(() => project.createArtifact(title: 'Block', type: 'idea', status: 'decided'), throwsA(isA<ProjectException>()));
+      project.createArtifact(title: 'Dodge', type: 'idea');
+
+      expect(
+        () => project.defineField(const FieldDef(key: 'size', kind: FieldKind.text, min: 1)),
+        throwsA(isA<ProjectException>()),
+      );
+      expect(
+        () => project.defineField(const FieldDef(key: 'milestone', kind: FieldKind.text, types: ['idea'], requiredIn: ['answered'])),
+        throwsA(isA<ProjectException>()),
+        reason: 'answered is a question status',
+      );
+      final f = Project.open(project.root).schema.fields['cost']!;
+      expect((f.min, f.max, f.whole, f.rules.join('; ')), (0, 10, true, '0 to 10; whole numbers'));
+    });
+
     test('a choice field with moves changes value by them; a first value or none is free', () {
       const build = FieldDef(
         key: 'build',
