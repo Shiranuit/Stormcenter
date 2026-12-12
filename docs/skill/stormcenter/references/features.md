@@ -79,7 +79,8 @@ A catalogue of what the project can hold and show, by goal, with the tool and ar
 
 ## In the app, for the user
 
-When the user asks how to do something themselves:
-- **Kanban:** the side panel's View tab holds the view settings (layout, filter, group, swimlanes, sort, what cards show, documents shown) and the Kanban's scope and *Columns from…*.
-- **Whiteboard:** right-click the background for *Hide cards…*. Right-click a Kanban card to pick its view or show counts. Double-click an embedded whiteboard or Kanban to work in it in place.
-- **Document:** the *Layout* button puts the properties in the side panel or uses the full width. The project menu holds the *Trash*.
+When the user asks how to do something themselves, the side panel's **View** tab holds the settings of what is shown:
+- **Kanban:** layout, filter, group, swimlanes, sort, what cards show, documents shown, and the Kanban's scope and *Columns from…*.
+- **Whiteboard:** which cards to hide (filter rules), folding answered questions, curved or straight connectors, the spotlight. Right-click a Kanban card to pick its view or show counts. Double-click an embedded whiteboard or Kanban to work in it in place.
+- **Document:** properties in the page or in the side panel, a reading column or the full width (also the *Layout* button).
+- The project menu holds the *Trash*.

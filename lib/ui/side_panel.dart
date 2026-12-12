@@ -4,11 +4,13 @@ import 'package:stormcenter_core/stormcenter_core.dart';
 import '../state/workspace.dart';
 import 'agent_panel.dart';
 import 'comments_panel.dart';
+import 'board/board_settings.dart';
+import 'document/document_settings.dart';
 import 'kanban/kanban_screen.dart';
 import 'relations_panel.dart';
 
-/// Right-hand panel: a Kanban's view settings, links, comments and the
-/// Claude chat.
+/// Right-hand panel: the view settings of a Kanban, a whiteboard or a
+/// document, links, comments and the Claude chat.
 class SidePanel extends StatelessWidget {
   const SidePanel({super.key});
 
@@ -20,7 +22,7 @@ class SidePanel extends StatelessWidget {
     final openThreads = a == null ? 0 : ws.project.threadsFor(a.id).length;
 
     // Four tabs on a narrow panel: those not picked show only their icon.
-    final kanban = a?.kind == ArtifactKind.kanban;
+    final settings = ws.hasViewSettings;
     var narrow = false;
     Widget tab(PanelTab t, IconData icon, String label, {int count = 0, bool busy = false}) {
       final selected = ws.panelTab == t;
@@ -79,10 +81,10 @@ class SidePanel extends StatelessWidget {
               listenable: ws.agent,
               builder: (context, _) => LayoutBuilder(
                 builder: (context, constraints) {
-                  narrow = kanban && constraints.maxWidth < 420;
+                  narrow = settings && constraints.maxWidth < 420;
                   return Row(
                     children: [
-                      if (kanban) tab(PanelTab.view, Icons.tune_rounded, 'View'),
+                      if (settings) tab(PanelTab.view, Icons.tune_rounded, 'View'),
                       tab(PanelTab.links, Icons.link_rounded, 'Links'),
                       tab(PanelTab.comments, Icons.mode_comment_outlined, 'Comments', count: openThreads),
                       tab(
@@ -100,7 +102,9 @@ class SidePanel extends StatelessWidget {
           const Divider(),
           Expanded(
             child: switch (ws.panelTab) {
-              PanelTab.view when a != null => KanbanViewPanel(key: ValueKey(a.id), kanbanId: a.id),
+              PanelTab.view when a?.kind == ArtifactKind.kanban => KanbanViewPanel(key: ValueKey(a!.id), kanbanId: a.id),
+              PanelTab.view when a?.kind == ArtifactKind.board => BoardViewPanel(boardId: a!.id),
+              PanelTab.view when a?.kind == ArtifactKind.document => const DocumentViewPanel(),
               PanelTab.links || PanelTab.view => const RelationsPanel(),
               PanelTab.comments => const CommentsPanel(),
               PanelTab.claude => const AgentPanel(),

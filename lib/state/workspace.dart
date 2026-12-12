@@ -12,7 +12,8 @@ enum PanelTab {
   comments,
   claude,
 
-  /// A Kanban's view settings, shown only on a Kanban.
+  /// The view settings of a Kanban, a whiteboard or a document, shown
+  /// only on those.
   view,
 }
 
@@ -95,24 +96,43 @@ class Workspace extends ChangeNotifier {
 
   PanelTab _panelTab = PanelTab.links;
 
-  /// Links picked on a Kanban: Kanbans then open on them, not on their
-  /// view settings, until the view settings are picked again.
+  /// Links picked on a Kanban or a whiteboard: those then open on them,
+  /// not on their view settings, until the view settings are picked again.
   bool _linksOnKanban = false;
 
-  /// The tab shown: on a Kanban, its view settings in place of the links
-  /// (unless the links were picked there); elsewhere, the links in place
-  /// of view settings.
+  /// View settings picked on a document: documents then open on them, not
+  /// on their links, until the links are picked again.
+  bool _viewOnDocument = false;
+
+  /// Whether the artifact shown has view settings: a Kanban, a whiteboard
+  /// or a document.
+  bool get hasViewSettings => switch (current?.kind) {
+    ArtifactKind.kanban || ArtifactKind.board || ArtifactKind.document => true,
+    _ => false,
+  };
+
+  /// Whether the artifact shown opens on its view settings rather than its
+  /// links: a Kanban or a whiteboard (unless the links were picked on one),
+  /// a document once its view settings were picked.
+  bool get _opensOnView => current?.kind == ArtifactKind.document ? _viewOnDocument : !_linksOnKanban;
+
+  /// The tab shown: the view settings and the links share a place, which
+  /// shows one or the other by what is shown ([_opensOnView]).
   PanelTab get panelTab {
-    final kanban = current?.kind == ArtifactKind.kanban;
-    if (_panelTab == PanelTab.view && !kanban) return PanelTab.links;
-    if (_panelTab == PanelTab.links && kanban && !_linksOnKanban) return PanelTab.view;
-    return _panelTab;
+    if (_panelTab != PanelTab.links) return _panelTab;
+    return hasViewSettings && _opensOnView ? PanelTab.view : PanelTab.links;
   }
 
   set panelTab(PanelTab value) {
-    if (value == PanelTab.links && current?.kind == ArtifactKind.kanban) _linksOnKanban = true;
-    if (value == PanelTab.view) _linksOnKanban = false;
-    // The view settings are the links' place on a Kanban.
+    if (hasViewSettings && (value == PanelTab.links || value == PanelTab.view)) {
+      final view = value == PanelTab.view;
+      if (current?.kind == ArtifactKind.document) {
+        _viewOnDocument = view;
+      } else {
+        _linksOnKanban = !view;
+      }
+    }
+    // The view settings and the links share one place.
     _panelTab = value == PanelTab.view ? PanelTab.links : value;
     notifyListeners();
   }
@@ -120,7 +140,8 @@ class Workspace extends ChangeNotifier {
   /// Bumped to bring the side panel back when it is hidden.
   int panelRequest = 0;
 
-  /// Shows a Kanban's view settings in the side panel.
+  /// Shows the view settings of the Kanban, whiteboard or document shown
+  /// in the side panel.
   void showViewSettings() {
     panelTab = PanelTab.view;
     panelRequest++;
