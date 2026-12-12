@@ -112,6 +112,7 @@ const _tags = '''
 - Tags are lowercase words without #; spaces become hyphens ("core loop" becomes core-loop). Shown as #tag in the app.
 - list_tags gives the tags in use, with counts, colours and descriptions. Two tags that mean the same thing (enemy and enemies) split the project in two; rename_tag onto an existing tag merges them, carrying the colour and the Kanban columns tied to it.
 - Each tag can have a description (describe_tag), shown when the user hovers the tag. It says what belongs under it.
+- Tags can be listed under groups (group_tags), headings by theme or area that only organise the list; list_tags shows them.
 - Each tag has a colour (set_tag_color, else a stable colour from its name). A card on a whiteboard takes the colour of its first tag, so put the most telling one first; its status shows as a separate badge.
 - tag_artifacts adds and removes tags on many documents in one call, keeping their other tags; with first, the added tags go first (a card takes the colour of its first tag).
 - search tag:x lists everything with a tag; combine with words, kind:x, type:x, status:x or a field (priority:P1).''';

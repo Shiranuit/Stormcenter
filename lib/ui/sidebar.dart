@@ -681,8 +681,183 @@ class IdeaList extends StatelessWidget {
 // -------------------------------------------------------------------- tags
 
 /// Every tag with its count and colour; picking one lists what carries it.
-class TagList extends StatelessWidget {
+/// The Tags tab: every tag in use with its count and colour, listed under
+/// the groups the project arranges them in (headings only), then the
+/// others. Drag a tag onto a group to move it there; pick one to see what
+/// carries it.
+class TagList extends StatefulWidget {
   const TagList({super.key});
+
+  @override
+  State<TagList> createState() => _TagListState();
+}
+
+class _TagListState extends State<TagList> {
+  /// Groups folded to their heading.
+  final _folded = <String>{};
+
+  /// Whether a tag is being dragged: the drop zones show.
+  bool _dragging = false;
+
+  void _drop(Workspace ws, String tag, String? group) {
+    if (ws.project.tagGroupOf(tag)?.name == group) return;
+    ws.mutate(
+      label: group == null ? 'Ungroup tag' : 'Group tag',
+      (p) => group == null ? p.ungroupTags([tag]) : p.groupTags(group, [tag]),
+    );
+  }
+
+  Future<String?> _askGroupName(BuildContext context, {String? initial}) => promptText(
+    context,
+    title: initial == null ? 'New tag group' : 'Rename the group',
+    initial: initial ?? '',
+    hint: 'A heading tags are listed under: a theme, an area…',
+    action: initial == null ? 'Create' : 'Rename',
+  );
+
+  Future<void> _moveToGroup(BuildContext context, Workspace ws, String tag, Offset at) async {
+    final current = ws.project.tagGroupOf(tag)?.name;
+    final choice = await menuAt(context, at, [
+      for (final g in ws.project.tagGroups)
+        optionItem('g:${g.name}', g.name, icon: g.name == current ? Icons.check_rounded : Icons.folder_outlined),
+      if (ws.project.tagGroups.isNotEmpty) const PopupMenuDivider(),
+      optionItem('new', 'New group…', icon: Icons.create_new_folder_outlined),
+      if (current != null) optionItem('none', 'No group', icon: Icons.block_rounded),
+    ]);
+    if (choice == null || !context.mounted) return;
+    if (choice == 'none') return _drop(ws, tag, null);
+    final group = choice == 'new' ? await _askGroupName(context) : choice.substring(2);
+    if (group == null || group.trim().isEmpty) return;
+    _drop(ws, tag, group.trim());
+  }
+
+  Future<void> _groupMenu(BuildContext context, Workspace ws, TagGroup g, Offset at) async {
+    final groups = ws.project.tagGroups;
+    final i = groups.indexWhere((x) => x.name == g.name);
+    final choice = await menuAt(context, at, [
+      optionItem('rename', 'Rename…', icon: Icons.edit_outlined),
+      if (i > 0) optionItem('up', 'Move up', icon: Icons.arrow_upward_rounded),
+      if (i < groups.length - 1) optionItem('down', 'Move down', icon: Icons.arrow_downward_rounded),
+      const PopupMenuDivider(),
+      optionItem('remove', 'Remove the group', description: 'Its tags stay, in no group', icon: Icons.delete_outline_rounded),
+    ]);
+    if (choice == null || !context.mounted) return;
+    switch (choice) {
+      case 'rename':
+        final to = await _askGroupName(context, initial: g.name);
+        if (to == null || to.trim().isEmpty || to.trim() == g.name) return;
+        ws.mutate(label: 'Rename tag group', (p) => p.updateTagGroup(g.name, to: to));
+      case 'up' || 'down':
+        ws.mutate(label: 'Move tag group', (p) => p.updateTagGroup(g.name, index: i + (choice == 'up' ? -1 : 1)));
+      case 'remove':
+        ws.mutate(label: 'Remove tag group', (p) => p.removeTagGroup(g.name));
+    }
+  }
+
+  Widget _chip(Workspace ws, String tag, int count, String? selected) {
+    final chip = TagChip(tag: tag, count: count, color: tagColor(ws.project, tag), onTap: () => ws.showTag(tag));
+    return Draggable<String>(
+      data: tag,
+      onDragStarted: () => setState(() => _dragging = true),
+      onDragEnd: (_) => setState(() => _dragging = false),
+      feedback: Material(type: MaterialType.transparency, child: chip),
+      childWhenDragging: Opacity(opacity: 0.3, child: chip),
+      child: Builder(
+        builder: (chipContext) => GestureDetector(
+          onSecondaryTapUp: (d) => _tagMenu(chipContext, ws, tag, d.globalPosition),
+          child: Opacity(opacity: selected == null || selected == tag ? 1 : 0.55, child: chip),
+        ),
+      ),
+    );
+  }
+
+  /// A group's section (or, with [group] null, the tags in none): its
+  /// heading and its tags, a drop target for tags dragged from elsewhere.
+  Widget _section(Workspace ws, Map<String, int> counts, String? selected, TagGroup? group, List<String> tags) {
+    final scheme = Theme.of(context).colorScheme;
+    final folded = group != null && _folded.contains(group.name);
+    return DragTarget<String>(
+      onWillAcceptWithDetails: (d) => ws.project.tagGroupOf(d.data)?.name != group?.name,
+      onAcceptWithDetails: (d) => _drop(ws, d.data, group?.name),
+      builder: (context, candidates, _) {
+        final hovered = candidates.isNotEmpty;
+        return AnimatedContainer(
+          duration: const Duration(milliseconds: 120),
+          margin: const EdgeInsets.only(bottom: 8),
+          padding: const EdgeInsets.fromLTRB(4, 2, 4, 6),
+          decoration: BoxDecoration(
+            color: hovered ? scheme.primary.withValues(alpha: 0.10) : null,
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: hovered ? scheme.primary : (_dragging ? scheme.outlineVariant : Colors.transparent)),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Builder(
+                builder: (header) => InkWell(
+                  borderRadius: BorderRadius.circular(6),
+                  onTap: group == null ? null : () => setState(() => folded ? _folded.remove(group.name) : _folded.add(group.name)),
+                  onSecondaryTapUp: group == null ? null : (d) => _groupMenu(header, ws, group, d.globalPosition),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 4),
+                    child: Row(
+                      children: [
+                        Icon(
+                          group == null
+                              ? Icons.sell_outlined
+                              : (folded ? Icons.chevron_right_rounded : Icons.expand_more_rounded),
+                          size: 17,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                        const SizedBox(width: 4),
+                        Flexible(
+                          child: Text(
+                            group?.name ?? 'Other tags',
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: scheme.onSurfaceVariant),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Text('${tags.length}', style: TextStyle(fontSize: 11.5, color: scheme.outline)),
+                        const Spacer(),
+                        if (group != null)
+                          Builder(
+                            builder: (button) => IconButton(
+                              tooltip: 'Rename, move or remove the group',
+                              visualDensity: VisualDensity.compact,
+                              iconSize: 16,
+                              icon: const Icon(Icons.more_horiz_rounded),
+                              onPressed: () {
+                                final box = button.findRenderObject()! as RenderBox;
+                                _groupMenu(button, ws, group, box.localToGlobal(box.size.bottomLeft(Offset.zero)));
+                              },
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+              if (!folded)
+                tags.isEmpty
+                    ? Padding(
+                        padding: const EdgeInsets.fromLTRB(4, 2, 4, 4),
+                        child: Text(
+                          group == null ? 'Drop a tag here to take it out of its group.' : 'Drag tags here.',
+                          style: TextStyle(fontSize: 12, color: scheme.outline),
+                        ),
+                      )
+                    : Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: [for (final t in tags) _chip(ws, t, counts[t]!, selected)],
+                      ),
+            ],
+          ),
+        );
+      },
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -703,29 +878,44 @@ class TagList extends StatelessWidget {
         ? const <Artifact>[]
         : (ws.project.artifacts.where((a) => a.tags.contains(selected)).toList()
             ..sort((a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase())));
+    final groups = ws.project.tagGroups;
+    final rest = [for (final t in counts.keys) if (ws.project.tagGroupOf(t) == null) t];
 
     return ListView(
-      padding: const EdgeInsets.fromLTRB(10, 10, 10, 24),
+      padding: const EdgeInsets.fromLTRB(10, 6, 10, 24),
       children: [
-        Wrap(
-          spacing: 6,
-          runSpacing: 6,
+        Row(
           children: [
-            for (final e in counts.entries)
-              GestureDetector(
-                onSecondaryTapUp: (d) => _tagMenu(context, ws, e.key, d.globalPosition),
-                child: Opacity(
-                  opacity: selected == null || selected == e.key ? 1 : 0.55,
-                  child: TagChip(
-                    tag: e.key,
-                    count: e.value,
-                    color: tagColor(ws.project, e.key),
-                    onTap: () => ws.showTag(e.key),
-                  ),
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.only(left: 4),
+                child: Text(
+                  'TAGS',
+                  style: TextStyle(fontSize: 11.5, letterSpacing: 0.6, fontWeight: FontWeight.w600, color: scheme.onSurfaceVariant),
                 ),
               ),
+            ),
+            TextButton.icon(
+              onPressed: () async {
+                final name = await _askGroupName(context);
+                if (name == null || name.trim().isEmpty) return;
+                ws.mutate(label: 'New tag group', (p) => p.groupTags(name, const []));
+              },
+              icon: const Icon(Icons.create_new_folder_outlined, size: 17),
+              label: const Text('New group'),
+            ),
           ],
         ),
+        if (groups.isEmpty)
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [for (final e in counts.entries) _chip(ws, e.key, e.value, selected)],
+          )
+        else ...[
+          for (final g in groups) _section(ws, counts, selected, g, [for (final t in g.tags) if (counts.containsKey(t)) t]),
+          _section(ws, counts, selected, null, rest),
+        ],
         if (selected != null) ...[
           const SizedBox(height: 14),
           Row(
@@ -737,7 +927,7 @@ class TagList extends StatelessWidget {
                 ),
               ),
               IconButton(
-                tooltip: 'Colour, description, rename…',
+                tooltip: 'Colour, description, rename, group…',
                 visualDensity: VisualDensity.compact,
                 icon: const Icon(Icons.more_horiz_rounded, size: 18),
                 onPressed: () {
@@ -783,7 +973,9 @@ class TagList extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.only(top: 14),
             child: Text(
-              'Pick a tag to see what carries it. Hover one to read what it means; right-click it to describe it, change its colour or rename it. In search (Ctrl+K), type #tag to filter.',
+              groups.isEmpty
+                  ? 'Pick a tag to see what carries it. Hover one to read what it means; right-click it to describe it, change its colour, rename it or put it in a group. New group arranges tags under headings (by theme, area…). In search (Ctrl+K), type #tag to filter.'
+                  : 'Pick a tag to see what carries it. Drag a tag onto a group to move it there; right-click it to describe it, change its colour or rename it. Click a group to fold it. In search (Ctrl+K), type #tag to filter.',
               style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 12.5),
             ),
           ),
@@ -831,6 +1023,7 @@ class TagList extends StatelessWidget {
           const PopupMenuItem(value: 'reset', height: 34, child: Text('Default colour')),
         const PopupMenuItem(value: 'describe', height: 34, child: Text('Description…')),
         const PopupMenuItem(value: 'rename', height: 34, child: Text('Rename or merge…')),
+        const PopupMenuItem(value: 'group', height: 34, child: Text('Move to group…')),
       ],
     );
     if (choice == null || !context.mounted) return;
@@ -848,6 +1041,8 @@ class TagList extends StatelessWidget {
       );
       if (text == null) return;
       ws.mutate(label: 'Tag description', (p) => p.setTagDescription(tag, text));
+    } else if (choice == 'group') {
+      await _moveToGroup(context, ws, tag, at);
     } else if (choice == 'rename') {
       final to = await promptText(
         context,

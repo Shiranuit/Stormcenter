@@ -154,6 +154,33 @@ void main() {
       expect(project.tagColors, isEmpty);
       expect(project.problems.single.path, file.path);
     });
+
+    test('tags are arranged in groups, kept through renames, undone, read back', () {
+      project.createArtifact(title: 'Parry', tags: ['combat', 'stamina']);
+      project.createArtifact(title: 'Forest', tags: ['forest']);
+      project.groupTags('Play', ['combat', '#stamina']);
+      project.groupTags('World', ['forest', 'stamina']);
+      List<String> groups() => [for (final g in project.tagGroups) '${g.name}: ${g.tags.join(' ')}'];
+      expect(groups(), ['Play: combat', 'World: forest stamina'], reason: 'a tag is in one group');
+      expect(project.tagGroupOf('stamina')?.name, 'World');
+
+      project.renameTag('combat', 'fighting');
+      expect(groups().first, 'Play: fighting');
+      project.renameTag('fighting', 'forest');
+      expect(groups(), ['Play: ', 'World: forest stamina'], reason: 'merged: the target keeps its group');
+
+      project.updateTagGroup('World', to: 'Places', index: 0);
+      expect(project.tagGroups.map((g) => g.name), ['Places', 'Play']);
+      expect(() => project.updateTagGroup('Play', to: 'Places'), throwsA(isA<ProjectException>()));
+      project.ungroupTags(['stamina']);
+      expect(project.tagGroupOf('stamina'), isNull);
+      project.transaction('Remove group', () => project.removeTagGroup('Play'));
+      expect(groups(), ['Places: forest']);
+
+      expect(Project.open(project.root).tagGroups.map((g) => '${g.name}: ${g.tags.join(' ')}'), ['Places: forest']);
+      project.undo();
+      expect(project.tagGroups.map((g) => g.name), ['Places', 'Play']);
+    });
   });
 
   group('questions', () {

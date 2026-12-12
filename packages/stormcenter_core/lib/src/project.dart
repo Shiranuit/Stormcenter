@@ -798,14 +798,23 @@ class Project {
 
   // ------------------------------------------------------------------ tags
 
-  /// Tag colours and descriptions, `{"version": 1, "colors": {"combat":
-  /// "#d9534f"}, "descriptions": {"combat": "Fights and weapons"}}`. Tags
+  /// Tag colours, descriptions and groups, `{"version": 1, "colors":
+  /// {"combat": "#d9534f"}, "descriptions": {"combat": "Fights and
+  /// weapons"}, "groups": [{"name": "Play", "tags": ["combat"]}]}`. Tags
   /// without a colour get one derived from their name by the app.
   static const tagsFile = 'tags.json';
 
   Map<String, String> _tagColors = {};
   Map<String, String> _tagDescriptions = {};
+  List<TagGroup> _tagGroups = const [];
   DateTime? _tagsStamp;
+
+  /// The groups tags are listed under, in order: headings only, which
+  /// change nothing about the tags. A tag is in one group at most.
+  List<TagGroup> get tagGroups => List.unmodifiable(_tagGroups);
+
+  /// The group [tag] is listed under, if any.
+  TagGroup? tagGroupOf(String tag) => _tagGroups.where((g) => g.tags.contains(tag)).firstOrNull;
 
   /// Colours chosen for tags, as `#rrggbb`.
   Map<String, String> get tagColors => Map.unmodifiable(_tagColors);
@@ -823,6 +832,7 @@ class Project {
     _tagsStamp = stamp;
     var colors = <String, String>{};
     var descriptions = <String, String>{};
+    var groups = <TagGroup>[];
     if (stamp != null) {
       try {
         final json = jsonDecode(file.readAsStringSync()) as Map;
@@ -835,15 +845,86 @@ class Project {
           for (final e in (json['descriptions'] as Map? ?? {}).entries)
             if (e.value is String && (e.value as String).trim().isNotEmpty) '${e.key}': (e.value as String).trim(),
         };
+        groups = _cleanGroups([
+          for (final g in (json['groups'] as List? ?? const []).whereType<Map>())
+            if (g['name'] is String)
+              TagGroup(g['name'] as String, [for (final t in (g['tags'] as List? ?? const [])) if (t is String) t]),
+        ]);
       } catch (e) {
         // Malformed JSON, or JSON of the wrong shape: keep the defaults.
         problems.add(Problem(file.path, 'Unreadable tag colours: $e'));
       }
     }
-    final changed = !_sameMap(colors, _tagColors) || !_sameMap(descriptions, _tagDescriptions);
+    final changed =
+        !_sameMap(colors, _tagColors) || !_sameMap(descriptions, _tagDescriptions) || !_sameGroups(groups, _tagGroups);
     _tagColors = colors;
     _tagDescriptions = descriptions;
+    _tagGroups = groups;
     return changed;
+  }
+
+  static bool _sameGroups(List<TagGroup> a, List<TagGroup> b) =>
+      a.length == b.length &&
+      [for (var i = 0; i < a.length; i++) a[i].name == b[i].name && a[i].tags.join('\n') == b[i].tags.join('\n')]
+          .every((x) => x);
+
+  /// [groups] with trimmed, distinct names and each tag (normalised) in
+  /// the first group that lists it only.
+  static List<TagGroup> _cleanGroups(List<TagGroup> groups) {
+    final names = <String>{};
+    final seen = <String>{};
+    return [
+      for (final g in groups)
+        if (g.name.trim().isNotEmpty && names.add(g.name.trim()))
+          TagGroup(g.name.trim(), [
+            for (final t in g.tags.map(normalizeTag))
+              if (t.isNotEmpty && seen.add(t)) t,
+          ]),
+    ];
+  }
+
+  /// Puts [tags] in group [group] (made, last, if new), after the tags it
+  /// already lists; each leaves the group it was in. With no tags, only
+  /// makes the group.
+  void groupTags(String group, List<String> tags) {
+    final name = group.trim();
+    if (name.isEmpty) throw ProjectException('A group needs a name');
+    final moved = [for (final t in tags.map(normalizeTag)) if (t.isNotEmpty) t];
+    final next = [
+      for (final g in _tagGroups) TagGroup(g.name, [for (final t in g.tags) if (!moved.contains(t)) t]),
+    ];
+    final i = next.indexWhere((g) => g.name == name);
+    if (i < 0) {
+      next.add(TagGroup(name, moved));
+    } else {
+      next[i] = TagGroup(name, [...next[i].tags, ...moved]);
+    }
+    _saveTags(groups: next);
+  }
+
+  /// Takes [tags] out of their groups: they are listed with the others.
+  void ungroupTags(List<String> tags) {
+    final out = tags.map(normalizeTag).toSet();
+    _saveTags(groups: [for (final g in _tagGroups) TagGroup(g.name, [for (final t in g.tags) if (!out.contains(t)) t])]);
+  }
+
+  /// Renames group [from] to [to], and moves it to [index] in the order
+  /// when given.
+  void updateTagGroup(String from, {String? to, int? index}) {
+    final i = _tagGroups.indexWhere((g) => g.name == from);
+    if (i < 0) throw ProjectException('There is no tag group "$from": ${_tagGroups.map((g) => g.name).join(', ')}');
+    final name = to?.trim() ?? from;
+    if (name.isEmpty) throw ProjectException('A group needs a name');
+    if (name != from && _tagGroups.any((g) => g.name == name)) throw ProjectException('There is already a group "$name"');
+    final next = [..._tagGroups]..removeAt(i);
+    next.insert((index ?? i).clamp(0, next.length), TagGroup(name, _tagGroups[i].tags));
+    _saveTags(groups: next);
+  }
+
+  /// Removes group [name]; its tags stay, listed with the others.
+  void removeTagGroup(String name) {
+    if (!_tagGroups.any((g) => g.name == name)) throw ProjectException('There is no tag group "$name"');
+    _saveTags(groups: [for (final g in _tagGroups) if (g.name != name) g]);
   }
 
   static final _hexColor = RegExp(r'^#[0-9a-fA-F]{6}$');
@@ -878,7 +959,7 @@ class Project {
     }
     final next = Map.of(_tagColors);
     color == null ? next.remove(tag) : next[tag] = color.toLowerCase();
-    _saveTags(next, _tagDescriptions);
+    _saveTags(colors: next);
   }
 
   /// Sets what [tag] means, or removes its description with null or ''.
@@ -886,7 +967,7 @@ class Project {
     final next = Map.of(_tagDescriptions);
     final text = description?.trim() ?? '';
     text.isEmpty ? next.remove(tag) : next[tag] = text;
-    _saveTags(_tagColors, next);
+    _saveTags(descriptions: next);
   }
 
   /// Renames [from] to [to] on every artifact (merging with [to] if it is
@@ -906,13 +987,23 @@ class Project {
     }
     final color = _tagColors[from];
     final description = _tagDescriptions[from];
-    if (color != null || description != null) {
+    final grouped = tagGroupOf(from) != null;
+    if (color != null || description != null || grouped) {
+      // Its group goes to the new name, unless that one has its own.
+      final targetGrouped = tagGroupOf(target) != null;
       _saveTags(
-        {...Map.of(_tagColors)..remove(from), if (color != null && !_tagColors.containsKey(target)) target: color},
-        {
+        colors: {...Map.of(_tagColors)..remove(from), if (color != null && !_tagColors.containsKey(target)) target: color},
+        descriptions: {
           ...Map.of(_tagDescriptions)..remove(from),
           if (description != null && !_tagDescriptions.containsKey(target)) target: description,
         },
+        groups: [
+          for (final g in _tagGroups)
+            TagGroup(g.name, [
+              for (final t in g.tags)
+                if (t != from) t else if (!targetGrouped) target,
+            ]),
+        ],
       );
     }
     for (final k in artifacts.where((x) => x.kind == ArtifactKind.kanban).toList()) {
@@ -931,7 +1022,10 @@ class Project {
     return changed;
   }
 
-  void _saveTags(Map<String, String> colors, Map<String, String> descriptions) {
+  void _saveTags({Map<String, String>? colors, Map<String, String>? descriptions, List<TagGroup>? groups}) {
+    colors ??= _tagColors;
+    descriptions ??= _tagDescriptions;
+    groups = _cleanGroups(groups ?? _tagGroups);
     Map<String, String> sorted(Map<String, String> m) => {for (final k in m.keys.toList()..sort()) k: m[k]!};
     _journalled(
       p.join(root, tagsFile),
@@ -939,10 +1033,12 @@ class Project {
         'version': 1,
         'colors': sorted(colors),
         if (descriptions.isNotEmpty) 'descriptions': sorted(descriptions),
+        if (groups.isNotEmpty) 'groups': [for (final g in groups) {'name': g.name, 'tags': g.tags}],
       }),
     );
     _tagColors = colors;
     _tagDescriptions = descriptions;
+    _tagGroups = groups;
     _tagsStamp = File(p.join(root, tagsFile)).lastModifiedSync();
   }
 
@@ -5460,4 +5556,12 @@ double? _size(Object? value, double min, double max, String what) {
   if (value == null) return null;
   if (value is! num || value < min || value > max) throw ProjectException('$what is a number from $min to $max');
   return value.toDouble();
+}
+
+/// A heading tags are listed under ([Project.tagGroups]): [name] and its
+/// [tags] in order. It only organises the list.
+class TagGroup {
+  const TagGroup(this.name, this.tags);
+  final String name;
+  final List<String> tags;
 }
