@@ -243,6 +243,53 @@ void main() {
     await drain(tester);
   });
 
+  testWidgets('a template field is cleared, and Ctrl+Z brings it back', variant: _linux, (tester) async {
+    project.defineField(
+      const FieldDef(
+        key: 'priority',
+        kind: FieldKind.choice,
+        options: [FieldOption('now', label: 'Now'), FieldOption('later', label: 'Later')],
+      ),
+    );
+    project.defineTemplate(
+      const DocTemplate(key: 'idea-t', name: 'Idea sheet', type: ProjectSchema.idea, fields: {'priority': 'now'}),
+    );
+    await pumpApp(tester);
+    ws.openTemplate('idea-t');
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Clear').last);
+    await tester.pumpAndSettle();
+    expect(project.requireTemplate('idea-t').fields, isEmpty);
+
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyZ);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pumpAndSettle();
+    expect(project.requireTemplate('idea-t').fields, {'priority': 'now'});
+    expect(find.text('Now'), findsOneWidget);
+
+    // A value picked from its menu: the menu takes the focus, and gives it
+    // back above the page's shortcuts; Ctrl+Z must still undo.
+    await tester.tap(find.text('Now'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Later').last);
+    await tester.pumpAndSettle();
+    expect(project.requireTemplate('idea-t').fields, {'priority': 'later'});
+    // The focus given back to the page as a whole, above the screen.
+    final scope = FocusScope.of(tester.element(find.byType(WorkspaceScreen)));
+    scope.requestFocus();
+    await tester.pump();
+    scope.focusedChild?.unfocus(disposition: UnfocusDisposition.scope);
+    await tester.pump();
+    expect(FocusManager.instance.primaryFocus, scope);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyZ);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pumpAndSettle();
+    expect(project.requireTemplate('idea-t').fields, {'priority': 'now'});
+    await drain(tester);
+  });
+
   testWidgets('creating a relation from the header', variant: _linux, (tester) async {
     final a = project.createArtifact(title: 'Dragons');
     project.createArtifact(title: 'Caves', body: 'Where dragons sleep.\n');

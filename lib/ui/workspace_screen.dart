@@ -28,6 +28,39 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
   int _commentRequest = 0;
   int _panelRequest = 0;
 
+  /// The node of the screen's own key handler (undo and redo).
+  final _keys = FocusNode(debugLabel: 'Workspace keys', skipTraversal: true);
+
+  @override
+  void initState() {
+    super.initState();
+    HardwareKeyboard.instance.addHandler(_keysOutside);
+  }
+
+  @override
+  void dispose() {
+    HardwareKeyboard.instance.removeHandler(_keysOutside);
+    _keys.dispose();
+    super.dispose();
+  }
+
+  /// Ctrl+Z and Ctrl+Y while the focus sits outside the screen, where its
+  /// key handler doesn't hear them: the page as a whole once a menu or a
+  /// dialog gave the focus back, or nothing at all. Not while a menu or a
+  /// dialog is open, nor in a text field.
+  bool _keysOutside(KeyEvent event) {
+    if (event is! KeyDownEvent || !HardwareKeyboard.instance.isControlPressed || !mounted) return false;
+    final z = event.logicalKey == LogicalKeyboardKey.keyZ, y = event.logicalKey == LogicalKeyboardKey.keyY;
+    if (!z && !y) return false;
+    final focus = FocusManager.instance.primaryFocus;
+    if (focus != null && (focus == _keys || focus.ancestors.contains(_keys))) return false;
+    if (focus?.context?.widget is EditableText) return false;
+    if (!(ModalRoute.of(context)?.isCurrent ?? true)) return false;
+    final ws = WorkspaceScope.read(context);
+    z && !HardwareKeyboard.instance.isShiftPressed ? ws.undo() : ws.redo();
+    return true;
+  }
+
   @override
   Widget build(BuildContext context) {
     final ws = WorkspaceScope.of(context);
@@ -45,6 +78,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
     final panel = _panel.clamp(240.0, width * 0.35);
 
     return Focus(
+      focusNode: _keys,
       // Ctrl+Z inside a text field undoes the typing, not the project.
       onKeyEvent: (node, event) {
         if (event is! KeyDownEvent ||
