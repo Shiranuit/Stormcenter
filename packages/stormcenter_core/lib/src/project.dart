@@ -656,6 +656,13 @@ class Project {
         );
       }
     }
+    // A required field starts with a value: documents get it, and it is
+    // never empty after.
+    for (final f in t.fields) {
+      if (f.required && f.key != DocTemplate.status && _blank(t.values[f.key])) {
+        throw ProjectException('${f.name} is required, so it needs a starting value (values)');
+      }
+    }
     final rules = <String, FieldRule>{};
     for (final r in t.rules) {
       final f = t.field(r.field);
@@ -680,6 +687,19 @@ class Project {
           final strays = r.when.where((v) => status.option(v) == null);
           if (strays.isNotEmpty) {
             throw ProjectException('${t.title} has no status ${strays.map((v) => '"$v"').join(', ')}: ${status.options.map((o) => o.value).join(', ')}');
+          }
+          if (r.values.isNotEmpty) {
+            if (!f.isChoice && f.kind != FieldKind.checkbox) {
+              throw ProjectException('Only a choice or a checkbox can be needed at given values; ${f.name} is ${f.kind.name}');
+            }
+            final wrong = f.kind == FieldKind.checkbox
+                ? r.values.where((v) => v != 'true' && v != 'false')
+                : f.open
+                ? const <String>[]
+                : r.values.where((v) => f.option(v) == null);
+            if (wrong.isNotEmpty) {
+              throw ProjectException('${f.name} has no value ${wrong.map((v) => '"$v"').join(', ')}${f.isChoice ? ': ${f.options.map((o) => o.value).join(', ')}' : ''}');
+            }
           }
       }
       rules['${r.kind.name} ${r.field}'] = r;
@@ -872,16 +892,25 @@ class Project {
   /// Throws when a document of [type] in [status], with [values], lacks a
   /// field that status needs (a [RuleKind.needed] rule). Only fields in
   /// [only] are looked at when given (those just cleared).
+  static bool _blank(Object? v) => v == null || (v is String && v.trim().isEmpty) || (v is List && v.isEmpty);
+
   void _checkNeeded(String? type, String? status, Map<String, Object?> values, {Iterable<String>? only}) {
     if (type == null || status == null) return;
     bool empty(Object? v) => v == null || (v is String && v.trim().isEmpty) || (v is List && v.isEmpty);
     for (final f in _schema.fieldsFor(type)) {
       if (only != null && !only.contains(f.key)) continue;
-      if (!f.requiredIn.contains(status) || !empty(values[f.key])) continue;
+      if (!f.requiredIn.contains(status)) continue;
       final def = _schema.type(type);
-      throw ProjectException(
-        '${f.name} needs a value for ${def?.name.toLowerCase() ?? type} to be ${def?.status(status)?.name.toLowerCase() ?? status}',
-      );
+      final where = 'for ${def?.name.toLowerCase() ?? type} to be ${def?.status(status)?.name.toLowerCase() ?? status}';
+      final v = values[f.key];
+      if (empty(v)) throw ProjectException('${f.name} needs a value $where');
+      if (f.neededValues.isEmpty) continue;
+      final held = v is List ? v.map((x) => '$x') : ['$v'];
+      if (!held.any(f.neededValues.contains)) {
+        throw ProjectException(
+          '${f.name} must be ${f.neededValues.map((x) => f.option(x)?.name ?? x).join(' or ')} $where, not ${held.map((x) => f.option(x)?.name ?? x).join(', ')}',
+        );
+      }
     }
   }
 
@@ -1006,6 +1035,15 @@ class Project {
       }
     }
     if (ownFields.isNotEmpty && a.kind != ArtifactKind.document) throw ProjectException('Only documents have fields');
+    // A required field is never empty: a new template gives its starting
+    // value where the document has none, and it can't be cleared.
+    if (template(newType) case final t?) {
+      for (final f in t.fields.where((f) => f.required && f.key != DocTemplate.status)) {
+        final given = values.containsKey(f.key);
+        if (given && _blank(values[f.key])) throw ProjectException('${f.name} is required on ${t.title}: it can change, not be cleared');
+        if (!given && _blank(a.fields[f.key]) && t.values[f.key] != null) values = {...values, f.key: t.values[f.key]};
+      }
+    }
     for (final e in values.entries) {
       if (dropped.contains(e.key) && e.value != null) throw ProjectException('"${e.key}" is removed from "${a.title}"');
       if (s.check(e.key, e.value, newType, own: own, exists: (x) => artifact(x) != null) case final why?) {
@@ -1045,7 +1083,7 @@ class Project {
     if (changedStatus || newType != a.type) {
       _checkNeeded(newType, newStatus, after);
     } else {
-      _checkNeeded(newType, newStatus, after, only: [for (final e in values.entries) if (e.value == null) e.key]);
+      _checkNeeded(newType, newStatus, after, only: values.keys);
     }
     a
       ..type = newType
@@ -2271,6 +2309,13 @@ class Project {
     }
     final t = kind == ArtifactKind.document && !blank ? this.template(type) : null;
     if (type != null && kind != ArtifactKind.document) throw ProjectException('Only documents have a template');
+    // A required field starts with its template's value, even blank.
+    final rt = kind == ArtifactKind.document ? this.template(type) : null;
+    if (rt != null) {
+      for (final f in rt.fields.where((f) => f.required && f.key != DocTemplate.status)) {
+        if (_blank(fields[f.key]) && rt.values[f.key] != null) fields = {...fields, f.key: rt.values[f.key]};
+      }
+    }
     if (t != null) {
       final start = t.values[DocTemplate.status];
       status ??= start is String ? start : null;

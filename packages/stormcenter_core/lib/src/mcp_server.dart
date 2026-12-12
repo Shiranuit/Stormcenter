@@ -507,8 +507,9 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
             'fields': Schema.object(
               description:
                   'By key: {"kind", "label", "description", "options": [{"value", "label", "description", "color", '
-                  '"icon", "strike"}], "open": accept values beyond the options, "on_cards": shown on cards}, '
-                  'or null to remove it. What a field already has stays unless given; a key another template has '
+                  '"icon", "strike"}], "open": accept values beyond the options, "on_cards": shown on cards, '
+                  '"required": never empty (it needs a starting value in values; documents start with it and cannot clear it, '
+                  'so a value with moves changes only by them)}, or null to remove it. What a field already has stays unless given; a key another template has '
                   'comes with the kind and options it has there (the same field).',
             ),
             'values': Schema.object(description: 'Where new documents start, by field key; null clears one.'),
@@ -534,6 +535,10 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
                   'max': Schema.num(),
                   'whole': Schema.bool(description: 'Whole numbers only.'),
                   'when': Schema.list(items: Schema.string(), description: 'needed: the statuses.'),
+                  'is': Schema.list(
+                    items: Schema.string(),
+                    description: 'needed: the values it must hold in those statuses, any of them (a choice or a checkbox: "true"); omit for any value.',
+                  ),
                   'remove': Schema.bool(),
                 },
                 required: ['rule', 'field'],
@@ -2195,7 +2200,7 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
     if (t.fields.isEmpty) b.writeln('None.');
     for (final f in t.fields) {
       b.writeln(
-        '- ${f.key}${f.label == null ? '' : ' (${f.label})'}: ${f.kind.name}${f.onCards ? ', on cards' : ''}${f.open ? ', open' : ''}'
+        '- ${f.key}${f.label == null ? '' : ' (${f.label})'}: ${f.kind.name}${f.required ? ', required' : ''}${f.onCards ? ', on cards' : ''}${f.open ? ', open' : ''}'
         '${t.values.containsKey(f.key) ? ', starts ${_value(t.values[f.key])}' : ''}${f.description == null ? '' : ': ${f.description}'}',
       );
       for (final o in f.options) {
@@ -2214,7 +2219,7 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
         case RuleKind.range:
           b.writeln('- range on ${r.field}: ${r.min ?? 'no lowest'} to ${r.max ?? 'no highest'}${r.whole ? ', whole' : ''}');
         case RuleKind.needed:
-          b.writeln('- needed on ${r.field}: when ${r.when.join(', ')}');
+          b.writeln('- needed on ${r.field}: when ${r.when.join(', ')}${r.values.isEmpty ? '' : ', must be ${r.values.join(' or ')}'}');
       }
     }
     b
@@ -2240,7 +2245,7 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
     return FieldDef.fromJson(k, {
       ...?base?.toJson(),
       'type': kind,
-      for (final p in const ['label', 'description', 'options', 'open'])
+      for (final p in const ['label', 'description', 'options', 'open', 'required'])
         if (spec.containsKey(p)) p: spec[p],
       if (spec.containsKey('on_cards')) 'onCards': spec['on_cards'],
     });

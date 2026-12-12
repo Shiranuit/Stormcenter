@@ -116,6 +116,8 @@ class FieldDef {
     this.max,
     this.whole = false,
     this.requiredIn = const [],
+    this.required = false,
+    this.neededValues = const [],
   });
 
   /// Its name in the frontmatter, lowercase with hyphens.
@@ -152,6 +154,15 @@ class FieldDef {
   /// into one while the field is empty, nor lose its value there.
   final List<String> requiredIn;
 
+  /// A template's field: never empty. The template gives it a starting
+  /// value, documents start with it, and it can't be cleared, so a value
+  /// changes only by its moves.
+  final bool required;
+
+  /// The values the field must hold in [requiredIn] (any of them); empty:
+  /// any value.
+  final List<String> neededValues;
+
   /// The field alone, without rules or the templates that have it: what
   /// a document's field of its own holds.
   FieldDef get bare => FieldDef(
@@ -162,6 +173,19 @@ class FieldDef {
     options: options,
     open: open,
     onCards: onCards,
+  );
+
+  /// The field as a template defines it: [bare], and whether it is
+  /// [required].
+  FieldDef get definition => FieldDef(
+    key: key,
+    kind: kind,
+    label: label,
+    description: description,
+    options: options,
+    open: open,
+    onCards: onCards,
+    required: required,
   );
 
   /// The same field with some parts changed; [clearMin], [clearMax] and
@@ -181,6 +205,8 @@ class FieldDef {
     bool clearMax = false,
     bool? whole,
     List<String>? requiredIn,
+    bool? required,
+    List<String>? neededValues,
   }) => FieldDef(
     key: key,
     kind: kind,
@@ -195,6 +221,8 @@ class FieldDef {
     max: clearMax ? null : max ?? this.max,
     whole: whole ?? this.whole,
     requiredIn: requiredIn ?? this.requiredIn,
+    required: required ?? this.required,
+    neededValues: neededValues ?? this.neededValues,
   );
 
   /// Its rules, in words: moves, range, statuses that need it; empty when
@@ -208,7 +236,8 @@ class FieldDef {
     else if (max != null)
       'at most $max',
     if (whole) 'whole numbers',
-    if (requiredIn.isNotEmpty) 'needed when ${requiredIn.join(', ')}',
+    if (required) 'required',
+    if (requiredIn.isNotEmpty) '${neededValues.isEmpty ? 'needed' : neededValues.join(' or ')} when ${requiredIn.join(', ')}',
   ];
 
   String get name => label ?? _humanize(key);
@@ -251,6 +280,8 @@ class FieldDef {
     max: m['max'] is num ? m['max'] as num : null,
     whole: m['whole'] == true,
     requiredIn: [for (final v in (m['requiredIn'] as List? ?? const [])) '$v'],
+    required: m['required'] == true,
+    neededValues: [for (final v in (m['neededValues'] as List? ?? const [])) '$v'],
   );
 
   Map<String, Object?> toJson() => {
@@ -266,6 +297,8 @@ class FieldDef {
     'max': ?max,
     if (whole) 'whole': true,
     if (requiredIn.isNotEmpty) 'requiredIn': requiredIn,
+    if (required) 'required': true,
+    if (neededValues.isNotEmpty) 'neededValues': neededValues,
   };
 }
 
@@ -337,6 +370,7 @@ class FieldRule {
     this.max,
     this.whole = false,
     this.when = const [],
+    this.values = const [],
   });
 
   final RuleKind kind;
@@ -356,6 +390,10 @@ class FieldRule {
   /// [RuleKind.needed]: the statuses in which the field can't be empty.
   final List<String> when;
 
+  /// [RuleKind.needed]: the values it must hold there, any of them (`is`
+  /// in the file); empty: any value.
+  final List<String> values;
+
   FieldRule copyWith({
     String? field,
     List<Transition>? moves,
@@ -365,6 +403,7 @@ class FieldRule {
     bool clearMax = false,
     bool? whole,
     List<String>? when,
+    List<String>? values,
   }) => FieldRule(
     kind: kind,
     field: field ?? this.field,
@@ -373,10 +412,12 @@ class FieldRule {
     max: clearMax ? null : max ?? this.max,
     whole: whole ?? this.whole,
     when: when ?? this.when,
+    values: values ?? this.values,
   );
 
-  /// What it says, in a few words, for the field named [name].
-  String describe(String name, {String Function(String status)? statusName}) => switch (kind) {
+  /// What it says, in a few words, for the field named [name] ([valueName]
+  /// names its values).
+  String describe(String name, {String Function(String status)? statusName, String Function(String value)? valueName}) => switch (kind) {
     RuleKind.moves => '$name: only the ${moves.length == 1 ? 'move' : '${moves.length} moves'} drawn',
     RuleKind.range => [
       '$name ',
@@ -391,7 +432,7 @@ class FieldRule {
       if (whole) ', whole',
     ].join(),
     RuleKind.needed =>
-      '$name needed when ${when.isEmpty ? '(no status yet)' : when.map(statusName ?? (s) => s).join(', ')}',
+      '$name ${values.isEmpty ? 'needed' : 'must be ${values.map(valueName ?? (v) => v).join(' or ')}'} when ${when.isEmpty ? '(no status yet)' : when.map(statusName ?? (s) => s).join(', ')}',
   };
 
   factory FieldRule.fromJson(Map<String, Object?> m) => FieldRule(
@@ -406,6 +447,7 @@ class FieldRule {
     max: m['max'] is num ? m['max'] as num : null,
     whole: m['whole'] == true,
     when: [for (final v in (m['when'] is List ? m['when'] as List : const [])) '$v'],
+    values: [for (final v in (m['is'] is List ? m['is'] as List : const [])) '$v'],
   );
 
   Map<String, Object?> toJson() => {
@@ -413,7 +455,7 @@ class FieldRule {
     'field': field,
     if (kind == RuleKind.moves) 'moves': [for (final t in moves) t.toJson()],
     if (kind == RuleKind.range) ...{'min': ?min, 'max': ?max, if (whole) 'whole': true},
-    if (kind == RuleKind.needed) 'when': when,
+    if (kind == RuleKind.needed) ...{'when': when, if (values.isNotEmpty) 'is': values},
   };
 }
 

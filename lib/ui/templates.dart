@@ -3,6 +3,7 @@ import 'package:stormcenter_core/stormcenter_core.dart';
 
 import '../state/workspace.dart';
 import 'dialogs.dart';
+import 'field_form.dart';
 import 'fields.dart';
 import 'style.dart';
 import 'toast.dart';
@@ -226,182 +227,31 @@ Future<void> newTemplateFlow(BuildContext context) async {
 /// one: its kind and values come with it.
 Future<void> newFieldFlow(BuildContext context, String key) async {
   final ws = WorkspaceScope.read(context);
-  final made = await showDialog<FieldDef>(
-    context: context,
-    builder: (_) => WorkspaceScope(workspace: ws, child: _NewFieldDialog(template: key)),
-  );
+  final made = await showFieldForm(context, template: key);
   if (made == null) return;
-  saveTemplate(ws, key, 'Add field', (t) => t.copyWith(fields: [...t.fields, made]));
-  if (ws.project.template(key)?.field(made.key) != null) ws.openField(key, made.key);
+  final f = made.field;
+  saveTemplate(
+    ws,
+    key,
+    'Add field',
+    (t) => t.copyWith(
+      fields: [...t.fields, f],
+      values: {...t.values, if (made.value != null) f.key: made.value},
+      rules: [...t.rules, ?made.range],
+    ),
+  );
 }
 
-/// A field of [a]'s own: its name and kind asked, then added (a choice
-/// with two values, renamed from its menu in the document's properties).
+/// A field of [a]'s own, set up whole in one form, with its value here.
 Future<void> newDocumentFieldFlow(BuildContext context, Artifact a) async {
   final ws = WorkspaceScope.read(context);
-  final made = await showDialog<FieldDef>(
-    context: context,
-    builder: (_) => WorkspaceScope(workspace: ws, child: _NewFieldDialog(document: a)),
-  );
+  final made = await showFieldForm(context, document: a);
   if (made == null) return;
-  ws.mutate(label: 'Add field', (p) => p.setFields(a.id, ownFields: {made.key: made}));
-}
-
-/// A new field's name and kind; the rest is set on its page.
-class _NewFieldDialog extends StatefulWidget {
-  const _NewFieldDialog({this.template, this.document});
-
-  /// The template it is for, or else [document], for a field of its own.
-  final String? template;
-  final Artifact? document;
-
-  @override
-  State<_NewFieldDialog> createState() => _NewFieldDialogState();
-}
-
-class _NewFieldDialogState extends State<_NewFieldDialog> {
-  final _name = TextEditingController();
-  var _kind = FieldKind.choice;
-
-  @override
-  void dispose() {
-    _name.dispose();
-    super.dispose();
-  }
-
-  static String keyOf(String name) =>
-      name.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), '-').replaceAll(RegExp(r'^[-0-9]+|-+$'), '');
-
-  static const _about = {
-    FieldKind.text: 'A line of text: an owner, a note',
-    FieldKind.number: 'A number: an estimate, a cost',
-    FieldKind.date: 'A day: a deadline',
-    FieldKind.choice: 'One value from a list: a priority, a stage',
-    FieldKind.choices: 'Several values from a list: platforms',
-    FieldKind.checkbox: 'Yes or no',
-    FieldKind.link: 'Another document: a milestone, a parent',
-  };
-
-  static IconData _icon(FieldKind k) => switch (k) {
-    FieldKind.choice => Icons.arrow_drop_down_circle_outlined,
-    FieldKind.choices => Icons.checklist_rounded,
-    FieldKind.number => Icons.tag_rounded,
-    FieldKind.date => Icons.event_outlined,
-    FieldKind.checkbox => Icons.check_box_outlined,
-    FieldKind.link => Icons.link_rounded,
-    FieldKind.text => Icons.short_text_rounded,
-  };
-
-  /// Why the name can't be used, if it can't.
-  String? _problem(Project project, String key) {
-    if (key.isEmpty) return null;
-    final doc = widget.document;
-    if (project.template(widget.template ?? doc?.type)?.field(key) != null) {
-      return doc == null ? 'It already has a field "$key"' : 'Its template has a field "$key"';
-    }
-    if (doc != null && doc.ownFields.any((f) => f.key == key)) return 'It already has a field "$key"';
-    if (doc != null && key == DocTemplate.status) return 'A status is a template\'s: pick another name';
-    if (ProjectSchema.reserved.contains(key) && key != DocTemplate.status) return '"$key" is taken by the document itself';
-    if (key == DocTemplate.status) return 'Name the status field "Status" from an existing one, or pick another name';
-    return null;
-  }
-
-  void _submit() {
-    final project = WorkspaceScope.read(context).project;
-    final name = _name.text.trim();
-    final key = keyOf(name);
-    if (key.isEmpty || _problem(project, key) != null) return;
-    // The same key elsewhere is the same field: it comes as it is there.
-    if (project.schema.fields[key] case final shared?) {
-      Navigator.pop(context, FieldDef(key: key, kind: shared.kind, label: shared.label ?? name, description: shared.description, options: shared.options, open: shared.open, onCards: shared.onCards));
-      return;
-    }
-    final list = _kind == FieldKind.choice || _kind == FieldKind.choices;
-    Navigator.pop(
-      context,
-      FieldDef(
-        key: key,
-        kind: _kind,
-        label: name,
-        onCards: true,
-        // Two values to start from, renamed on its page.
-        options: list
-            ? [
-                FieldOption('option-1', label: 'Option 1', color: colorHex(tagPalette[0])),
-                FieldOption('option-2', label: 'Option 2', color: colorHex(tagPalette[5 % tagPalette.length])),
-              ]
-            : const [],
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final ws = WorkspaceScope.of(context);
-    final scheme = Theme.of(context).colorScheme;
-    final key = keyOf(_name.text.trim());
-    final problem = _problem(ws.project, key);
-    final shared = problem == null ? ws.project.schema.fields[key] : null;
-    final t = ws.project.template(widget.template);
-    final doc = widget.document;
-    return AlertDialog(
-      title: Text(doc == null ? 'New field for ${t?.title ?? widget.template}' : 'New field for "${doc.title}"'),
-      content: SizedBox(
-        width: 440,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            TextField(
-              controller: _name,
-              autofocus: true,
-              onChanged: (_) => setState(() {}),
-              onSubmitted: (_) => _submit(),
-              decoration: InputDecoration(labelText: 'Name', hintText: 'e.g. Priority', errorText: problem),
-            ),
-            const SizedBox(height: 14),
-            if (shared != null)
-              Text(
-                '${shared.name} is a field of ${shared.types.isEmpty ? 'other documents' : shared.types.map((k) => ws.project.schema.type(k)?.name ?? k).join(', ')} already '
-                '(${fieldKindLabel(shared.kind).toLowerCase()}): it comes with its values, the same field everywhere.',
-                style: const TextStyle(fontSize: 13),
-              )
-            else ...[
-              Text('Kind', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: scheme.onSurfaceVariant)),
-              const SizedBox(height: 4),
-              Wrap(
-                spacing: 6,
-                runSpacing: 6,
-                children: [
-                  for (final k in FieldKind.values)
-                    ChoiceChip(
-                      avatar: Icon(_icon(k), size: 16),
-                      label: Text(fieldKindLabel(k)),
-                      selected: _kind == k,
-                      showCheckmark: false,
-                      onSelected: (_) => setState(() => _kind = k),
-                    ),
-                ],
-              ),
-              const SizedBox(height: 6),
-              Text(_about[_kind] ?? '', style: const TextStyle(fontSize: 13)),
-            ],
-            const SizedBox(height: 4),
-            Text(
-              doc == null
-                  ? 'Its values and starting value are set on its page next; rules on it go under the template.'
-                  : 'A field of this document only, beside its template\'s: its values are set from its name in the properties. Rules are a template\'s.',
-              style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
-            ),
-          ],
-        ),
-      ),
-      actions: [
-        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
-        FilledButton(onPressed: key.isEmpty || problem != null ? null : _submit, child: const Text('Add')),
-      ],
-    );
-  }
+  final f = made.field;
+  ws.mutate(
+    label: 'Add field',
+    (p) => p.setFields(a.id, ownFields: {f.key: f}, values: {if (made.value != null) f.key: made.value}),
+  );
 }
 
 /// What a template starts [f] at, in words.

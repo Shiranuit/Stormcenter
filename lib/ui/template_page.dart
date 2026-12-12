@@ -180,7 +180,10 @@ class _TemplatePageState extends State<TemplatePage> {
               ),
             ),
           ),
-          SizedBox(width: 110, child: Text(fieldKindLabel(f.kind), overflow: TextOverflow.ellipsis, style: muted)),
+          SizedBox(
+            width: 110,
+            child: Text('${fieldKindLabel(f.kind)}${f.required ? ' · required' : ''}', overflow: TextOverflow.ellipsis, style: muted),
+          ),
           Expanded(
             child: Align(
               alignment: Alignment.centerLeft,

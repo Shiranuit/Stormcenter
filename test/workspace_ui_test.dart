@@ -375,22 +375,54 @@ void main() {
     await drain(tester);
   });
 
-  testWidgets('a new field asks its name and kind, then opens its page; the same name elsewhere is the same field', variant: _linux, (tester) async {
+  testWidgets('a new field is set up whole in one form: values, range, starting value, required', variant: _linux, (tester) async {
     await pumpApp(tester);
     final context = tester.element(find.byType(WorkspaceScreen));
+    Finder box(String label) => find.descendant(of: find.byType(Dialog), matching: find.widgetWithText(TextField, label));
+
+    // A choice: its values written in the form, one required with a start.
     unawaited(newFieldFlow(context, 'idea'));
     await tester.pumpAndSettle();
-    await tester.enterText(find.descendant(of: find.byType(Dialog), matching: find.byType(TextField)), 'Stage');
+    await tester.enterText(box('Name'), 'Stage');
+    await tester.enterText(box('What it records'), 'How far along it is');
+    await tester.enterText(find.descendant(of: find.byType(Dialog), matching: find.byType(TextField)).at(2), 'Sketch');
+    await tester.enterText(find.descendant(of: find.byType(Dialog), matching: find.byType(TextField)).at(4), 'Built');
+    await tester.pump();
+    await tester.tap(find.byType(Switch).last); // Required
+    await tester.pump();
+    expect(find.text('Required: give it a starting value'), findsOneWidget);
+    await tester.tap(find.descendant(of: find.byType(Dialog), matching: find.text('Empty')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Sketch').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Add'));
+    await tester.pumpAndSettle();
+    final t = project.template('idea')!;
+    final f = t.field('stage')!;
+    expect((f.kind, f.description, f.required), (FieldKind.choice, 'How far along it is', true));
+    expect(f.options.map((o) => o.name).join(', '), 'Sketch, Built');
+    expect(t.values['stage'], 'sketch');
+    expect(find.byType(Dialog), findsNothing, reason: 'no page to finish it on');
+
+    // A number: its range in the same form.
+    unawaited(newFieldFlow(context, 'idea'));
+    await tester.pumpAndSettle();
+    await tester.enterText(box('Name'), 'Cost');
+    await tester.pump();
+    await tester.tap(find.text('Number'));
+    await tester.pumpAndSettle();
+    await tester.enterText(box('Lowest'), '1');
+    await tester.enterText(box('Highest'), '5');
     await tester.pump();
     await tester.tap(find.widgetWithText(FilledButton, 'Add'));
     await tester.pumpAndSettle();
-    final f = project.template('idea')!.field('stage')!;
-    expect((f.kind, f.options.length), (FieldKind.choice, 2));
-    expect(ws.openedField, (template: 'idea', field: 'stage'));
+    final range = project.template('idea')!.rule(RuleKind.range, 'cost')!;
+    expect((range.min, range.max), (1, 5));
 
+    // The same name elsewhere is the same field: its kind and values come.
     unawaited(newFieldFlow(context, 'question'));
     await tester.pumpAndSettle();
-    await tester.enterText(find.descendant(of: find.byType(Dialog), matching: find.byType(TextField)), 'Stage');
+    await tester.enterText(box('Name'), 'Stage');
     await tester.pump();
     expect(find.textContaining('the same field everywhere'), findsOneWidget);
     await tester.tap(find.widgetWithText(FilledButton, 'Add'));
@@ -1121,29 +1153,37 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Status'), findsNothing);
 
-    // A field of its own: name and kind, then its values from its menu.
+    // A field of its own, set up in one form, its value too.
     await tester.tap(find.text('Add a field'));
     await tester.pumpAndSettle();
-    await tester.enterText(inDialog(find.byType(TextField)), 'Mood');
+    final fields = find.descendant(of: find.byType(Dialog), matching: find.byType(TextField));
+    await tester.enterText(fields.first, 'Mood');
+    await tester.enterText(fields.at(2), 'Calm');
+    await tester.enterText(fields.at(4), 'Tense');
+    await tester.enterText(fields.at(5), 'Before a fight');
     await tester.pump();
+    await tester.tap(find.descendant(of: find.byType(Dialog), matching: find.text('Empty')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Tense').last);
+    await tester.pumpAndSettle();
+    expect(find.text('Required: never empty. Documents start with the value above and can\'t clear it, so a value with moves changes only by them.'), findsNothing, reason: 'a template\'s');
     await tester.tap(inDialog(find.text('Add')));
     await tester.pumpAndSettle();
-    expect(project.require(a.id).ownFields.single.key, 'mood');
+    final own = project.require(a.id).ownFields.single;
+    expect((own.key, own.options.map((o) => o.value).join(','), own.options.last.description), ('mood', 'calm,tense', 'Before a fight'));
+    expect(project.require(a.id).fields['mood'], 'tense');
     expect(ws.undoLabel, 'Add field');
+
+    // Edited from its name: the same form.
     await tester.tap(find.text('Mood'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Edit field…'));
     await tester.pumpAndSettle();
-    await tester.enterText(inDialog(find.widgetWithText(TextField, 'Values')), 'Calm\nTense: before a fight');
+    await tester.enterText(fields.at(1), 'How the session felt');
     await tester.tap(inDialog(find.text('Save')));
     await tester.pumpAndSettle();
-    expect(project.require(a.id).ownFields.single.options.map((o) => o.value), ['calm', 'tense']);
-    final mood = find.ancestor(of: find.text('Mood'), matching: find.byType(Row)).first;
-    await tester.tap(find.descendant(of: mood, matching: find.text('Empty')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Tense').last);
-    await tester.pumpAndSettle();
-    expect(project.require(a.id).fields['mood'], 'tense');
+    expect(project.require(a.id).ownFields.single.description, 'How the session felt');
+    expect(project.require(a.id).fields['mood'], 'tense', reason: 'its value kept');
 
     // A template too: the field stays its own.
     await tester.tap(find.text('Plain document'));

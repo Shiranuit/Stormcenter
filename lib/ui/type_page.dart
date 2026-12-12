@@ -8,6 +8,7 @@ import 'dialogs.dart';
 import 'fields.dart';
 import 'filter_editor.dart' show filterPropertyIcon, showPopover;
 import 'style.dart';
+import 'toast.dart';
 
 /// What is selected in the diagram: a status (by value) or a move (by its
 /// index in the type's transitions).
@@ -858,8 +859,14 @@ IconData ruleIcon(RuleKind k) => switch (k) {
 /// What rule [r] of [t] says, in words.
 String ruleText(DocTemplate t, FieldRule r) {
   final f = t.field(r.field);
-  return r.describe(f?.name ?? r.field, statusName: (s) => t.statusField?.option(s)?.name ?? s);
+  return r.describe(
+    f?.name ?? r.field,
+    statusName: (s) => t.statusField?.option(s)?.name ?? s,
+    valueName: (v) => f?.option(v)?.name ?? (v == 'true' ? 'Yes' : v == 'false' ? 'No' : v),
+  );
 }
+
+bool _blankValue(Object? v) => v == null || (v is String && v.trim().isEmpty) || (v is List && v.isEmpty);
 
 /// A new rule of [kind] on field [field] of template [key], opened on its
 /// page.
@@ -1219,6 +1226,30 @@ class _TemplateFieldPageState extends State<TemplateFieldPage> {
           }),
         ),
       ),
+      if (!isStatus)
+        _toggle(
+          context,
+          'Required',
+          'Never empty: documents start with the value above and can\'t clear it, so a value with moves changes only by them',
+          f.required,
+          (v) {
+            if (v && _blankValue(t.values[f.key])) {
+              // A starting value first: a choice's first value, a checkbox's no.
+              final start = f.kind == FieldKind.choice
+                  ? f.options.firstOrNull?.value
+                  : f.kind == FieldKind.checkbox
+                  ? false
+                  : null;
+              if (start == null) {
+                showToast(context, 'Give it a starting value first (Starts as).');
+                return;
+              }
+              _save('Required field', (t) => withField(t, f.copyWith(required: true)).copyWith(values: {...t.values, f.key: start}));
+              return;
+            }
+            _saveField('Edit field', (f) => f.copyWith(required: v));
+          },
+        ),
       const Divider(height: 28),
 
       if (f.isChoice) ...[
@@ -1460,6 +1491,31 @@ class _RulePageState extends State<RulePage> {
                 ),
             ],
           ),
+          if (f.isChoice || f.kind == FieldKind.checkbox) ...[
+            const SizedBox(height: 18),
+            pageSection(
+              context,
+              'AND ONLY AS',
+              'Pick values to ask for one of them there, not just any value (a fixed bug needs its build Built). None picked: any value will do.',
+            ),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (final (value, name) in f.kind == FieldKind.checkbox
+                    ? const [('true', 'Yes'), ('false', 'No')]
+                    : [for (final o in f.options) (o.value, o.name)])
+                  FilterChip(
+                    label: Text(name),
+                    selected: r.values.contains(value),
+                    onSelected: (on) => _save(
+                      'Edit rule',
+                      (r) => r.copyWith(values: on ? [...r.values, value] : [for (final v in r.values) if (v != value) v]),
+                    ),
+                  ),
+              ],
+            ),
+          ],
         ]);
     }
 

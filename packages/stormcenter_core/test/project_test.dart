@@ -2266,6 +2266,57 @@ Intro to places.
     });
   });
 
+  group('required fields and needed values', () {
+    const build = FieldDef(
+      key: 'build',
+      kind: FieldKind.choice,
+      required: true,
+      options: [FieldOption('not-built'), FieldOption('in-progress'), FieldOption('built')],
+    );
+    DocTemplate bug({bool withStart = true, List<FieldRule> rules = const []}) => DocTemplate.ofType(
+      const TypeDef(key: 'bug', statuses: [FieldOption('reported'), FieldOption('fixed')]),
+      key: 'bug',
+      fields: const [build],
+      values: {if (withStart) 'build': 'not-built'},
+      rules: rules,
+    );
+
+    test('a required field needs a starting value; documents start with it, even blank, and cannot clear it', () {
+      expect(() => project.defineTemplate(bug(withStart: false)), throwsA(isA<ProjectException>()));
+      project.defineTemplate(bug(rules: const [
+        FieldRule(kind: RuleKind.moves, field: 'build', moves: [Transition(from: ['not-built'], to: 'in-progress', label: 'Start'), Transition(from: ['in-progress'], to: 'built', label: 'Finish')]),
+      ]));
+      expect(Project.open(project.root).template('bug')!.field('build')!.required, isTrue, reason: 'kept in the file');
+      final a = project.createArtifact(title: 'Falls through', type: 'bug', blank: true);
+      expect(a.fields['build'], 'not-built');
+      expect(() => project.setFields(a.id, values: {'build': null}), throwsA(isA<ProjectException>()));
+      // No way round its moves: it can't be emptied, then set anywhere.
+      project.setFields(a.id, values: {'build': 'built'});
+      expect(() => project.setFields(a.id, values: {'build': 'not-built'}), throwsA(isA<ProjectException>()));
+      expect(() => project.setFields(a.id, values: {'build': null}), throwsA(isA<ProjectException>()));
+      // A document made one of the template gets the starting value.
+      final b = project.createArtifact(title: 'Loose');
+      project.setFields(b.id, type: 'bug');
+      expect(project.require(b.id).fields['build'], 'not-built');
+    });
+
+    test('a needed rule can ask for given values', () {
+      project.defineTemplate(bug(rules: const [FieldRule(kind: RuleKind.needed, field: 'build', when: ['fixed'], values: ['built'])]));
+      final a = project.createArtifact(title: 'Falls through', type: 'bug');
+      expect(
+        () => project.setFields(a.id, status: 'fixed'),
+        throwsA(isA<ProjectException>().having((e) => e.message, 'message', contains('must be Built'))),
+      );
+      project.setFields(a.id, status: 'fixed', values: {'build': 'built'});
+      expect(() => project.setFields(a.id, values: {'build': 'in-progress'}), throwsA(isA<ProjectException>()), reason: 'not while fixed');
+      expect(
+        () => project.defineTemplate(bug(rules: const [FieldRule(kind: RuleKind.needed, field: 'build', when: ['fixed'], values: ['shipped'])])),
+        throwsA(isA<ProjectException>()),
+      );
+      expect(project.template('bug')!.rules.single.describe('Build'), 'Build must be built when fixed');
+    });
+  });
+
   group('templates', () {
     const priority = FieldDef(key: 'priority', kind: FieldKind.choice, options: [FieldOption('P1'), FieldOption('P2')]);
     DocTemplate mechanic({List<String> tags = const ['mechanic'], String body = '## What the player does\n'}) => DocTemplate.ofType(
