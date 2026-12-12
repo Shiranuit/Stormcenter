@@ -648,6 +648,14 @@ class _ArtifactCard extends StatelessWidget {
           interactive: nestedFocused,
           onEscape: nestedFocused ? onExitNested : null,
         );
+      case ArtifactKind.file when isHtmlFile(a.file):
+        body = WebPageView(
+          key: ValueKey('html-${node.id}'),
+          url: fileAddress(p.join(ws.project.root, a.file!)),
+          title: a.title,
+          interactive: nestedFocused,
+          onEscape: nestedFocused ? onExitNested : null,
+        );
       case ArtifactKind.pdf when a.file != null:
         body = PdfThumbnail(path: p.join(ws.project.root, a.file!));
       case ArtifactKind.video when a.file != null:

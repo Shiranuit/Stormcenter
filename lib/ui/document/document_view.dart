@@ -244,6 +244,39 @@ class _DocumentViewState extends State<DocumentView> {
             ),
           ),
         );
+      case ArtifactKind.file when file != null && isHtmlFile(file.path) && file.existsSync():
+        return Padding(
+          padding: const EdgeInsets.only(left: 28, top: 12, bottom: 8),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Icon(Icons.html_rounded, size: 20, color: scheme.onSurfaceVariant),
+                  const SizedBox(width: 8),
+                  Flexible(child: ClippedText(p.basename(file.path), style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant))),
+                  Text('  ·  ${_size(file.lengthSync())}', style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant)),
+                  const Spacer(),
+                  IconButton(
+                    tooltip: 'Open in browser',
+                    visualDensity: VisualDensity.compact,
+                    iconSize: 18,
+                    icon: const Icon(Icons.open_in_new_rounded),
+                    onPressed: () => openInBrowser(fileAddress(file.path)),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 4),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(8),
+                child: SizedBox(
+                  height: 640,
+                  child: WebPageView(key: ValueKey('html-${a.id}'), url: fileAddress(file.path), title: a.title),
+                ),
+              ),
+            ],
+          ),
+        );
       case _:
         final size = file != null && file.existsSync() ? _size(file.lengthSync()) : 'missing';
         return card(
