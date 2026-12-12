@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../state/workspace.dart';
 import 'dialogs.dart';
+import 'field_form.dart';
 import 'style.dart';
 import 'templates.dart' show newDocumentFieldFlow;
 import 'toast.dart';
@@ -496,8 +497,8 @@ class FieldValueEditor extends StatelessWidget {
         final many = f.kind == FieldKind.choices;
         final current = [if (value is List) ...value.map((v) => '$v') else if (value != null) '$value'];
         return PropertyCell(
+          onClear: field.required ? null : () => _set(ws, null),
           child: set ? FieldBadge(field: f, value: value, big: true) : null,
-          onClear: () => _set(ws, null),
           onTapUp: (d) async {
             final choice = await menuAt(context, d.globalPosition, [
               for (final o in f.options)
@@ -524,8 +525,8 @@ class FieldValueEditor extends StatelessWidget {
         );
       case FieldKind.date:
         return PropertyCell(
+          onClear: field.required ? null : () => _set(ws, null),
           child: set ? Text('$value', style: const TextStyle(fontSize: 13)) : null,
-          onClear: () => _set(ws, null),
           onTapUp: (_) async {
             final picked = await showDatePicker(
               context: context,
@@ -541,6 +542,7 @@ class FieldValueEditor extends StatelessWidget {
       case FieldKind.link:
         final target = value is String ? ws.project.artifact(value) : null;
         return PropertyCell(
+          onClear: field.required ? null : () => _set(ws, null),
           child: set
               ? Row(
                   mainAxisSize: MainAxisSize.min,
@@ -556,7 +558,6 @@ class FieldValueEditor extends StatelessWidget {
                   ],
                 )
               : null,
-          onClear: () => _set(ws, null),
           onTapUp: (_) async {
             if (target != null) return ws.open(target.id);
             final picked = await pickArtifact(context, title: f.name, exclude: exclude);
@@ -565,8 +566,8 @@ class FieldValueEditor extends StatelessWidget {
         );
       case FieldKind.text || FieldKind.number:
         return PropertyCell(
+          onClear: field.required ? null : () => _set(ws, null),
           child: set ? Text(fieldText(ws.project, f, value), style: const TextStyle(fontSize: 13)) : null,
-          onClear: () => _set(ws, null),
           onTapUp: (_) async {
             final text = await promptText(
               context,
@@ -629,136 +630,11 @@ Future<void> _ownFieldMenu(BuildContext context, Offset at, Artifact a, FieldDef
   if (!context.mounted) return;
   switch (picked) {
     case 'edit':
-      final changed = await showDialog<FieldDef>(context: context, builder: (_) => _OwnFieldDialog(field: f));
-      if (changed != null) ws.mutate(label: 'Edit field', (p) => p.setFields(a.id, ownFields: {f.key: changed}));
+      final changed = await showFieldForm(context, document: a, editing: f);
+      if (changed != null) {
+        ws.mutate(label: 'Edit field', (p) => p.setFields(a.id, ownFields: {f.key: changed.field}, values: {f.key: changed.value}));
+      }
     case 'remove':
       ws.mutate(label: 'Remove field', (p) => p.setFields(a.id, ownFields: {f.key: null}));
-  }
-}
-
-/// A field of a document's own: its name, what it records, its values (a
-/// choice), whether it shows on cards. Its kind stays; rules are a
-/// template's.
-class _OwnFieldDialog extends StatefulWidget {
-  const _OwnFieldDialog({required this.field});
-  final FieldDef field;
-
-  @override
-  State<_OwnFieldDialog> createState() => _OwnFieldDialogState();
-}
-
-class _OwnFieldDialogState extends State<_OwnFieldDialog> {
-  late final _name = TextEditingController(text: widget.field.name);
-  late final _about = TextEditingController(text: widget.field.description ?? '');
-  late final _values = TextEditingController(
-    text: [for (final o in widget.field.options) o.description == null ? o.name : '${o.name}: ${o.description}'].join('\n'),
-  );
-  late var _onCards = widget.field.onCards;
-  late var _open = widget.field.open;
-
-  @override
-  void dispose() {
-    _name.dispose();
-    _about.dispose();
-    _values.dispose();
-    super.dispose();
-  }
-
-  static String _keyOf(String name) =>
-      name.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), '-').replaceAll(RegExp(r'^-+|-+$'), '');
-
-  /// The values, one per line as `Name` or `Name: meaning`: one already
-  /// there (by name or value) keeps its value and colour.
-  List<FieldOption> _options() {
-    final f = widget.field;
-    final out = <FieldOption>[];
-    for (final line in _values.text.split('\n')) {
-      final colon = line.indexOf(':');
-      final name = (colon < 0 ? line : line.substring(0, colon)).trim();
-      final meaning = colon < 0 ? null : line.substring(colon + 1).trim();
-      if (name.isEmpty) continue;
-      final old = f.options.where((o) => o.name.toLowerCase() == name.toLowerCase() || o.value == name).firstOrNull;
-      final value = old?.value ?? _keyOf(name);
-      if (value.isEmpty || out.any((o) => o.value == value)) continue;
-      out.add(
-        FieldOption(
-          value,
-          label: name == value ? null : name,
-          description: meaning == null || meaning.isEmpty ? null : meaning,
-          color: old?.color ?? colorHex(tagPalette[(f.options.length + out.length) % tagPalette.length]),
-          strike: old?.strike ?? false,
-        ),
-      );
-    }
-    return out;
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final f = widget.field;
-    final scheme = Theme.of(context).colorScheme;
-    return AlertDialog(
-      title: Text('${f.name} · ${fieldKindLabel(f.kind).toLowerCase()}'),
-      content: SizedBox(
-        width: 440,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            TextField(controller: _name, autofocus: true, decoration: const InputDecoration(labelText: 'Name')),
-            const SizedBox(height: 10),
-            TextField(controller: _about, decoration: const InputDecoration(labelText: 'What it records')),
-            if (f.isChoice) ...[
-              const SizedBox(height: 10),
-              TextField(
-                controller: _values,
-                minLines: 3,
-                maxLines: 10,
-                decoration: const InputDecoration(labelText: 'Values', hintText: 'One per line: Name, or Name: what it means', alignLabelWithHint: true),
-              ),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                dense: true,
-                title: const Text('Other values'),
-                subtitle: const Text('A value outside the list is accepted too'),
-                value: _open,
-                onChanged: (v) => setState(() => _open = v),
-              ),
-            ],
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              dense: true,
-              title: const Text('On cards'),
-              subtitle: const Text('Shown on whiteboard and Kanban cards'),
-              value: _onCards,
-              onChanged: (v) => setState(() => _onCards = v),
-            ),
-            Text('A field of this document only: rules are a template\'s.', style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
-          ],
-        ),
-      ),
-      actions: [
-        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
-        FilledButton(
-          onPressed: () {
-            final name = _name.text.trim();
-            final about = _about.text.trim();
-            Navigator.pop(
-              context,
-              FieldDef(
-                key: f.key,
-                kind: f.kind,
-                label: name.isEmpty || name == f.key ? null : name,
-                description: about.isEmpty ? null : about,
-                options: f.isChoice ? _options() : const [],
-                open: f.isChoice && _open,
-                onCards: _onCards,
-              ),
-            );
-          },
-          child: const Text('Save'),
-        ),
-      ],
-    );
   }
 }

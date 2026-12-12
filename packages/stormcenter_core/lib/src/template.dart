@@ -106,6 +106,8 @@ class DocTemplate {
           max: range?.max,
           whole: range?.whole ?? false,
           requiredIn: needed?.when ?? const [],
+          required: f.required,
+          neededValues: needed?.values ?? const [],
         );
       }(),
   };
