@@ -128,6 +128,7 @@ class _TemplatePageState extends State<TemplatePage> {
           open: f.open,
           types: [...f.types, t.type!],
           onCards: f.onCards,
+          transitions: f.transitions,
         ),
       ),
     );

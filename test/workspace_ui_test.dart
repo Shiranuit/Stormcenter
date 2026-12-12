@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:stormcenter/app/app_state.dart';
@@ -287,6 +288,32 @@ void main() {
     await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
     await tester.pumpAndSettle();
     expect(project.requireTemplate('idea-t').fields, {'priority': 'now'});
+    await drain(tester);
+  });
+
+  testWidgets('a choice field gets moves between its values, kept when the field is edited', variant: _linux, (tester) async {
+    project.defineField(
+      const FieldDef(
+        key: 'build',
+        kind: FieldKind.choice,
+        options: [FieldOption('not-built'), FieldOption('in-progress'), FieldOption('built')],
+      ),
+    );
+    await pumpApp(tester);
+    final context = tester.element(find.byType(WorkspaceScreen));
+    unawaited(editFieldMoves(context, 'build'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Only the moves drawn'));
+    await tester.pumpAndSettle();
+    expect(project.schema.fields['build']!.transitions!.map((m) => m.to), ['not-built', 'in-progress', 'built']);
+    await tester.tap(find.text('Done'));
+    await tester.pumpAndSettle();
+
+    unawaited(editFieldFlow(context, project.schema.fields['build']));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(project.schema.fields['build']!.transitions, hasLength(3), reason: 'editing the field keeps its moves');
     await drain(tester);
   });
 

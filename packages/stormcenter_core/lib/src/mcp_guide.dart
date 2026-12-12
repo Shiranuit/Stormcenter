@@ -132,6 +132,7 @@ Every document can say what it is (its type), where it stands (its status) and a
 ## Fields
 - define_field adds a field: text, number, date (YYYY-MM-DD), choice (one option), choices (several), checkbox, or link (another artifact's id). Choice fields list their options, each with a description; open: true accepts new values too.
 - A field can apply to some types only, and can show on cards (on_cards).
+- A choice field can have moves between its values (define_field transitions), as a type has between its statuses: for a value that advances in steps (a build stage: not-built, in-progress, to-review, built). set_fields and Kanban columns tied to its values then change it by those moves, through the values between in one go; a first value, or none, is always allowed.
 - Set values with set_fields (fields: {"priority": "P1"}; null removes one), or when creating a document (create_artifact fields).
 - Fields are for what the project sorts, groups or filters by: priority, milestone, owner, area. Kanban columns can be tied to a choice field's values, and search filters by them (priority:P1).
 - Don't define a field for something one document needs: that belongs in its text.''';

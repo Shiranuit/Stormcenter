@@ -836,11 +836,21 @@ class _StatusEditorState extends State<_StatusEditor> {
 /// The selected move: its label, the statuses it leaves, where it goes,
 /// whether it needs an answer first.
 class _MoveEditor extends StatefulWidget {
-  const _MoveEditor({super.key, required this.type, required this.index, required this.onSave, required this.onDeleted});
+  const _MoveEditor({
+    super.key,
+    required this.type,
+    required this.index,
+    required this.onSave,
+    required this.onDeleted,
+    this.noun = 'status',
+  });
   final TypeDef type;
   final int index;
   final _Saver onSave;
   final VoidCallback onDeleted;
+
+  /// What the states are called: a type's statuses, a field's values.
+  final String noun;
 
   @override
   State<_MoveEditor> createState() => _MoveEditorState();
@@ -871,7 +881,7 @@ class _MoveEditorState extends State<_MoveEditor> {
       children: [
         PropertyRow(
           label: 'Its button',
-          tooltip: 'What the move is called in a status menu',
+          tooltip: 'What the move is called in a ${widget.noun} menu',
           child: SizedBox(
             width: 320,
             child: TextField(
@@ -892,7 +902,7 @@ class _MoveEditorState extends State<_MoveEditor> {
             runSpacing: 4,
             children: [
               FilterChip(
-                label: const Text('Any other status'),
+                label: Text('Any other ${widget.noun}'),
                 visualDensity: VisualDensity.compact,
                 selected: m.from.isEmpty,
                 onSelected: (_) => _edit('Edit move', (m) => copyMove(m, from: const [])),
@@ -974,6 +984,135 @@ class _Panel extends StatelessWidget {
           ...children,
         ],
       ),
+    );
+  }
+}
+
+// ----------------------------------------------------------- field moves
+
+/// Edits the moves between the values of choice field [key], drawn as a
+/// type's statuses are: drag from one value to another to add a move.
+Future<void> editFieldMoves(BuildContext context, String key) {
+  final ws = WorkspaceScope.read(context);
+  return showDialog<void>(
+    context: context,
+    builder: (_) => WorkspaceScope(workspace: ws, child: _FieldMovesDialog(fieldKey: key)),
+  );
+}
+
+/// [f] with moves [moves] (null: any).
+FieldDef fieldWithMoves(FieldDef f, List<Transition>? moves) => FieldDef(
+  key: f.key,
+  kind: f.kind,
+  label: f.label,
+  description: f.description,
+  options: f.options,
+  open: f.open,
+  types: f.types,
+  onCards: f.onCards,
+  transitions: moves,
+);
+
+class _FieldMovesDialog extends StatefulWidget {
+  const _FieldMovesDialog({required this.fieldKey});
+  final String fieldKey;
+
+  @override
+  State<_FieldMovesDialog> createState() => _FieldMovesDialogState();
+}
+
+class _FieldMovesDialogState extends State<_FieldMovesDialog> {
+  int? _move;
+
+  @override
+  Widget build(BuildContext context) {
+    final ws = WorkspaceScope.of(context);
+    final scheme = Theme.of(context).colorScheme;
+    final muted = TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant);
+    final f = ws.project.schema.fields[widget.fieldKey];
+    if (f == null) {
+      return AlertDialog(
+        content: const Text('This field no longer exists.'),
+        actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Close'))],
+      );
+    }
+    // The values stand for statuses, so the type page's drawing serves.
+    final proxy = TypeDef(key: f.key, label: f.label, statuses: f.options, transitions: f.transitions);
+    void save(String label, TypeDef Function(TypeDef t) change) =>
+        ws.mutate(label: label, (p) => p.defineField(fieldWithMoves(f, change(proxy).transitions)));
+    List<Transition> any() => [for (final o in f.options) Transition(to: o.value, label: 'Set to ${o.name.toLowerCase()}')];
+    final move = _move != null && _move! < (f.transitions?.length ?? 0) ? _move : null;
+
+    return AlertDialog(
+      title: Text('Moves of ${f.name}'),
+      content: SizedBox(
+        width: 680,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                'Which value can become which, as a type\'s statuses do: for a value that advances in steps. '
+                'A document is set further on through the values between in one go. '
+                'Setting a first value, or clearing it, is always allowed.',
+                style: muted,
+              ),
+              const SizedBox(height: 10),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: SegmentedButton<bool>(
+                  showSelectedIcon: false,
+                  style: const ButtonStyle(visualDensity: VisualDensity.compact),
+                  segments: const [
+                    ButtonSegment(value: false, label: Text('Any move'), tooltip: 'Any value can become any other'),
+                    ButtonSegment(value: true, label: Text('Only the moves drawn'), tooltip: 'Only the moves drawn here'),
+                  ],
+                  selected: {f.transitions != null},
+                  onSelectionChanged: (s) {
+                    setState(() => _move = null);
+                    ws.mutate(label: 'Edit moves', (p) => p.defineField(fieldWithMoves(f, s.first ? any() : null)));
+                  },
+                ),
+              ),
+              const SizedBox(height: 10),
+              StatusMachine(
+                type: proxy,
+                selection: (status: null, move: move),
+                onSelect: (s) => setState(() => _move = s.move),
+                onConnect: (from, to) {
+                  if (from == to) return;
+                  final moves = [
+                    ...(f.transitions ?? any()),
+                    Transition(from: [?from], to: to, label: 'Set to ${(f.option(to)?.name ?? to).toLowerCase()}'),
+                  ];
+                  save('Add move', (t) => copyType(t, transitions: moves));
+                  setState(() => _move = moves.length - 1);
+                },
+              ),
+              const SizedBox(height: 6),
+              Text(
+                f.transitions == null
+                    ? 'Any value can become any other. Drag from one value to another to draw only the moves that make sense.'
+                    : 'Drag from one value (or Any) to another to add a move. Click a move to change it.',
+                style: muted,
+              ),
+              if (move != null) ...[
+                const SizedBox(height: 10),
+                _MoveEditor(
+                  key: ValueKey('field-move-$move-${f.transitions!.length}'),
+                  type: proxy,
+                  index: move,
+                  noun: 'value',
+                  onSave: save,
+                  onDeleted: () => setState(() => _move = null),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+      actions: [FilledButton(onPressed: () => Navigator.pop(context), child: const Text('Done'))],
     );
   }
 }

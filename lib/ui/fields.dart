@@ -4,7 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../state/workspace.dart';
 import 'dialogs.dart';
 import 'style.dart';
-import 'type_page.dart' show freshValue;
+import 'type_page.dart' show editFieldMoves, freshValue;
 import 'toast.dart';
 
 // ------------------------------------------------------------------ values
@@ -607,6 +607,7 @@ class _FieldsDialog extends StatelessWidget {
       if (f.isChoice) f.options.map((o) => o.name).join(', ') + (f.open ? ', …' : ''),
       if (f.types.isNotEmpty) 'for ${f.types.map((t) => schema.type(t)?.name ?? t).join(', ')}',
       if (f.onCards) 'on cards',
+      if (f.transitions case final moves?) '${moves.length} move${moves.length == 1 ? '' : 's'}',
     ].join(' · ');
 
     return AlertDialog(
@@ -631,6 +632,12 @@ class _FieldsDialog extends StatelessWidget {
                   trailing: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
+                      if (f.kind == FieldKind.choice && f.options.length > 1)
+                        IconButton(
+                          tooltip: 'Moves between its values',
+                          icon: const Icon(Icons.alt_route_rounded, size: 18),
+                          onPressed: () => editFieldMoves(context, f.key),
+                        ),
                       IconButton(
                         tooltip: 'Edit ${f.name}',
                         icon: const Icon(Icons.edit_outlined, size: 18),
@@ -822,6 +829,16 @@ class _FieldEditorDialogState extends State<_FieldEditorDialog> {
         open: choice && _open,
         types: _types.toList(),
         onCards: _onCards,
+        // Its moves stay, less any to or from a value it no longer offers.
+        transitions: _kind != FieldKind.choice
+            ? null
+            : switch (WorkspaceScope.read(context).project.schema.fields[key]?.transitions) {
+                null => null,
+                final moves => [
+                  for (final m in moves)
+                    if (options.any((o) => o.value == m.to) && m.from.every((v) => options.any((o) => o.value == v))) m,
+                ],
+              },
       ),
     );
   }

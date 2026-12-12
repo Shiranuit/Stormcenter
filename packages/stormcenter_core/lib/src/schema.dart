@@ -110,6 +110,7 @@ class FieldDef {
     this.open = false,
     this.types = const [],
     this.onCards = false,
+    this.transitions,
   });
 
   /// Its name in the frontmatter, lowercase with hyphens.
@@ -130,8 +131,32 @@ class FieldDef {
   /// Shown on whiteboard and Kanban cards.
   final bool onCards;
 
+  /// A choice field: the moves allowed from one value to another, as a
+  /// type's between its statuses; null: any. Setting a first value, or
+  /// clearing it, is always allowed.
+  final List<Transition>? transitions;
+
   String get name => label ?? _humanize(key);
   bool get isChoice => kind == FieldKind.choice || kind == FieldKind.choices;
+
+  /// The moves open from [value], in order.
+  List<Transition> movesFrom(String? value) => transitions == null
+      ? [
+          for (final o in options)
+            if (o.value != value) Transition(to: o.value, label: 'Set to ${o.name.toLowerCase()}'),
+        ]
+      : [
+          for (final t in transitions!)
+            if (t.leaves(value)) t,
+        ];
+
+  /// The shortest chain of moves from [from] to [to] (see
+  /// [TypeDef.pathTo]).
+  List<Transition>? pathTo(String? from, String to, {bool Function(Transition move)? allowed}) =>
+      _pathTo(movesFrom, from, to, allowed);
+
+  /// Every value reachable from [value], nearest first.
+  List<({String to, List<Transition> path})> reachableFrom(String? value) => _reachable(movesFrom, value);
   FieldOption? option(String value) => options.where((o) => o.value == value).firstOrNull;
   bool appliesTo(String? type) => types.isEmpty || types.contains(type);
 
@@ -144,6 +169,9 @@ class FieldDef {
     open: m['open'] == true,
     types: [for (final t in (m['types'] as List? ?? const [])) '$t'],
     onCards: m['onCards'] == true,
+    transitions: m['transitions'] is List
+        ? [for (final t in m['transitions'] as List) Transition.fromJson((t as Map).cast())]
+        : null,
   );
 
   Map<String, Object?> toJson() => {
@@ -154,7 +182,52 @@ class FieldDef {
     if (open) 'open': true,
     if (types.isNotEmpty) 'types': types,
     if (onCards) 'onCards': true,
+    if (transitions != null) 'transitions': [for (final t in transitions!) t.toJson()],
   };
+}
+
+/// The shortest chain of moves ([movesFrom]) from [from] to [to], each
+/// one [allowed] (all by default); null when there is none, empty when
+/// [from] is [to].
+List<Transition>? _pathTo(
+  List<Transition> Function(String?) movesFrom,
+  String? from,
+  String to,
+  bool Function(Transition move)? allowed,
+) {
+  if (from == to) return const [];
+  final via = <String?, List<Transition>>{from: const []};
+  final queue = <String?>[from];
+  while (queue.isNotEmpty) {
+    final at = queue.removeAt(0);
+    for (final t in movesFrom(at)) {
+      if (via.containsKey(t.to) || !(allowed?.call(t) ?? true)) continue;
+      final path = [...via[at]!, t];
+      if (t.to == to) return path;
+      via[t.to] = path;
+      queue.add(t.to);
+    }
+  }
+  return null;
+}
+
+/// Every state reachable from [from] by [movesFrom], nearest first, each
+/// with the chain of moves that reaches it.
+List<({String to, List<Transition> path})> _reachable(List<Transition> Function(String?) movesFrom, String? from) {
+  final out = <({String to, List<Transition> path})>[];
+  final via = <String?, List<Transition>>{from: const []};
+  final queue = <String?>[from];
+  while (queue.isNotEmpty) {
+    final at = queue.removeAt(0);
+    for (final t in movesFrom(at)) {
+      if (via.containsKey(t.to)) continue;
+      final path = [...via[at]!, t];
+      via[t.to] = path;
+      out.add((to: t.to, path: path));
+      queue.add(t.to);
+    }
+  }
+  return out;
 }
 
 /// A type of document: its statuses, how they change, and what it is for.
@@ -205,41 +278,12 @@ class TypeDef {
   /// (all by default): a status can be reached through others in one go
   /// (proposal → decided through favoured). Null when there is none; empty
   /// when [from] is [to].
-  List<Transition>? pathTo(String? from, String to, {bool Function(Transition move)? allowed}) {
-    if (from == to) return const [];
-    final via = <String?, List<Transition>>{from: const []};
-    final queue = <String?>[from];
-    while (queue.isNotEmpty) {
-      final at = queue.removeAt(0);
-      for (final t in movesFrom(at)) {
-        if (via.containsKey(t.to) || !(allowed?.call(t) ?? true)) continue;
-        final path = [...via[at]!, t];
-        if (t.to == to) return path;
-        via[t.to] = path;
-        queue.add(t.to);
-      }
-    }
-    return null;
-  }
+  List<Transition>? pathTo(String? from, String to, {bool Function(Transition move)? allowed}) =>
+      _pathTo(movesFrom, from, to, allowed);
 
   /// Every status reachable from [status], nearest first, each with the
   /// chain of moves that reaches it.
-  List<({String to, List<Transition> path})> reachableFrom(String? status) {
-    final out = <({String to, List<Transition> path})>[];
-    final via = <String?, List<Transition>>{status: const []};
-    final queue = <String?>[status];
-    while (queue.isNotEmpty) {
-      final at = queue.removeAt(0);
-      for (final t in movesFrom(at)) {
-        if (via.containsKey(t.to)) continue;
-        final path = [...via[at]!, t];
-        via[t.to] = path;
-        out.add((to: t.to, path: path));
-        queue.add(t.to);
-      }
-    }
-    return out;
-  }
+  List<({String to, List<Transition> path})> reachableFrom(String? status) => _reachable(movesFrom, status);
 
   factory TypeDef.fromJson(String key, Map<String, Object?> m) => TypeDef(
     key: key,

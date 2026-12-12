@@ -2022,6 +2022,48 @@ Intro to places.
       expect(project.artifacts.where((a) => a.title == 'X'), isEmpty, reason: 'nothing written');
     });
 
+    test('a choice field with moves changes value by them; a first value or none is free', () {
+      const build = FieldDef(
+        key: 'build',
+        kind: FieldKind.choice,
+        options: [FieldOption('not-built'), FieldOption('in-progress'), FieldOption('built'), FieldOption('removed')],
+        transitions: [
+          Transition(from: ['not-built'], to: 'in-progress', label: 'Start'),
+          Transition(from: ['in-progress'], to: 'built', label: 'Finish'),
+          Transition(to: 'removed', label: 'Remove'),
+        ],
+      );
+      project.defineField(build);
+      final a = project.createArtifact(title: 'Rivers', fields: {'build': 'in-progress'});
+      expect(() => project.setFields(a.id, values: {'build': 'not-built'}), throwsA(predicate((e) => '$e'.contains('can become built, removed'))));
+      final b = project.createArtifact(title: 'Lakes', fields: {'build': 'not-built'});
+      project.setFields(b.id, values: {'build': 'built'});
+      expect(project.require(b.id).fields['build'], 'built', reason: 'through in-progress, in one go');
+      project.setFields(b.id, values: {'build': null});
+      project.setFields(b.id, values: {'build': 'removed'});
+      expect(project.require(b.id).fields['build'], 'removed', reason: 'none to any value is free');
+
+      expect(
+        () => project.defineField(const FieldDef(
+          key: 'build',
+          kind: FieldKind.choice,
+          options: [FieldOption('a')],
+          transitions: [Transition(to: 'b', label: 'B')],
+        )),
+        throwsA(predicate((e) => '$e'.contains('no option "b"'))),
+      );
+      expect(
+        () => project.defineField(const FieldDef(
+          key: 'areas',
+          kind: FieldKind.choices,
+          options: [FieldOption('a'), FieldOption('b')],
+          transitions: [Transition(to: 'b', label: 'B')],
+        )),
+        throwsA(isA<ProjectException>()),
+      );
+      expect(Project.open(project.root).schema.fields['build']!.transitions!.length, 3, reason: 'kept in the schema file');
+    });
+
     test('a status further on is reached through the statuses between, requirements met', () {
       project.defineType(
         const TypeDef(

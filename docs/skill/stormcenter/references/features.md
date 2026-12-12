@@ -24,12 +24,13 @@ A catalogue of what the project can hold and show, by goal, with the tool and ar
 - **Splitting** (`promote`): a section becomes its own document, leaving an embed (or a link with `as_link`); its relations and comments follow. `anchor_block` gives a block its anchor, for links and relations to it.
 - **Moving and the trash:** `move_artifact` (into a folder, after a sibling, first). `delete_artifact` moves to the trash with relations, comments and card placements; `list_trash` and `restore_from_trash` bring it back where it was. Deleting for good is done in the app.
 
-## Types, statuses and workflows (a state machine per type)
+## Types, statuses and workflows (a state machine per type, and per choice field)
 
 - **A type** (`define_type`): a key, a label and a description, then its statuses in order. Each status has a value, a label, a description (what it means: the app and `list_fields` show it), a colour and optionally `strike` (the title struck through, for rejected things). `initial` names where new documents start (default the first).
 - **Its moves** (`transitions`): each with `from` (statuses it leaves; omit for any), `to`, a `label` naming the action ("Publish", "Mark answered") and optionally `requires: "answer"` (the document must hold an `## Answer` section or be answered by a linked document). Without transitions, any move is allowed. The built-in `idea` and `question` can be redefined for a project; `remove` sets a built-in back to its default.
 - **Changing status** (`set_fields`): a move with no direct transition goes through the statuses between in one call (proposal to decided through favoured), each requirement checked. `ids` sets many alike. `type: ""` makes a document plain again.
 - **Fields** (`define_field`): kinds text, number, date, choice, choices, checkbox, link (to an artifact). Choice options have a label, a description and a colour; `open` accepts new values; `types` limits a field to some types; `on_cards` shows it on whiteboard and Kanban cards.
+- **A field's moves** (`define_field` `transitions`): a choice field whose value advances in steps (a build stage: not-built, in-progress, to-review, built) gets moves between its values, written as a type's (`from`, `to`, `label`, `requires`). `set_fields` and Kanban columns tied to its values then change it by those moves, through the values between in one go; a first value, or none, is always allowed. Omitted, `transitions` keeps the field's moves; `any_move: true` drops them. Use them rather than a separate type when the stage belongs to the document.
 - **Templates** (`define_template`, `list_templates`, `read_template`, `apply_template`): a body of `##` sections with a line each on what goes there, plus a type, status, tags and fields. `default: true` makes it the template of its type's new documents. `apply_template` adds what an existing document lacks.
 
 ## Tags
