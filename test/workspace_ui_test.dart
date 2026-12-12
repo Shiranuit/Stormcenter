@@ -1177,6 +1177,22 @@ void main() {
     expect(errors, isEmpty);
   });
 
+  testWidgets('a value left from another template shows as left over, and can be removed', variant: _linux, (tester) async {
+    project.defineField(const FieldDef(key: 'build', kind: FieldKind.choice, types: ['idea'], options: [FieldOption('built')]));
+    final a = project.createArtifact(title: 'Rules act', type: 'idea', fields: {'build': 'built'});
+    project.setFields(a.id, type: 'question', status: 'open');
+    await pumpApp(tester);
+    ws.open(a.id);
+    await tester.pumpAndSettle();
+    expect(find.text('left over'), findsOneWidget);
+    await tester.tap(find.byTooltip('Remove this old value'));
+    await tester.pumpAndSettle();
+    expect(project.require(a.id).fields.containsKey('build'), isFalse);
+    expect(find.text('left over'), findsNothing);
+    expect(errors, isEmpty);
+    await drain(tester);
+  });
+
   testWidgets('a plain document picks its template, and has fields of its own', variant: _linux, (tester) async {
     final a = project.createArtifact(title: 'Loose note');
     await pumpApp(tester);

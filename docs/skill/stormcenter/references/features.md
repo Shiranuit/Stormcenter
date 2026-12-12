@@ -56,7 +56,7 @@ A catalogue of what the project can hold and show, by goal, with the tool and ar
 
 - **Create** (`create_artifact` `kind: kanban`): `template` priority (Now / Next / Later), questions (Open / Leaning / Answered) or empty; or give `columns` and `scope`.
 - **Columns** (`set_kanban_columns`): plain columns hold cards in a chosen order (`place_on_kanban` with `position`; the order is the priority). A column ending in `#tie` shows every document with that value and sets it on a card dropped in: a tag (`Combat #combat`), a status (`Open #status:open`), a type (`Ideas #type:idea`) or a choice field's option (`Now #priority:now`).
-- **Scope** (`set_kanban_scope`): what tied columns take in: a folder (any depth), any of some tags (`tag` or `tags`), any of some types (`type` or `types`). Status columns need a single type.
+- **Scope** (`set_kanban_scope`): what tied columns take in: a folder (any depth), any of some tags (`tag` or `tags`), any of some types (`type` or `types`). With several types, a status column holds every card with that status value, whatever its type; a card moved into it takes that status in its own type (refused if its type lacks it or its moves don't allow it), and a plain document takes the one scope type that has it.
 - **Views** (`set_kanban_view`, shown as tabs in the app): one Kanban, several ways of looking at it. A view has:
   - `layout`: board, table or list.
   - `source`: the Kanban's cards (`board`) or every document in its scope (`scope`), placed on it or not.

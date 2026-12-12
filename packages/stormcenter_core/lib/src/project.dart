@@ -1046,6 +1046,8 @@ class Project {
     }
     for (final e in values.entries) {
       if (dropped.contains(e.key) && e.value != null) throw ProjectException('"${e.key}" is removed from "${a.title}"');
+      // A value no field of it holds (left from another template) can go.
+      if (e.value == null && s.perType[newType]?[e.key] == null && !own.any((f) => f.key == e.key)) continue;
       if (s.check(e.key, e.value, newType, own: own, exists: (x) => artifact(x) != null) case final why?) {
         throw ProjectException(why);
       }
@@ -5490,10 +5492,13 @@ class Project {
       case 'type':
         setFields(a.id, type: value);
       case 'status':
-        // A plain document on a board of one type becomes that type.
-        a.type == null && kanban.scope.type != null
-            ? setFields(a.id, type: kanban.scope.type, status: value)
-            : setStatus(a.id, value);
+        // Its own type's status. A plain document takes the type of the
+        // Kanban's that has this status, when only one has it.
+        final fits = [
+          for (final t in kanban.scope.types)
+            if (_schema.type(t)?.status(value) != null) t,
+        ];
+        a.type == null && fits.length == 1 ? setFields(a.id, type: fits.single, status: value) : setStatus(a.id, value);
       default:
         final def = _schema.fields[field];
         if (def?.kind == FieldKind.choices) {

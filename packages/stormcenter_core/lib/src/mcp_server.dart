@@ -3581,7 +3581,7 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
     if (_nextMoves(a) case final next when next.isNotEmpty) b.writeln(next);
     for (final e in a.fields.entries) {
       final f = project.schema.fieldOfDoc(a, e.key);
-      b.writeln('${f?.name ?? e.key}: ${e.value is List ? (e.value as List).join(', ') : e.value}${f == null ? ' (no field of its own or of its template)' : ''}');
+      b.writeln('${f?.name ?? e.key}: ${e.value is List ? (e.value as List).join(', ') : e.value}${f == null ? ' (left over: no field of its own or of its template has it; set_fields {"${e.key}": null} removes it)' : ''}');
     }
     final own = [for (final f in a.ownFields) if (project.schema.perType[a.type]?[f.key] == null) f];
     if (own.isNotEmpty) {

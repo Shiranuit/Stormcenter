@@ -141,6 +141,14 @@ class FieldsPanel extends StatelessWidget {
               onLabel: (label, at) => _ownFieldMenu(label, at, a, f),
               child: FieldEditor(artifact: a, field: f),
             ),
+          // Values no field of it holds, left from another template.
+          for (final e in a.fields.entries)
+            if (schema.fieldOfDoc(a, e.key) == null)
+              PropertyRow(
+                label: ws.project.propertyName(e.key),
+                tooltip: 'Left from before: no field of this document or its template holds it. It still matches in searches.',
+                child: _LeftOver(artifact: a, fieldKey: e.key, value: e.value),
+              ),
           _TemplateActions(artifact: a),
         ],
       ),
@@ -150,6 +158,43 @@ class FieldsPanel extends StatelessWidget {
 
 /// Bring the document in line with its template (or make it one of a
 /// template), or start a template from it.
+/// A value left from another template: shown muted, with a way to remove it.
+class _LeftOver extends StatelessWidget {
+  const _LeftOver({required this.artifact, required this.fieldKey, required this.value});
+  final Artifact artifact;
+  final String fieldKey;
+  final Object? value;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Flexible(
+          child: Text(
+            '${value is List ? (value as List).join(', ') : value}',
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(fontSize: 13, fontStyle: FontStyle.italic, color: scheme.onSurfaceVariant),
+          ),
+        ),
+        const SizedBox(width: 6),
+        Text('left over', style: TextStyle(fontSize: 11.5, color: scheme.onSurfaceVariant.withValues(alpha: 0.7))),
+        IconButton(
+          tooltip: 'Remove this old value',
+          visualDensity: VisualDensity.compact,
+          iconSize: 14,
+          icon: Icon(Icons.close_rounded, color: scheme.onSurfaceVariant),
+          onPressed: () => WorkspaceScope.read(context).mutate(
+            label: 'Remove old value',
+            (p) => p.setFields(artifact.id, values: {fieldKey: null}),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
 class _TemplateActions extends StatelessWidget {
   const _TemplateActions({required this.artifact});
   final Artifact artifact;
