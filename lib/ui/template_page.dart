@@ -361,7 +361,6 @@ class _TemplatePageState extends State<TemplatePage> {
     ];
 
     final body = _body;
-    final sections = t.sections;
     return SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(16, 0, 24, 120),
       child: Center(
@@ -445,22 +444,6 @@ class _TemplatePageState extends State<TemplatePage> {
                 const Divider(height: 20),
                 ...properties,
                 const Divider(height: 28),
-                Row(
-                  children: [
-                    Text('Body', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: scheme.onSurfaceVariant)),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Text(
-                        sections.isEmpty
-                            ? 'Its ## headings are the sections documents made from it get.'
-                            : 'Sections: ${sections.join(' / ')}',
-                        style: muted,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
                 if (body != null)
                   CallbackShortcuts(
                     bindings: {
