@@ -640,6 +640,41 @@ void main() {
     expect(errors, isEmpty);
   });
 
+  testWidgets('tags are listed under groups; a tag dragged onto one moves there', variant: _linux, (tester) async {
+    project.createArtifact(title: 'Parry', tags: ['combat', 'stamina']);
+    project.createArtifact(title: 'Forest', tags: ['forest']);
+    project.groupTags('Play', ['combat']);
+    project.groupTags('World', const []);
+    await pumpApp(tester);
+    ws.tab = SidebarTab.tags;
+    await tester.pumpAndSettle();
+    expect(find.text('Play'), findsOneWidget);
+    expect(find.text('Drag tags here.'), findsOneWidget, reason: 'World is empty');
+    expect(find.text('Other tags'), findsOneWidget);
+
+    // Dragged onto World, #forest moves there.
+    final drag = await tester.startGesture(tester.getCenter(find.byWidgetPredicate((w) => w is TagChip && w.tag == 'forest')));
+    await tester.pump();
+    await drag.moveBy(const Offset(0, -8));
+    await tester.pump();
+    await drag.moveTo(tester.getCenter(find.text('World')));
+    await tester.pump();
+    await drag.up();
+    await tester.pumpAndSettle();
+    expect(project.tagGroupOf('forest')?.name, 'World');
+    expect(find.text('Drag tags here.'), findsNothing);
+
+    // Folding a group hides its tags; undo takes #forest back out.
+    await tester.tap(find.text('Play'));
+    await tester.pumpAndSettle();
+    expect(find.byWidgetPredicate((w) => w is TagChip && w.tag == 'combat'), findsNothing);
+    expect(errors, isEmpty);
+    ws.undo();
+    await tester.pumpAndSettle();
+    expect(project.tagGroupOf('forest'), isNull);
+    await drain(tester);
+  });
+
   testWidgets('questions with a leaning say so and come after those with no answer', variant: _linux, (tester) async {
     project.createArtifact(title: 'Leaning one?', type: ProjectSchema.question, status: ProjectSchema.leaning);
     project.createArtifact(title: 'Unanswered one?', type: ProjectSchema.question);
@@ -669,7 +704,7 @@ void main() {
     ws.showTag('combat');
     await tester.pumpAndSettle();
     expect(find.text('Fights and weapons.'), findsOneWidget, reason: 'under the picked tag');
-    await tester.tap(find.byTooltip('Colour, description, rename…'));
+    await tester.tap(find.byTooltip('Colour, description, rename, group…'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Description…'));
     await tester.pumpAndSettle();

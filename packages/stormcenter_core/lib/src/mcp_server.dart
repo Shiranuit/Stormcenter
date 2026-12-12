@@ -918,8 +918,8 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
         name: 'list_tags',
         description:
             'Every tag in use, with how many artifacts carry it, its colour if '
-            'one was chosen and its description. Find tagged artifacts with '
-            'search tag:x.',
+            'one was chosen and its description, under the group it is listed '
+            'in. Find tagged artifacts with search tag:x.',
         inputSchema: Schema.object(properties: {}),
         annotations: ToolAnnotations(readOnlyHint: true),
       ),
@@ -954,6 +954,28 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
         ),
       ),
       _describeTag,
+    ),
+    (
+      Tool(
+        name: 'group_tags',
+        description:
+            'Arranges tags under named groups, the headings the app lists them '
+            'under (by theme, area, kind…). Groups only organise the list: '
+            'they change nothing on documents, filters or searches. With group '
+            'and tags, puts the tags in it (made if new); a tag leaves the '
+            'group it was in. With tags and no group, takes them out of their '
+            'groups. With group and rename, position or delete, changes the group.',
+        inputSchema: Schema.object(
+          properties: {
+            'group': Schema.string(description: 'The group\'s name.'),
+            'tags': Schema.list(items: Schema.string()),
+            'rename': Schema.string(description: 'A new name for the group.'),
+            'position': Schema.int(description: 'Where the group goes in the order, from 0.'),
+            'delete': Schema.bool(description: 'Remove the group; its tags stay, ungrouped.'),
+          },
+        ),
+      ),
+      _groupTags,
     ),
     (
       Tool(
@@ -2687,12 +2709,43 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
     if (counts.isEmpty) return _text('No tags yet.');
     final colors = project.tagColors;
     final bare = counts.keys.where((t) => project.tagDescription(t) == null).length;
+    String line(String tag) =>
+        '#$tag: ${counts[tag]}${colors[tag] == null ? '' : ' (${colors[tag]})'}'
+        '${project.tagDescription(tag) == null ? ' (no description)' : ': ${project.tagDescription(tag)}'}';
+    final groups = project.tagGroups;
+    final rest = [for (final t in counts.keys) if (project.tagGroupOf(t) == null) t];
     return _text([
-      for (final e in counts.entries)
-        '#${e.key}: ${e.value}${colors[e.key] == null ? '' : ' (${colors[e.key]})'}'
-            '${project.tagDescription(e.key) == null ? ' (no description)' : ': ${project.tagDescription(e.key)}'}',
+      for (final g in groups) ...[
+        '## ${g.name}',
+        for (final t in g.tags) if (counts.containsKey(t)) line(t),
+        if (!g.tags.any(counts.containsKey)) '(no tag in use)',
+        '',
+      ],
+      if (groups.isNotEmpty && rest.isNotEmpty) '## Not in a group',
+      for (final t in rest) line(t),
       if (bare > 0) '\n$bare tag(s) without a description: describe_tag says what belongs under one.',
     ].join('\n'));
+  }
+
+  CallToolResult _groupTags(Map<String, Object?> args) {
+    final group = _optString(args, 'group');
+    final tags = _optStrings(args, 'tags');
+    if (group == null) {
+      if (tags == null) throw _ArgumentError('Give a group, tags, or both');
+      project.ungroupTags(tags);
+      return _text('${tags.map((t) => '#${Project.normalizeTag(t)}').join(' ')}: in no group now.');
+    }
+    if (args['delete'] == true) {
+      project.removeTagGroup(group);
+      return _text('Group $group removed; its tags are in no group.');
+    }
+    final exists = project.tagGroups.any((g) => g.name == group);
+    if (tags != null || !exists) project.groupTags(group, tags ?? const []);
+    final rename = _optString(args, 'rename');
+    final position = _optInt(args, 'position');
+    if (rename != null || position != null) project.updateTagGroup(group, to: rename, index: position);
+    final now = project.tagGroups.firstWhere((g) => g.name == (rename?.trim() ?? group.trim()));
+    return _text('Group ${now.name}${exists ? '' : ' (new)'}: ${now.tags.isEmpty ? 'no tags yet' : now.tags.map((t) => '#$t').join(' ')}.');
   }
 
   CallToolResult _describeTag(Map<String, Object?> args) {
