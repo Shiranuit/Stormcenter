@@ -230,6 +230,16 @@ List<({String to, List<Transition> path})> _reachable(List<Transition> Function(
   return out;
 }
 
+/// The icons a type (or a status) can show, by name; the app draws each.
+const typeIconNames = [
+  'idea', 'question', 'leaning', 'answered', 'decided', 'parked', 'dropped', //
+  'flag', 'star', 'book', 'list', 'source', 'person', 'place', //
+  'bug', 'task', 'build', 'bolt', 'science', 'code', 'art', 'music', //
+  'image', 'video', 'map', 'globe', 'castle', 'nature', 'water', 'fire', //
+  'creature', 'group', 'shield', 'target', 'puzzle', 'rocket', 'chat', 'event', //
+  'note', 'warning', 'lock', 'tune', 'link', 'heart',
+];
+
 /// A type of document: its statuses, how they change, and what it is for.
 class TypeDef {
   const TypeDef({

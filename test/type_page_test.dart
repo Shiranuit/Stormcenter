@@ -4,6 +4,7 @@ import 'package:stormcenter/app/app_state.dart';
 import 'package:stormcenter/app/settings.dart';
 import 'package:stormcenter/app/theme.dart';
 import 'package:stormcenter/state/workspace.dart';
+import 'package:stormcenter/ui/style.dart';
 import 'package:stormcenter/ui/type_page.dart';
 import 'package:stormcenter/ui/workspace_screen.dart';
 import 'package:stormcenter_core/stormcenter_core.dart';
@@ -12,6 +13,10 @@ import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
 void main() {
+  test('every icon a type can choose is drawn by the app', () {
+    expect([for (final n in typeIconNames) if (iconNamed(n) == null) n], isEmpty);
+  });
+
   late Directory dir;
   late Project project;
   late Workspace ws;

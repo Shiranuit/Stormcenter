@@ -472,6 +472,8 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
               ),
             ),
             'initial': Schema.string(),
+            'icon': Schema.string(description: 'Shown in the tree for its documents whose status has no icon of its own; omit to keep it. One of: ${typeIconNames.join(', ')}.'),
+            'color': Schema.string(description: 'Like #3a7bd5; omit to keep it.'),
             'transitions': Schema.list(
               items: Schema.object(
                 properties: {
@@ -2154,7 +2156,10 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
     final s = project.schema;
     final b = StringBuffer('# Types\n');
     for (final t in s.types.values) {
-      b.writeln('\n## ${t.key}${t.label == null ? '' : ' (${t.label})'}${ProjectSchema.builtInTypes.containsKey(t.key) ? ', built in' : ''}');
+      b.writeln(
+        '\n## ${t.key}${t.label == null ? '' : ' (${t.label})'}${ProjectSchema.builtInTypes.containsKey(t.key) ? ', built in' : ''}'
+        '${t.icon == null ? '' : ', icon ${t.icon}'}${t.color == null ? '' : ', ${t.color}'}',
+      );
       if (t.description != null) b.writeln(t.description);
       for (final st in t.statuses) {
         b.writeln('- status ${st.value}${st.value == t.start ? ' (initial)' : ''}${st.description == null ? '' : ': ${st.description}'}');
@@ -2190,9 +2195,15 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
       project.removeType(key);
       return _text('Removed type $key.');
     }
+    final icon = _optString(args, 'icon');
+    if (icon != null && !typeIconNames.contains(icon)) throw _ArgumentError('icon must be one of ${typeIconNames.join(', ')}');
+    final before = project.schema.types[key];
     final json = <String, Object?>{
       for (final k in const ['label', 'description', 'statuses', 'initial', 'transitions'])
         if (args[k] != null) k: args[k],
+      // Its icon and colour stay unless given.
+      'icon': icon ?? before?.icon,
+      'color': _optString(args, 'color') ?? before?.color,
     };
     project.defineType(TypeDef.fromJson(key, json));
     return _text('Type $key is defined.');
