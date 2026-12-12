@@ -1012,13 +1012,15 @@ class _TagPickerState extends State<_TagPicker> {
   }
 
   /// What the typed text offers, from the text as it is now.
-  ({List<String> topics, String? create, List<String> order}) _options(Project project) {
+  ({List<(TagGroup?, List<String>)> topics, String? create, List<String> order}) _options(Project project) {
     final query = Project.normalizeTag(_controller.text);
     bool fits(String t) => !widget.exclude.contains(t) && t.toLowerCase().contains(query.toLowerCase());
-    final topics = project.tagCounts().keys.where(fits).toList();
-    final exact = topics.any((t) => t.toLowerCase() == query.toLowerCase());
+    final found = project.tagCounts().keys.where(fits).toList();
+    final exact = found.any((t) => t.toLowerCase() == query.toLowerCase());
     final create = query.isNotEmpty && !exact && !widget.exclude.contains(query) ? query : null;
-    return (topics: topics, create: create, order: [...topics, ?create]);
+    // Under their groups' headings, in that order, as the Tags tab lists them.
+    final topics = project.tagSections(found);
+    return (topics: topics, create: create, order: [for (final (_, tags) in topics) ...tags, ?create]);
   }
 
   @override
@@ -1093,7 +1095,11 @@ class _TagPickerState extends State<_TagPicker> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        if (topics.isNotEmpty) section('TAGS', [for (final t in topics) chip(t)]),
+                        for (final (group, tags) in topics)
+                          section(
+                            group?.name.toUpperCase() ?? (topics.length > 1 ? 'OTHER TAGS' : 'TAGS'),
+                            [for (final t in tags) chip(t)],
+                          ),
                         if (create != null) section('NEW', [chip(create, isNew: true)]),
                         if (order.isEmpty)
                           Padding(

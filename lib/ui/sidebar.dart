@@ -734,7 +734,41 @@ class _TagListState extends State<TagList> {
   Future<void> _groupMenu(BuildContext context, Workspace ws, TagGroup g, Offset at) async {
     final groups = ws.project.tagGroups;
     final i = groups.indexWhere((x) => x.name == g.name);
+    final hue = hexColor(g.color);
     final choice = await menuAt(context, at, [
+      // Its colour: what its tags without one of their own take.
+      PopupMenuItem(
+        enabled: false,
+        height: 40,
+        child: SizedBox(
+          width: 6 * 28,
+          child: Wrap(
+            spacing: 4,
+            runSpacing: 4,
+            children: [
+              for (final c in tagPalette)
+                Builder(
+                  builder: (menuContext) => InkWell(
+                    customBorder: const CircleBorder(),
+                    onTap: () => Navigator.pop(menuContext, 'color:${colorHex(c)}'),
+                    child: Container(
+                      width: 22,
+                      height: 22,
+                      decoration: BoxDecoration(
+                        color: c,
+                        shape: BoxShape.circle,
+                        border: hue == c ? Border.all(color: Theme.of(context).colorScheme.onSurface, width: 2) : null,
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+      if (g.color != null)
+        optionItem('nocolor', 'No colour', description: 'Its tags keep their own', icon: Icons.format_color_reset_outlined),
+      const PopupMenuDivider(),
       optionItem('rename', 'Rename…', icon: Icons.edit_outlined),
       if (i > 0) optionItem('up', 'Move up', icon: Icons.arrow_upward_rounded),
       if (i < groups.length - 1) optionItem('down', 'Move down', icon: Icons.arrow_downward_rounded),
@@ -742,6 +776,11 @@ class _TagListState extends State<TagList> {
       optionItem('remove', 'Remove the group', description: 'Its tags stay, in no group', icon: Icons.delete_outline_rounded),
     ]);
     if (choice == null || !context.mounted) return;
+    if (choice.startsWith('color:') || choice == 'nocolor') {
+      final color = choice == 'nocolor' ? '' : choice.substring(6);
+      ws.mutate(label: 'Tag group colour', (p) => p.updateTagGroup(g.name, color: color));
+      return;
+    }
     switch (choice) {
       case 'rename':
         final to = await _askGroupName(context, initial: g.name);
@@ -810,6 +849,10 @@ class _TagListState extends State<TagList> {
                           color: scheme.onSurfaceVariant,
                         ),
                         const SizedBox(width: 4),
+                        if (hexColor(group?.color) case final hue?) ...[
+                          Container(width: 9, height: 9, decoration: BoxDecoration(color: hue, shape: BoxShape.circle)),
+                          const SizedBox(width: 6),
+                        ],
                         Flexible(
                           child: Text(
                             group?.name ?? 'Other tags',
@@ -823,7 +866,7 @@ class _TagListState extends State<TagList> {
                         if (group != null)
                           Builder(
                             builder: (button) => IconButton(
-                              tooltip: 'Rename, move or remove the group',
+                              tooltip: 'Colour, rename, move or remove the group',
                               visualDensity: VisualDensity.compact,
                               iconSize: 16,
                               icon: const Icon(Icons.more_horiz_rounded),

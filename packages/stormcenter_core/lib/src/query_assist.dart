@@ -102,8 +102,11 @@ extension QueryAssist on Project {
           values.add((v: k.name, label: k.name, detail: 'kind'));
         }
       case 'tag' || 'tags':
-        for (final t in tagCounts().keys.toList()..sort()) {
-          values.add((v: t, label: '#$t', detail: 'tag'));
+        // By group, so pickers can head each with its name.
+        for (final (group, tags) in tagSections(tagCounts().keys.toList()..sort())) {
+          for (final t in tags) {
+            values.add((v: t, label: '#$t', detail: group?.name ?? 'tag'));
+          }
         }
       case 'in':
         for (final a in artifacts.where((a) => a.kind == ArtifactKind.folder)) {
@@ -203,7 +206,7 @@ extension QueryAssist on Project {
       final p = term.substring(1);
       final tags = tagCounts().keys.toList()..sort();
       for (final t in ranked(tags, (t) => t, p)) {
-        out.add(QuerySuggestion(start, end, '$not#$t ', '#$t', detail: 'tag', key: 'tags', value: t));
+        out.add(QuerySuggestion(start, end, '$not#$t ', '#$t', detail: tagGroupOf(t)?.name ?? 'tag', key: 'tags', value: t));
       }
     } else if (RegExp(r'^([a-z][a-z0-9-]*):').firstMatch(term) case final m? when _knownKey(m[1]!)) {
       final key = m[1]!;
