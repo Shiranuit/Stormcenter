@@ -254,6 +254,8 @@ Ways in: *New → Whiteboard from Mermaid…* (a dialog with the source, what it
 
 A web page is an artifact with `kind: web` and a `url` (http or https; `example.com` gets `https://`); its body is notes. Without a title it takes the site's name. Where the platform can (Windows with the WebView2 runtime, through `webview_windows`), it is shown live: opened as a page with back, forward, reload, an address field (enter an address to go there; *Keep this address* makes where you browsed to its address) and *Open in browser*; embedded in a page, 420 tall and usable; on a whiteboard, shown but not taking the mouse until double-clicked, then used in place. Elsewhere, or when the runtime is missing, it is a card with its title, address and *Open in browser*. At most 12 pages are live at once; more show as cards. Kanban cards show its site. *New → Web page…* asks for the address; pasting a lone link on a whiteboard makes a web page in the board's folder, its card where it lands. MCP: `create_artifact` with `kind: web` and `url`; `update_artifact` changes `url`.
 
+A file artifact holding an HTML page (`.html`, `.htm`) shows the same way, live from the file: on its page (with a button to open it in the browser), in its preview in other documents, and on whiteboard cards (double-clicked, used in place).
+
 ### Kanban boards
 
 A Kanban is an artifact with `kind: kanban`. It is for prioritising: columns left to right, and cards top to bottom by priority. Its payload is `boards/<id>.kanban.json`:

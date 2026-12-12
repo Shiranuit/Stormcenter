@@ -1347,7 +1347,17 @@ class EmbeddedBody extends StatelessWidget {
         ),
       );
     }
-    if (artifact.kind == ArtifactKind.file && artifact.file != null) {
+    if (artifact.kind == ArtifactKind.file && isHtmlFile(artifact.file)) {
+      children.add(
+        ClipRRect(
+          borderRadius: BorderRadius.circular(6),
+          child: SizedBox(
+            height: 420,
+            child: WebPageView(url: fileAddress(p.join(ws.project.root, artifact.file!)), title: artifact.title),
+          ),
+        ),
+      );
+    } else if (artifact.kind == ArtifactKind.file && artifact.file != null) {
       children.add(
         Row(
           children: [

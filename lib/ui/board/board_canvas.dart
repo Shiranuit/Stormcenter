@@ -21,6 +21,7 @@ import 'board_inspector.dart';
 import 'board_nodes.dart';
 import 'board_painters.dart';
 import '../toast.dart';
+import '../web_page.dart' show isHtmlFile;
 
 enum BoardTool { select, note, frame, sticky, text, rect, ellipse, polygon, line, arrow, comment }
 
@@ -913,6 +914,7 @@ class BoardCanvasState extends State<BoardCanvas> {
       // All its columns, at board scale.
       ArtifactKind.kanban => _kanbanSize(a.id) ?? (900.0, 500.0),
       ArtifactKind.web => (480.0, 360.0),
+      ArtifactKind.file when isHtmlFile(a.file) => (480.0, 360.0),
       ArtifactKind.image => (320.0, 260.0),
       _ => (300.0, 220.0),
     };
@@ -1577,6 +1579,7 @@ class BoardCanvasState extends State<BoardCanvas> {
     ArtifactKind.board => widget.depth < 3 && !widget.ancestors.contains(a.id),
     ArtifactKind.kanban => true,
     ArtifactKind.web => a.url != null,
+    ArtifactKind.file => isHtmlFile(a.file),
     _ => false,
   };
 
@@ -1585,7 +1588,7 @@ class BoardCanvasState extends State<BoardCanvas> {
   void enterNested(String nodeId) {
     final a = _ws.project.artifact(_board?.node(nodeId)?.artifact ?? '');
     final what = switch (a?.kind) {
-      ArtifactKind.web => 'Using the web page here',
+      ArtifactKind.web || ArtifactKind.file => 'Using the web page here',
       ArtifactKind.kanban => 'Working in the Kanban here',
       _ => 'Working in the board here',
     };
@@ -3342,7 +3345,7 @@ class BoardCanvasState extends State<BoardCanvas> {
             _BarButton(
               icon: Icons.zoom_in_map_rounded,
               tooltip: switch (a.kind) {
-                ArtifactKind.web => 'Use the page here (double-click)',
+                ArtifactKind.web || ArtifactKind.file => 'Use the page here (double-click)',
                 ArtifactKind.kanban => 'Work in the Kanban here (double-click)',
                 _ => 'Enter board (double-click)',
               },

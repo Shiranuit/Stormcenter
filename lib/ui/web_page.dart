@@ -10,6 +10,15 @@ import 'clipped_text.dart';
 import 'dialogs.dart' show defaultPlace;
 import 'toast.dart';
 
+/// Whether [path] is a web page (.html, .htm): shown live, as a link is.
+bool isHtmlFile(String? path) {
+  final lower = path?.toLowerCase() ?? '';
+  return lower.endsWith('.html') || lower.endsWith('.htm');
+}
+
+/// The address of the file at [path], for a [WebPageView].
+String fileAddress(String path) => Uri.file(path).toString();
+
 /// Opens [url] in the system's browser.
 Future<void> openInBrowser(String url) async {
   try {
