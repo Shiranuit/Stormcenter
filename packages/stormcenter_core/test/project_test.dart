@@ -2288,6 +2288,40 @@ Intro to places.
     expect(project.readKanban(k.id).scope.tags.join(','), 'fights,ui');
   });
 
+  test('a value left from another template can be cleared, in the same call as the retype', () {
+    project.defineField(
+      const FieldDef(key: 'build', kind: FieldKind.choice, types: ['idea'], options: [FieldOption('no'), FieldOption('built')]),
+    );
+    final a = project.createArtifact(title: 'Rules act on properties', type: 'idea', fields: {'build': 'built'});
+    project.setFields(a.id, type: 'question', status: 'open', values: {'build': null});
+    expect(project.require(a.id).fields.containsKey('build'), isFalse);
+    // Or later: retyped first, cleared after.
+    final b = project.createArtifact(title: 'Second', type: 'idea', fields: {'build': 'built'});
+    project.setFields(b.id, type: 'question', status: 'open');
+    expect(project.require(b.id).fields['build'], 'built', reason: 'kept until cleared');
+    project.setFields(b.id, values: {'build': null});
+    expect(project.require(b.id).fields.containsKey('build'), isFalse);
+    expect(() => project.setFields(b.id, values: {'build': 'built'}), throwsA(isA<ProjectException>()), reason: 'only clearing');
+  });
+
+  test('a Kanban of several types: a card moved into a status column takes it in its own type', () {
+    final k = project.createArtifact(title: 'Board', kind: ArtifactKind.kanban);
+    project.setKanbanScope(k.id, types: ['idea', 'question']);
+    project.setKanbanColumns(k.id, [
+      (id: null, title: 'Open', tag: 'status:open'),
+      (id: null, title: 'Decided', tag: 'status:decided'),
+    ]);
+    final q = project.createArtifact(title: 'Why?', type: 'question');
+    final idea = project.createArtifact(title: 'Parry', type: 'idea');
+    final plain = project.createArtifact(title: 'Loose note');
+    expect(project.readKanban(k.id).column('Open')!.cards, [q.id]);
+    project.placeOnKanban(k.id, plain.id, column: 'Open');
+    expect((project.require(plain.id).type, project.require(plain.id).status), ('question', 'open'), reason: 'the one type with it');
+    expect(() => project.placeOnKanban(k.id, idea.id, column: 'Open'), throwsA(isA<ProjectException>()), reason: 'ideas have no open');
+    project.placeOnKanban(k.id, idea.id, column: 'Decided');
+    expect(project.require(idea.id).status, 'decided');
+  });
+
   group('required fields and needed values', () {
     const build = FieldDef(
       key: 'build',

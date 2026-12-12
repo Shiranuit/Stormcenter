@@ -686,7 +686,7 @@ class _KanbanViewPanelState extends State<KanbanViewPanel> {
   List<Widget> _type(BuildContext context, Workspace ws, Kanban kanban) {
     final scope = kanban.scope;
     return [
-      const PanelNote('Take in only the documents of these types: pick one or several. Status columns need a single one.'),
+      const PanelNote('Take in only the documents of these types: pick one or several. In a status column, each card takes that status in its own type.'),
       PanelRow(
         icon: Icons.category_outlined,
         label: 'Any type',
