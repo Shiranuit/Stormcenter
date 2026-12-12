@@ -786,10 +786,11 @@ class _LayoutTile extends StatelessWidget {
         KanbanLayout.list => 'Compact rows',
       },
       waitDuration: const Duration(milliseconds: 500),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(8),
+      child: PanelInk(
+        radius: 8,
         onTap: onTap,
-        child: Container(
+        // Ink, not a Container: the highlight paints over its colour.
+        child: Ink(
           padding: const EdgeInsets.symmetric(vertical: 8),
           decoration: BoxDecoration(
             color: selected ? scheme.primary.withValues(alpha: 0.12) : null,
