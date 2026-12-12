@@ -602,6 +602,7 @@ Future<Artifact?> createFlow(
   String? aboutAnchor,
   String details = '',
   String? template,
+  String? type,
 }) async {
   // A web page is its address.
   if (kind == ArtifactKind.web) return newWebPageFlow(context, parent: parent, topLevel: topLevel);
@@ -617,6 +618,7 @@ Future<Artifact?> createFlow(
         about: about,
         details: details,
         template: template,
+        type: type,
       ),
     ),
   );
@@ -624,6 +626,7 @@ Future<Artifact?> createFlow(
   final noun = switch (idea) {
     ProjectSchema.question => 'Question',
     ProjectSchema.parked => 'Parked idea',
+    _ when type != null => ws.project.schema.type(type)?.name ?? type,
     _ => kindLabel(kind),
   };
   // The block only counts while the document it is in is still chosen.
@@ -641,11 +644,13 @@ Future<Artifact?> createFlow(
       title: result.title,
       kind: idea == null ? kind : ArtifactKind.document,
       parent: result.place,
-      type: idea == null ? null : ProjectSchema.idea,
+      type: idea == null ? type : ProjectSchema.idea,
       status: idea,
       body: result.details.isEmpty ? '' : '${result.details}\n',
       kanbanTemplate: result.template,
       template: result.docTemplate,
+      // Blank chosen: not even the type's default template.
+      blank: result.docTemplate == null,
     );
     if (result.about != null) p.link(Endpoint(a.id), Endpoint(result.about!, anchor));
     return a;
@@ -694,7 +699,11 @@ class _CreateDialog extends StatefulWidget {
     required this.about,
     this.details = '',
     this.template,
+    this.type,
   });
+
+  /// The type of document made, whose templates are offered.
+  final String? type;
 
   /// The document template chosen to start with.
   final String? template;
@@ -716,7 +725,7 @@ class _CreateDialogState extends State<_CreateDialog> {
   late String? _about = widget.about;
   bool _choosingAbout = false;
   KanbanTemplate _template = KanbanTemplate.priority;
-  late String? _docTemplate = widget.template;
+  late String? _docTemplate = widget.template ?? WorkspaceScope.read(context).project.defaultTemplate(widget.type)?.key;
 
   bool get _isIdea => widget.idea != null;
 
@@ -744,9 +753,21 @@ class _CreateDialogState extends State<_CreateDialog> {
       ProjectSchema.question => 'New question',
       ProjectSchema.parked => 'Park an idea',
       _ when widget.kind == ArtifactKind.kanban => 'New Kanban',
+      _ when widget.type != null => 'New ${(ws.project.schema.type(widget.type)?.name ?? widget.type!).toLowerCase()}',
       _ => 'New ${kindLabel(widget.kind).toLowerCase()}',
     };
     final label = TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: scheme.onSurfaceVariant);
+    // The templates to start from: the type's, or all of them grouped by
+    // type, the defaults first.
+    final types = ws.project.schema.types.keys.toList();
+    final offered = [
+      for (final t in ws.project.templates)
+        if (widget.type == null || t.type == widget.type) t,
+    ]..sort((a, b) {
+        int rank(DocTemplate t) => t.type == null ? types.length : types.indexOf(t.type!).clamp(0, types.length);
+        final byType = rank(a) - rank(b);
+        return byType != 0 ? byType : (b.isDefault ? 1 : 0) - (a.isDefault ? 1 : 0);
+      });
 
     return AlertDialog(
       title: Text(heading),
@@ -802,7 +823,7 @@ class _CreateDialogState extends State<_CreateDialog> {
               ],
               onChanged: (v) => setState(() => _place = v),
             ),
-            if (widget.kind == ArtifactKind.document && !_isIdea && ws.project.templates.isNotEmpty) ...[
+            if (widget.kind == ArtifactKind.document && !_isIdea && offered.isNotEmpty) ...[
               const SizedBox(height: 16),
               Text('Template', style: label),
               const SizedBox(height: 4),
@@ -812,12 +833,35 @@ class _CreateDialogState extends State<_CreateDialog> {
                 decoration: const InputDecoration(isDense: true),
                 items: [
                   const DropdownMenuItem(value: null, child: Text('Blank')),
-                  for (final t in ws.project.templates)
+                  for (final t in offered)
                     DropdownMenuItem(
                       value: t.key,
-                      child: Text(
-                        [t.title, if (t.description != null) t.description!].join(' · '),
-                        overflow: TextOverflow.ellipsis,
+                      child: Row(
+                        children: [
+                          // Without a type asked for, each template says
+                          // which type it makes.
+                          if (widget.type == null) ...[
+                            Icon(
+                              iconNamed(ws.project.schema.type(t.type)?.icon) ?? Icons.description_outlined,
+                              size: 16,
+                              color: hexColor(ws.project.schema.type(t.type)?.color) ?? scheme.onSurfaceVariant,
+                            ),
+                            const SizedBox(width: 8),
+                          ],
+                          Flexible(
+                            child: Text(
+                              [
+                                switch (widget.type == null ? ws.project.schema.type(t.type) : null) {
+                                  final type? => '${type.name}: ${t.title}',
+                                  null => t.title,
+                                },
+                                if (t.isDefault) 'default',
+                                ?t.description,
+                              ].join(' · '),
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                 ],

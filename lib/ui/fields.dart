@@ -974,7 +974,7 @@ class TypeList extends StatelessWidget {
               child: Padding(
                 padding: const EdgeInsets.only(left: 6),
                 child: Text(
-                  'TYPES',
+                  'TYPES AND TEMPLATES',
                   style: TextStyle(fontSize: 11.5, letterSpacing: 0.6, fontWeight: FontWeight.w600, color: scheme.onSurfaceVariant),
                 ),
               ),
@@ -988,9 +988,13 @@ class TypeList extends StatelessWidget {
         ),
         Padding(
           padding: const EdgeInsets.fromLTRB(8, 0, 8, 6),
-          child: Text('What documents are, and the statuses they move through. Open one to edit its moves.', style: muted),
+          child: Text(
+            'What documents are, the statuses they move through, and the templates they start from. '
+            'Open a type to edit its statuses and moves.',
+            style: muted,
+          ),
         ),
-        for (final t in types)
+        for (final t in types) ...[
           Material(
             color: ws.openedType == t.key ? scheme.secondaryContainer : Colors.transparent,
             borderRadius: BorderRadius.circular(6),
@@ -1038,10 +1042,38 @@ class TypeList extends StatelessWidget {
               ),
             ),
           ),
+          for (final tpl in templatesOf(ws.project, t.key)) TemplateRow(template: tpl, indent: 22),
+          NewTemplateButton(type: t.key, indent: 22),
+          const SizedBox(height: 4),
+        ],
+        const Divider(height: 16),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(8, 4, 8, 2),
+          child: Row(
+            children: [
+              Icon(Icons.description_outlined, size: 16, color: scheme.onSurfaceVariant),
+              const SizedBox(width: 8),
+              const Text('Plain documents', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600)),
+            ],
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(32, 0, 8, 2),
+          child: Text('Templates for documents without a type.', style: muted),
+        ),
+        for (final tpl in templatesOf(ws.project, null)) TemplateRow(template: tpl, indent: 22),
+        NewTemplateButton(type: null, indent: 22),
       ],
     );
   }
 }
+
+/// The templates of type [type] (null: those without a known type), the
+/// default first.
+List<DocTemplate> templatesOf(Project project, String? type) => [
+  for (final t in project.templates)
+    if (type == null ? project.schema.type(t.type) == null : t.type == type) t,
+]..sort((a, b) => (b.isDefault ? 1 : 0) - (a.isDefault ? 1 : 0));
 
 /// Opens type [key]'s page (its statuses and moves); any dialog open over
 /// the workspace closes.
@@ -1080,26 +1112,47 @@ Future<void> editTemplateFlow(BuildContext context, DocTemplate? template, {DocT
   ws.openTemplate(key);
 }
 
-/// The Templates tab: every template, to edit, start a document from, make
-/// a type's default or remove; and New template.
-class TemplateList extends StatelessWidget {
-  const TemplateList({super.key});
+/// A new template for documents of type [type] (none: plain documents),
+/// opened on its page. The first template of a type becomes its default.
+Future<void> newTemplateFor(BuildContext context, String? type) async {
+  final ws = WorkspaceScope.read(context);
+  final first = type != null && !ws.project.templates.any((t) => t.type == type);
+  final name = type == null ? 'Untitled template' : '${ws.project.schema.type(type)?.name ?? type} template';
+  final key = ws.mutate(
+    label: 'Add template',
+    (p) => p.defineTemplate(
+      DocTemplate(key: p.freshTemplateKey(name), name: name, type: type, status: null, isDefault: first),
+    ),
+  )?.key;
+  if (key == null) return;
+  if (context.mounted) Navigator.of(context, rootNavigator: true).popUntil((r) => r.isFirst);
+  ws.openTemplate(key);
+}
 
-  Future<void> _menu(BuildContext context, DocTemplate t, Offset at) async {
+/// A template in a list (under its type): its name, whether it is the
+/// default, what it is for; click to open it, right-click or ⋯ for the
+/// rest (start a document, duplicate, default, remove).
+class TemplateRow extends StatelessWidget {
+  const TemplateRow({super.key, required this.template, this.indent = 0});
+  final DocTemplate template;
+  final double indent;
+
+  Future<void> _menu(BuildContext context, Offset at) async {
+    final t = template;
     final ws = WorkspaceScope.read(context);
     final type = ws.project.schema.type(t.type);
     final choice = await menuAt(context, at, [
-      const PopupMenuItem(value: 'edit', height: 34, child: Text('Open')),
-      const PopupMenuItem(value: 'new', height: 34, child: Text('New document from it…')),
-      const PopupMenuItem(value: 'copy', height: 34, child: Text('Duplicate')),
+      optionItem('edit', 'Open', icon: Icons.open_in_new_rounded),
+      optionItem('new', 'New document from it…', icon: Icons.note_add_outlined),
+      optionItem('copy', 'Duplicate', icon: Icons.copy_rounded),
       if (type != null)
-        PopupMenuItem(
-          value: 'default',
-          height: 34,
-          child: Text(t.isDefault ? 'Stop being the default' : 'Make it the default for ${type.name.toLowerCase()}s'),
+        optionItem(
+          'default',
+          t.isDefault ? 'Stop being the default' : 'Make it the default for ${type.name.toLowerCase()}s',
+          icon: t.isDefault ? Icons.star_rounded : Icons.star_outline_rounded,
         ),
       const PopupMenuDivider(),
-      const PopupMenuItem(value: 'remove', height: 34, child: Text('Remove…')),
+      optionItem('remove', 'Remove…', icon: Icons.delete_outline_rounded),
     ]);
     if (!context.mounted) return;
     switch (choice) {
@@ -1125,127 +1178,111 @@ class TemplateList extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final t = template;
     final ws = WorkspaceScope.of(context);
     final scheme = Theme.of(context).colorScheme;
     final muted = TextStyle(fontSize: 12, color: scheme.onSurfaceVariant);
-    final templates = ws.project.templates;
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(8, 6, 8, 12),
-      children: [
-        Row(
-          children: [
-            Expanded(
-              child: Padding(
-                padding: const EdgeInsets.only(left: 6),
-                child: Text(
-                  'TEMPLATES',
-                  style: TextStyle(fontSize: 11.5, letterSpacing: 0.6, fontWeight: FontWeight.w600, color: scheme.onSurfaceVariant),
-                ),
-              ),
-            ),
-            TextButton.icon(
-              onPressed: () => editTemplateFlow(context, null),
-              icon: const Icon(Icons.add_rounded, size: 17),
-              label: const Text('New template'),
-            ),
-          ],
-        ),
-        if (templates.isEmpty)
-          Padding(
-            padding: const EdgeInsets.all(8),
-            child: Text(
-              'A template is the skeleton a kind of document starts from: its type and status, tags, field values '
-              'and text. One per type can be its default.',
-              style: muted,
-            ),
-          ),
-        for (final t in templates)
-          Builder(
-            builder: (row) {
-              final type = ws.project.schema.type(t.type);
-              return Material(
-                // The template whose page is open.
-                color: ws.openedTemplate == t.key ? scheme.secondaryContainer : Colors.transparent,
-                borderRadius: BorderRadius.circular(6),
-                child: InkWell(
-                  borderRadius: BorderRadius.circular(6),
-                  onTap: () => editTemplateFlow(context, t),
-                  onSecondaryTapUp: (d) => _menu(row, t, d.globalPosition),
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(8, 7, 4, 7),
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Padding(
-                          padding: const EdgeInsets.only(top: 1),
-                          child: Icon(
-                            iconNamed(type?.icon) ?? Icons.description_outlined,
-                            size: 16,
-                            color: hexColor(type?.color) ?? scheme.onSurfaceVariant,
+    final type = ws.project.schema.type(t.type);
+    return Builder(
+      builder: (row) => Padding(
+        padding: EdgeInsets.only(left: indent),
+        child: Material(
+          // The template whose page is open.
+          color: ws.openedTemplate == t.key ? scheme.secondaryContainer : Colors.transparent,
+          borderRadius: BorderRadius.circular(6),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(6),
+            onTap: () => editTemplateFlow(context, t),
+            onSecondaryTapUp: (d) => _menu(row, d.globalPosition),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(8, 4, 2, 4),
+              child: Row(
+                children: [
+                  Icon(Icons.description_outlined, size: 15, color: scheme.onSurfaceVariant),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Tooltip(
+                      message: [
+                        ?t.description,
+                        if (t.tags.isNotEmpty) t.tags.map((x) => '#$x').join(' '),
+                        if (t.sections.isNotEmpty) 'Sections: ${t.sections.join(' / ')}',
+                      ].join('\n'),
+                      waitDuration: const Duration(milliseconds: 600),
+                      child: Row(
+                        children: [
+                          Flexible(
+                            child: Text(t.title, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13)),
                           ),
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Row(
-                                children: [
-                                  Flexible(
-                                    child: Text(
-                                      t.title,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
-                                    ),
-                                  ),
-                                  if (t.isDefault) ...[
-                                    const SizedBox(width: 6),
-                                    Tooltip(
-                                      message: 'New ${type?.name.toLowerCase() ?? t.type}s start from it',
-                                      child: Container(
-                                        padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-                                        decoration: BoxDecoration(
-                                          color: scheme.secondaryContainer,
-                                          borderRadius: BorderRadius.circular(6),
-                                        ),
-                                        child: Text('default', style: TextStyle(fontSize: 10.5, color: scheme.onSecondaryContainer)),
-                                      ),
-                                    ),
-                                  ],
-                                ],
+                          if (t.isDefault) ...[
+                            const SizedBox(width: 6),
+                            Tooltip(
+                              message: 'New ${type?.name.toLowerCase() ?? t.type}s start from it',
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                                decoration: BoxDecoration(
+                                  color: scheme.secondaryContainer,
+                                  borderRadius: BorderRadius.circular(6),
+                                ),
+                                child: Text('default', style: TextStyle(fontSize: 10.5, color: scheme.onSecondaryContainer)),
                               ),
-                              Text(
-                                [
-                                  type?.name ?? 'No type',
-                                  if (t.tags.isNotEmpty) t.tags.map((x) => '#$x').join(' '),
-                                ].join(' · '),
-                                style: muted,
-                              ),
-                              if (t.description != null) Text(t.description!, style: muted),
-                              if (t.sections.isNotEmpty)
-                                Text('Sections: ${t.sections.join(' / ')}', style: muted, maxLines: 2, overflow: TextOverflow.ellipsis),
-                            ],
-                          ),
-                        ),
-                        Builder(
-                          builder: (button) => IconButton(
-                            tooltip: 'More',
-                            visualDensity: VisualDensity.compact,
-                            icon: const Icon(Icons.more_horiz_rounded, size: 18),
-                            onPressed: () {
-                              final box = button.findRenderObject()! as RenderBox;
-                              _menu(button, t, box.localToGlobal(box.size.bottomLeft(Offset.zero)));
-                            },
-                          ),
-                        ),
-                      ],
+                            ),
+                          ],
+                          if (t.tags.isNotEmpty) ...[
+                            const SizedBox(width: 6),
+                            Flexible(
+                              child: Text(t.tags.map((x) => '#$x').join(' '), overflow: TextOverflow.ellipsis, style: muted),
+                            ),
+                          ],
+                        ],
+                      ),
                     ),
                   ),
-                ),
-              );
-            },
+                  Builder(
+                    builder: (button) => IconButton(
+                      tooltip: 'More',
+                      visualDensity: VisualDensity.compact,
+                      iconSize: 17,
+                      icon: const Icon(Icons.more_horiz_rounded),
+                      onPressed: () {
+                        final box = button.findRenderObject()! as RenderBox;
+                        _menu(button, box.localToGlobal(box.size.bottomLeft(Offset.zero)));
+                      },
+                    ),
+                  ),
+                ],
+              ),
+            ),
           ),
-      ],
+        ),
+      ),
+    );
+  }
+}
+
+/// A small "+ New template" under a type's templates.
+class NewTemplateButton extends StatelessWidget {
+  const NewTemplateButton({super.key, required this.type, this.indent = 0});
+  final String? type;
+  final double indent;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Padding(
+      padding: EdgeInsets.only(left: indent),
+      child: Align(
+        alignment: Alignment.centerLeft,
+        child: TextButton.icon(
+          style: TextButton.styleFrom(
+            foregroundColor: scheme.onSurfaceVariant,
+            visualDensity: VisualDensity.compact,
+            textStyle: const TextStyle(fontSize: 12.5),
+          ),
+          onPressed: () => newTemplateFor(context, type),
+          icon: const Icon(Icons.add_rounded, size: 15),
+          label: const Text('New template'),
+        ),
+      ),
     );
   }
 }

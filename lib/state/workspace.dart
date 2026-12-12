@@ -5,7 +5,7 @@ import 'package:flutter/widgets.dart';
 
 import '../agent/agent_service.dart';
 
-enum SidebarTab { tree, questions, parked, tags, templates, types }
+enum SidebarTab { tree, questions, parked, tags, types }
 
 enum PanelTab {
   links,
