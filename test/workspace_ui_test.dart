@@ -216,7 +216,7 @@ void main() {
     await drain(tester);
   });
 
-  testWidgets('the Templates tab lists templates; one unfolds to its fields and rules', variant: _linux, (tester) async {
+  testWidgets('the Templates tab lists templates; one unfolds to its rules, its page has its fields', variant: _linux, (tester) async {
     await pumpApp(tester);
     await tester.tap(find.byTooltip('Templates'));
     await tester.pumpAndSettle();
@@ -226,10 +226,13 @@ void main() {
     await tester.pumpAndSettle();
     expect(ws.openedTemplate, ProjectSchema.question);
     expect(find.byType(TemplatePage), findsOneWidget);
-    expect(inTree(find.text('FIELDS')), findsOneWidget, reason: 'unfolded');
-    expect(inTree(find.text('RULES')), findsOneWidget);
+    expect(inTree(find.text('New rule')), findsOneWidget, reason: 'unfolded');
+    expect(inTree(find.text('Status')), findsNothing, reason: 'fields are on its page');
+    final page = find.byType(TemplatePage);
+    expect(find.descendant(of: page, matching: find.text('FIELDS')), findsOneWidget);
+    expect(find.descendant(of: page, matching: find.text('RULES')), findsNothing, reason: 'rules are in the tree');
 
-    await tester.tap(inTree(find.text('Status')));
+    await tester.tap(find.descendant(of: page, matching: find.text('Status')));
     await tester.pumpAndSettle();
     expect(ws.openedField, (template: ProjectSchema.question, field: 'status'));
     expect(find.byType(TemplateFieldPage), findsOneWidget);
@@ -301,10 +304,9 @@ void main() {
       ),
     );
     await pumpApp(tester);
-    ws.tab = SidebarTab.templates;
-    ws.schemaOpen.add('template:idea');
+    ws.openTemplate('idea');
     await tester.pumpAndSettle();
-    await tester.tap(find.descendant(of: find.byType(TemplateTree), matching: find.text('Build')));
+    await tester.tap(find.descendant(of: find.byType(TemplatePage), matching: find.text('Build')));
     await tester.pumpAndSettle();
     expect(find.byType(TemplateFieldPage), findsOneWidget, reason: 'in the middle, not a dialog');
     expect(find.byType(Dialog), findsNothing);
@@ -1056,9 +1058,9 @@ void main() {
     ws.open(a.id);
     await tester.pumpAndSettle();
 
-    // A plain document has no fields: its template gives them.
+    // A plain document has no fields but its own: its template gives them.
     expect(find.text('Priority'), findsNothing);
-    await tester.tap(find.widgetWithText(TextButton, 'Template'));
+    await tester.tap(find.text('Plain document'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Idea').last);
     await tester.pumpAndSettle();
@@ -1112,19 +1114,53 @@ void main() {
     expect(errors, isEmpty);
   });
 
-  testWidgets('a plain document picks its type from the header when no field applies', variant: _linux, (tester) async {
+  testWidgets('a plain document picks its template, and has fields of its own', variant: _linux, (tester) async {
     final a = project.createArtifact(title: 'Loose note');
     await pumpApp(tester);
     ws.open(a.id);
     await tester.pumpAndSettle();
     expect(find.text('Status'), findsNothing);
-    await tester.tap(find.widgetWithText(TextButton, 'Template'));
+
+    // A field of its own: name and kind, then its values from its menu.
+    await tester.tap(find.text('Add a field'));
+    await tester.pumpAndSettle();
+    await tester.enterText(inDialog(find.byType(TextField)), 'Mood');
+    await tester.pump();
+    await tester.tap(inDialog(find.text('Add')));
+    await tester.pumpAndSettle();
+    expect(project.require(a.id).ownFields.single.key, 'mood');
+    expect(ws.undoLabel, 'Add field');
+    await tester.tap(find.text('Mood'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Edit field…'));
+    await tester.pumpAndSettle();
+    await tester.enterText(inDialog(find.widgetWithText(TextField, 'Values')), 'Calm\nTense: before a fight');
+    await tester.tap(inDialog(find.text('Save')));
+    await tester.pumpAndSettle();
+    expect(project.require(a.id).ownFields.single.options.map((o) => o.value), ['calm', 'tense']);
+    final mood = find.ancestor(of: find.text('Mood'), matching: find.byType(Row)).first;
+    await tester.tap(find.descendant(of: mood, matching: find.text('Empty')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Tense').last);
+    await tester.pumpAndSettle();
+    expect(project.require(a.id).fields['mood'], 'tense');
+
+    // A template too: the field stays its own.
+    await tester.tap(find.text('Plain document'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Idea').last);
     await tester.pumpAndSettle();
     expect(project.require(a.id).type, 'idea');
-    expect(find.text('Status'), findsOneWidget, reason: 'the panel takes over');
+    expect(find.text('Status'), findsOneWidget);
+    expect(find.text('Mood'), findsOneWidget);
+
+    await tester.tap(find.text('Mood'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Remove from this document'));
+    await tester.pumpAndSettle();
+    expect((project.require(a.id).ownFields.length, project.require(a.id).fields.containsKey('mood')), (0, false));
     expect(errors, isEmpty);
+    await drain(tester);
   });
 
   testWidgets('search filters by status and field', variant: _linux, (tester) async {

@@ -98,7 +98,7 @@ String? _accent(Project project, Artifact a) {
     }
     return _tagPalette[hash % _tagPalette.length];
   }
-  for (final f in project.schema.fieldsFor(a.type)) {
+  for (final f in project.schema.fieldsOf(a)) {
     final v = a.fields[f.key];
     for (final value in v is List ? v : [?v]) {
       if (f.options.where((o) => o.value == '$value').firstOrNull?.color case final c?) return c;

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:yaml/yaml.dart';
 
 import 'model.dart';
+import 'schema.dart';
 
 class ArtifactFormatException implements Exception {
   ArtifactFormatException(this.message);
@@ -24,6 +25,7 @@ Artifact parseArtifact(String text) {
   }
   final tags = yaml['tags'];
   final fields = yaml['fields'];
+  final own = yaml['ownFields'];
   return Artifact(
     id: id,
     title: yaml['title']?.toString() ?? 'Untitled',
@@ -34,6 +36,12 @@ Artifact parseArtifact(String text) {
     type: _text(yaml['type']),
     status: _text(yaml['status']),
     fields: fields is Map ? {for (final e in fields.entries) '${e.key}': _plain(e.value)} : {},
+    ownFields: own is Map
+        ? [
+            for (final e in own.entries)
+              if (e.value is Map) FieldDef.fromJson('${e.key}', (_plain(e.value) as Map).cast()).bare,
+          ]
+        : [],
     file: yaml['file']?.toString(),
     url: _text(yaml['url']),
     created: yaml['created']?.toString() ?? '',
@@ -64,6 +72,7 @@ String serializeArtifact(Artifact a) {
   if (a.type != null) b.writeln('type: ${jsonEncode(a.type)}');
   if (a.status != null) b.writeln('status: ${jsonEncode(a.status)}');
   if (a.fields.isNotEmpty) b.writeln('fields: ${jsonEncode(a.fields)}');
+  if (a.ownFields.isNotEmpty) b.writeln('ownFields: ${jsonEncode({for (final f in a.ownFields) f.key: f.bare.toJson()})}');
   if (a.file != null) b.writeln('file: ${jsonEncode(a.file)}');
   if (a.url != null) b.writeln('url: ${jsonEncode(a.url)}');
   b

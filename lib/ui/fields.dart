@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../state/workspace.dart';
 import 'dialogs.dart';
 import 'style.dart';
+import 'templates.dart' show newDocumentFieldFlow;
 import 'toast.dart';
 
 // ------------------------------------------------------------------ values
@@ -97,8 +98,8 @@ class FieldBadge extends StatelessWidget {
 /// The badges of [a]'s fields shown on cards, leaving out [skip] (a
 /// Kanban column's own field, which its header already says).
 List<Widget> cardFieldBadges(ProjectSchema schema, Artifact a, {String? skip}) => [
-  for (final f in schema.fields.values)
-    if (f.onCards && f.key != skip && f.appliesTo(a.type))
+  for (final f in schema.fieldsOf(a))
+    if (f.onCards && f.key != skip)
       if (a.fields[f.key] case final v? when v != false && !(v is List && v.isEmpty)) FieldBadge(field: f, value: v),
 ];
 
@@ -109,10 +110,9 @@ class FieldsPanel extends StatelessWidget {
   const FieldsPanel({super.key, required this.artifact});
   final Artifact artifact;
 
-  /// Whether [a] has a panel: a document of a template (or one with
-  /// values left from one).
-  static bool shows(ProjectSchema schema, Artifact a) =>
-      a.kind == ArtifactKind.document && (a.type != null || a.fields.isNotEmpty);
+  /// Whether [a] has a panel: every document has (its template, its
+  /// fields, a field of its own to add).
+  static bool shows(ProjectSchema schema, Artifact a) => a.kind == ArtifactKind.document;
 
   @override
   Widget build(BuildContext context) {
@@ -131,6 +131,15 @@ class FieldsPanel extends StatelessWidget {
             PropertyRow(label: 'Status', child: StatusButton(artifact: a)),
           for (final f in schema.fieldsFor(a.type))
             PropertyRow(label: f.name, tooltip: f.description, child: FieldEditor(artifact: a, field: f)),
+          // Its fields of its own, after its template's: their name opens a
+          // menu to edit or remove them.
+          for (final f in schema.fieldsOf(a).skip(schema.fieldsFor(a.type).length))
+            PropertyRow(
+              label: f.name,
+              tooltip: '${f.description == null ? '' : '${f.description}\n'}A field of this document only. Click to edit or remove it.',
+              onLabel: (label, at) => _ownFieldMenu(label, at, a, f),
+              child: FieldEditor(artifact: a, field: f),
+            ),
           _TemplateActions(artifact: a),
         ],
       ),
@@ -165,8 +174,14 @@ class _TemplateActions extends StatelessWidget {
       }
     }
 
-    return Row(
+    return Wrap(
       children: [
+        TextButton.icon(
+          style: style,
+          icon: const Icon(Icons.add_rounded, size: 15),
+          label: const Text('Add a field'),
+          onPressed: () => newDocumentFieldFlow(context, a),
+        ),
         if (own != null)
           Builder(
             builder: (button) => TextButton.icon(
@@ -191,8 +206,12 @@ class _TemplateActions extends StatelessWidget {
                   name: name,
                   icon: from?.icon,
                   color: from?.color,
-                  // Its template's fields and rules, its values to start with.
-                  fields: from?.fields ?? const [],
+                  // Its template's fields and rules, and its own; its values to start with.
+                  fields: [
+                    ...?from?.fields,
+                    for (final f in a.ownFields)
+                      if (from?.field(f.key) == null) f,
+                  ],
                   rules: from?.rules ?? const [],
                   values: {...?from?.values, ...a.fields},
                   tags: a.tags,
@@ -210,15 +229,31 @@ class _TemplateActions extends StatelessWidget {
 }
 
 class PropertyRow extends StatelessWidget {
-  const PropertyRow({super.key, required this.label, required this.child, this.tooltip});
+  const PropertyRow({super.key, required this.label, required this.child, this.tooltip, this.onLabel});
   final String label;
   final String? tooltip;
   final Widget child;
 
+  /// A click on the label, with where it was.
+  final void Function(BuildContext label, Offset at)? onLabel;
+
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final text = Text(label, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant));
+    final Widget text = onLabel == null
+        ? Text(label, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant))
+        : Builder(
+            builder: (cell) => InkWell(
+              borderRadius: BorderRadius.circular(4),
+              onTapUp: (d) => onLabel!(cell, d.globalPosition),
+              onTap: () {},
+              child: Text(
+                label,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant, decoration: TextDecoration.underline, decorationStyle: TextDecorationStyle.dotted),
+              ),
+            ),
+          );
     return ConstrainedBox(
       constraints: const BoxConstraints(minHeight: 30),
       child: Row(
@@ -394,7 +429,7 @@ class _TypeValue extends StatelessWidget {
     return PropertyCell(
       onTapUp: (d) => pickTypeFlow(context, artifact, d.globalPosition),
       child: type == null
-          ? null
+          ? Text('Plain document', style: TextStyle(fontSize: 13, color: scheme.outline))
           : Row(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -579,4 +614,151 @@ Future<String?> pickArtifact(BuildContext context, {required String title, Set<S
       ),
     ),
   );
+}
+
+// ------------------------------------------------------ fields of its own
+
+/// The menu of [f], a field of [a]'s own: edit it, or remove it with its
+/// value.
+Future<void> _ownFieldMenu(BuildContext context, Offset at, Artifact a, FieldDef f) async {
+  final ws = WorkspaceScope.read(context);
+  final picked = await menuAt(context, at, [
+    optionItem('edit', 'Edit field…', icon: Icons.edit_outlined),
+    optionItem('remove', 'Remove from this document', icon: Icons.delete_outline_rounded),
+  ]);
+  if (!context.mounted) return;
+  switch (picked) {
+    case 'edit':
+      final changed = await showDialog<FieldDef>(context: context, builder: (_) => _OwnFieldDialog(field: f));
+      if (changed != null) ws.mutate(label: 'Edit field', (p) => p.setFields(a.id, ownFields: {f.key: changed}));
+    case 'remove':
+      ws.mutate(label: 'Remove field', (p) => p.setFields(a.id, ownFields: {f.key: null}));
+  }
+}
+
+/// A field of a document's own: its name, what it records, its values (a
+/// choice), whether it shows on cards. Its kind stays; rules are a
+/// template's.
+class _OwnFieldDialog extends StatefulWidget {
+  const _OwnFieldDialog({required this.field});
+  final FieldDef field;
+
+  @override
+  State<_OwnFieldDialog> createState() => _OwnFieldDialogState();
+}
+
+class _OwnFieldDialogState extends State<_OwnFieldDialog> {
+  late final _name = TextEditingController(text: widget.field.name);
+  late final _about = TextEditingController(text: widget.field.description ?? '');
+  late final _values = TextEditingController(
+    text: [for (final o in widget.field.options) o.description == null ? o.name : '${o.name}: ${o.description}'].join('\n'),
+  );
+  late var _onCards = widget.field.onCards;
+  late var _open = widget.field.open;
+
+  @override
+  void dispose() {
+    _name.dispose();
+    _about.dispose();
+    _values.dispose();
+    super.dispose();
+  }
+
+  static String _keyOf(String name) =>
+      name.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), '-').replaceAll(RegExp(r'^-+|-+$'), '');
+
+  /// The values, one per line as `Name` or `Name: meaning`: one already
+  /// there (by name or value) keeps its value and colour.
+  List<FieldOption> _options() {
+    final f = widget.field;
+    final out = <FieldOption>[];
+    for (final line in _values.text.split('\n')) {
+      final colon = line.indexOf(':');
+      final name = (colon < 0 ? line : line.substring(0, colon)).trim();
+      final meaning = colon < 0 ? null : line.substring(colon + 1).trim();
+      if (name.isEmpty) continue;
+      final old = f.options.where((o) => o.name.toLowerCase() == name.toLowerCase() || o.value == name).firstOrNull;
+      final value = old?.value ?? _keyOf(name);
+      if (value.isEmpty || out.any((o) => o.value == value)) continue;
+      out.add(
+        FieldOption(
+          value,
+          label: name == value ? null : name,
+          description: meaning == null || meaning.isEmpty ? null : meaning,
+          color: old?.color ?? colorHex(tagPalette[(f.options.length + out.length) % tagPalette.length]),
+          strike: old?.strike ?? false,
+        ),
+      );
+    }
+    return out;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final f = widget.field;
+    final scheme = Theme.of(context).colorScheme;
+    return AlertDialog(
+      title: Text('${f.name} · ${fieldKindLabel(f.kind).toLowerCase()}'),
+      content: SizedBox(
+        width: 440,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            TextField(controller: _name, autofocus: true, decoration: const InputDecoration(labelText: 'Name')),
+            const SizedBox(height: 10),
+            TextField(controller: _about, decoration: const InputDecoration(labelText: 'What it records')),
+            if (f.isChoice) ...[
+              const SizedBox(height: 10),
+              TextField(
+                controller: _values,
+                minLines: 3,
+                maxLines: 10,
+                decoration: const InputDecoration(labelText: 'Values', hintText: 'One per line: Name, or Name: what it means', alignLabelWithHint: true),
+              ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                dense: true,
+                title: const Text('Other values'),
+                subtitle: const Text('A value outside the list is accepted too'),
+                value: _open,
+                onChanged: (v) => setState(() => _open = v),
+              ),
+            ],
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              dense: true,
+              title: const Text('On cards'),
+              subtitle: const Text('Shown on whiteboard and Kanban cards'),
+              value: _onCards,
+              onChanged: (v) => setState(() => _onCards = v),
+            ),
+            Text('A field of this document only: rules are a template\'s.', style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+        FilledButton(
+          onPressed: () {
+            final name = _name.text.trim();
+            final about = _about.text.trim();
+            Navigator.pop(
+              context,
+              FieldDef(
+                key: f.key,
+                kind: f.kind,
+                label: name.isEmpty || name == f.key ? null : name,
+                description: about.isEmpty ? null : about,
+                options: f.isChoice ? _options() : const [],
+                open: f.isChoice && _open,
+                onCards: _onCards,
+              ),
+            );
+          },
+          child: const Text('Save'),
+        ),
+      ],
+    );
+  }
 }

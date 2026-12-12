@@ -2220,6 +2220,52 @@ Intro to places.
     });
   });
 
+  group('fields of a document\'s own', () {
+    const mood = FieldDef(key: 'mood', kind: FieldKind.choice, options: [FieldOption('calm'), FieldOption('tense')]);
+
+    test('a plain document gets a field of its own, checked, and it is in the file', () {
+      final a = project.createArtifact(title: 'Loose note');
+      expect(() => project.setFields(a.id, values: {'mood': 'calm'}), throwsA(isA<ProjectException>()), reason: 'no field yet');
+      project.setFields(a.id, ownFields: {'mood': mood}, values: {'mood': 'calm'});
+      expect(() => project.setFields(a.id, values: {'mood': 'angry'}), throwsA(isA<ProjectException>()));
+      final back = Project.open(project.root).require(a.id);
+      expect((back.ownFields.single.key, back.fields['mood']), ('mood', 'calm'));
+      expect(project.schema.fields['mood']?.kind, FieldKind.choice, reason: 'views and search see it');
+      expect(project.find(project.parseQuery('mood:calm')).hits.map((x) => x.artifact.id), [a.id]);
+    });
+
+    test('a document of a template has its own beside the template\'s; rules stay off them', () {
+      final a = project.createArtifact(title: 'Parry', type: 'idea', ownFields: [const FieldDef(key: 'cost', kind: FieldKind.number, min: 0, max: 3)]);
+      expect(a.ownFields.single.max, isNull, reason: 'no rules on a field of its own');
+      project.setFields(a.id, values: {'cost': 99});
+      expect(project.schema.fieldsOf(a).map((f) => f.key), ['cost']);
+      // A key its template has can't be its own.
+      project.defineTemplate(project.template('idea')!.copyWith(fields: [...project.template('idea')!.fields, mood]));
+      expect(() => project.setFields(a.id, ownFields: {'mood': mood}), throwsA(isA<ProjectException>()));
+    });
+
+    test('the same key is the same field: another kind is refused', () {
+      final a = project.createArtifact(title: 'A', ownFields: [mood]);
+      final b = project.createArtifact(title: 'B');
+      expect(
+        () => project.setFields(b.id, ownFields: {'mood': const FieldDef(key: 'mood', kind: FieldKind.number)}),
+        throwsA(isA<ProjectException>().having((e) => e.message, 'message', contains('"A"'))),
+      );
+      project.setFields(a.id, ownFields: {'mood': const FieldDef(key: 'mood', kind: FieldKind.number)});
+      expect(project.require(a.id).ownFields.single.kind, FieldKind.number, reason: 'its only holder can change it');
+    });
+
+    test('removed, its value goes with it; undo brings both back', () {
+      final a = project.createArtifact(title: 'A', ownFields: [mood], fields: {'mood': 'tense'});
+      project.transaction('Remove field', () => project.setFields(a.id, ownFields: {'mood': null}));
+      expect(project.require(a.id).ownFields, isEmpty);
+      expect(project.require(a.id).fields, isEmpty);
+      expect(project.schema.fields.containsKey('mood'), isFalse);
+      project.undo();
+      expect(project.require(a.id).fields['mood'], 'tense');
+    });
+  });
+
   group('templates', () {
     const priority = FieldDef(key: 'priority', kind: FieldKind.choice, options: [FieldOption('P1'), FieldOption('P2')]);
     DocTemplate mechanic({List<String> tags = const ['mechanic'], String body = '## What the player does\n'}) => DocTemplate.ofType(

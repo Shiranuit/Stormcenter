@@ -537,8 +537,8 @@ class _ViewRows extends StatelessWidget {
 
   Widget _cell(BuildContext context, Workspace ws, Artifact a, String key) {
     final project = ws.project;
-    final field = project.schema.fields[key];
-    if (field != null && field.appliesTo(a.type)) return FieldEditor(artifact: a, field: field);
+    final field = project.schema.fieldOfDoc(a, key);
+    if (field != null) return FieldEditor(artifact: a, field: field);
     final s = key == 'status' ? project.schema.type(a.type)?.status(a.status) : null;
     if (s != null) {
       return InkWell(

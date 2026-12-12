@@ -148,30 +148,62 @@ class _TemplatePageState extends State<TemplatePage> {
       style: TextButton.styleFrom(foregroundColor: scheme.onSurfaceVariant, visualDensity: VisualDensity.compact),
     );
 
-    Widget fieldTile(FieldDef f) => InkWell(
-      borderRadius: BorderRadius.circular(6),
-      onTap: () => ws.openField(t.key, f.key),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 7),
-        child: Row(
-          children: [
-            Icon(filterPropertyIcon(ws.project, f.key), size: 16, color: f.key == DocTemplate.status ? color ?? scheme.onSurfaceVariant : scheme.onSurfaceVariant),
-            const SizedBox(width: 10),
-            SizedBox(width: 160, child: Text(f.name, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600))),
-            Expanded(
-              child: Text(
-                [
-                  fieldKindLabel(f.kind),
-                  if (f.isChoice) f.options.map((o) => o.name).join(', '),
-                  if (f.onCards && f.key != DocTemplate.status) 'on cards',
-                ].join(' · '),
-                overflow: TextOverflow.ellipsis,
-                style: muted,
+    // A field: its name (to its page, for its values), its kind, and the
+    // value new documents start with.
+    Widget fieldRow(FieldDef f) => Padding(
+      padding: const EdgeInsets.symmetric(vertical: 1),
+      child: Row(
+        children: [
+          SizedBox(
+            width: 190,
+            child: Tooltip(
+              message: f.description ?? '',
+              child: InkWell(
+                borderRadius: BorderRadius.circular(6),
+                onTap: () => ws.openField(t.key, f.key),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 7),
+                  child: Row(
+                    children: [
+                      Icon(
+                        filterPropertyIcon(ws.project, f.key),
+                        size: 16,
+                        color: f.key == DocTemplate.status ? color ?? scheme.onSurfaceVariant : scheme.onSurfaceVariant,
+                      ),
+                      const SizedBox(width: 8),
+                      Flexible(
+                        child: Text(f.name, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                      ),
+                    ],
+                  ),
+                ),
               ),
             ),
-            Icon(Icons.chevron_right_rounded, size: 18, color: scheme.onSurfaceVariant),
-          ],
-        ),
+          ),
+          SizedBox(width: 110, child: Text(fieldKindLabel(f.kind), overflow: TextOverflow.ellipsis, style: muted)),
+          Expanded(
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: FieldValueEditor(
+                field: f,
+                value: t.values[f.key],
+                onSet: (v) => _save('Set starting value', (t) {
+                  final values = {...t.values};
+                  final empty = v == null || v == '' || (v is List && v.isEmpty);
+                  empty ? values.remove(f.key) : values[f.key] = v;
+                  return t.copyWith(values: values);
+                }),
+              ),
+            ),
+          ),
+          IconButton(
+            tooltip: 'Its values',
+            visualDensity: VisualDensity.compact,
+            iconSize: 18,
+            icon: Icon(Icons.chevron_right_rounded, color: scheme.onSurfaceVariant),
+            onPressed: () => ws.openField(t.key, f.key),
+          ),
+        ],
       ),
     );
 
@@ -262,8 +294,59 @@ class _TemplatePageState extends State<TemplatePage> {
                 ),
                 const Divider(height: 24),
 
-                pageSection(context, 'FIELDS', 'What its documents record. The status is where one stands. Click a field for its values and rules.'),
-                for (final f in t.fields) fieldTile(f),
+                pageSection(
+                  context,
+                  'FIELDS',
+                  'What its documents record, and what a new ${t.title.toLowerCase()} starts with. The status is where one stands. Click a field for its values; the rules on them are under the template in the tree.',
+                ),
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 2),
+                  child: Row(
+                    children: [
+                      SizedBox(
+                        width: 190,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 7),
+                          child: Row(
+                            children: [
+                              Icon(Icons.sell_outlined, size: 16, color: scheme.onSurfaceVariant),
+                              const SizedBox(width: 8),
+                              const Text('Tags', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                            ],
+                          ),
+                        ),
+                      ),
+                      SizedBox(width: 110, child: Text('Tags', style: muted)),
+                      Expanded(
+                        child: Wrap(
+                          spacing: 6,
+                          runSpacing: 4,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            for (final tag in t.tags)
+                              TagChip(
+                                tag: tag,
+                                color: tagColor(ws.project, tag),
+                                onDeleted: () => _save('Edit template', (t) => t.copyWith(tags: [...t.tags]..remove(tag))),
+                              ),
+                            IconButton(
+                              tooltip: 'Add a tag',
+                              visualDensity: VisualDensity.compact,
+                              iconSize: 16,
+                              icon: Icon(Icons.add_rounded, color: scheme.onSurfaceVariant),
+                              onPressed: () async {
+                                final tag = await pickTag(context, exclude: t.tags.toSet());
+                                if (tag == null || t.tags.contains(tag)) return;
+                                _save('Edit template', (t) => t.copyWith(tags: [...t.tags, tag]));
+                              },
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                for (final f in t.effectiveFields.values) fieldRow(f),
                 Align(
                   alignment: Alignment.centerLeft,
                   child: TextButton.icon(
@@ -273,60 +356,6 @@ class _TemplatePageState extends State<TemplatePage> {
                     onPressed: () => newFieldFlow(context, t.key),
                   ),
                 ),
-                const Divider(height: 28),
-
-                pageSection(
-                  context,
-                  'RULES',
-                  'What is checked on its fields, whoever sets them, you or Claude: the moves between statuses, a number\'s range, a field needed in some statuses.',
-                ),
-                for (final r in t.rules) RuleTile(template: t, rule: r),
-                Align(alignment: Alignment.centerLeft, child: AddRuleButton(template: t)),
-                const Divider(height: 28),
-
-                pageSection(context, 'NEW DOCUMENTS START WITH', 'The tags and values a new ${t.title.toLowerCase()} gets.'),
-                PropertyRow(
-                  label: 'Tags',
-                  child: Wrap(
-                    spacing: 6,
-                    runSpacing: 4,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      for (final tag in t.tags)
-                        TagChip(
-                          tag: tag,
-                          color: tagColor(ws.project, tag),
-                          onDeleted: () => _save('Edit template', (t) => t.copyWith(tags: [...t.tags]..remove(tag))),
-                        ),
-                      IconButton(
-                        tooltip: 'Add a tag',
-                        visualDensity: VisualDensity.compact,
-                        iconSize: 16,
-                        icon: Icon(Icons.add_rounded, color: scheme.onSurfaceVariant),
-                        onPressed: () async {
-                          final tag = await pickTag(context, exclude: t.tags.toSet());
-                          if (tag == null || t.tags.contains(tag)) return;
-                          _save('Edit template', (t) => t.copyWith(tags: [...t.tags, tag]));
-                        },
-                      ),
-                    ],
-                  ),
-                ),
-                for (final f in t.effectiveFields.values)
-                  PropertyRow(
-                    label: f.name,
-                    tooltip: f.description,
-                    child: FieldValueEditor(
-                      field: f,
-                      value: t.values[f.key],
-                      onSet: (v) => _save('Set starting value', (t) {
-                        final values = {...t.values};
-                        final empty = v == null || v == '' || (v is List && v.isEmpty);
-                        empty ? values.remove(f.key) : values[f.key] = v;
-                        return t.copyWith(values: values);
-                      }),
-                    ),
-                  ),
                 const Divider(height: 28),
 
                 pageSection(context, 'TEXT', 'The text a new ${t.title.toLowerCase()} starts with, usually its ## sections.'),

@@ -1,3 +1,5 @@
+import 'schema.dart';
+
 enum ArtifactKind {
   /// A container for other artifacts. Its body is an optional description.
   folder,
@@ -55,13 +57,15 @@ class Artifact {
     this.type,
     this.status,
     Map<String, Object?>? fields,
+    List<FieldDef>? ownFields,
     this.file,
     this.url,
     required this.created,
     required this.updated,
     this.body = '',
   }) : tags = tags ?? [],
-       fields = fields ?? {};
+       fields = fields ?? {},
+       ownFields = ownFields ?? [];
 
   final String id;
   String title;
@@ -77,8 +81,13 @@ class Artifact {
   /// Where it stands, one of its type's statuses.
   String? status;
 
-  /// Values of the project's fields, by key.
+  /// Values of its fields (its template's and its own), by key.
   Map<String, Object?> fields;
+
+  /// Fields of its own, beside its template's (a plain document has only
+  /// these): defined on the document, without rules. A key its template
+  /// also has is the template's.
+  List<FieldDef> ownFields;
 
   /// Payload path relative to the project root (media and boards).
   String? file;
@@ -103,6 +112,7 @@ class Artifact {
     fields: {
       for (final e in fields.entries) e.key: e.value is List ? [...e.value as List] : e.value,
     },
+    ownFields: [...ownFields],
     file: file,
     url: url,
     created: created,

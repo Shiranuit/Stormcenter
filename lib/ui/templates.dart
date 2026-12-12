@@ -4,7 +4,6 @@ import 'package:stormcenter_core/stormcenter_core.dart';
 import '../state/workspace.dart';
 import 'dialogs.dart';
 import 'fields.dart';
-import 'filter_editor.dart' show filterPropertyIcon;
 import 'style.dart';
 import 'toast.dart';
 import 'type_page.dart';
@@ -30,13 +29,7 @@ class _TemplateTreeState extends State<TemplateTree> {
     final scheme = Theme.of(context).colorScheme;
     final muted = TextStyle(fontSize: 12, color: scheme.onSurfaceVariant);
     final open = ws.schemaOpen;
-    final field = ws.openedField;
     final rule = ws.openedRule;
-
-    Widget heading(String text, double indent) => Padding(
-      padding: EdgeInsets.fromLTRB(indent + 24, 6, 0, 2),
-      child: Text(text, style: TextStyle(fontSize: 10.5, letterSpacing: 0.6, fontWeight: FontWeight.w600, color: scheme.outline)),
-    );
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(8, 6, 8, 12),
@@ -62,7 +55,7 @@ class _TemplateTreeState extends State<TemplateTree> {
         Padding(
           padding: const EdgeInsets.fromLTRB(8, 0, 8, 6),
           child: Text(
-            'Each kind of document: the fields it has (its status is one), the rules on them, and the text it starts with.',
+            'Each kind of document. Its page holds its fields (the status is one) and the text it starts with; the rules on its fields are under it here.',
             style: muted,
           ),
         ),
@@ -74,10 +67,7 @@ class _TemplateTreeState extends State<TemplateTree> {
             iconColor: hexColor(t.color),
             title: t.title,
             strong: true,
-            detail: [
-              '${t.fields.length} field${t.fields.length == 1 ? '' : 's'}',
-              if (t.rules.isNotEmpty) '${t.rules.length} rule${t.rules.length == 1 ? '' : 's'}',
-            ].join(' · '),
+            detail: '${t.rules.length} rule${t.rules.length == 1 ? '' : 's'}',
             tooltip: t.description,
             selected: ws.openedTemplate == t.key,
             onTap: () {
@@ -93,23 +83,6 @@ class _TemplateTreeState extends State<TemplateTree> {
             onMenu: (row, at) => templateMenu(row, at, t),
           ),
           if (open.contains('template:${t.key}')) ...[
-            heading('FIELDS', 22),
-            for (final f in t.fields)
-              SchemaRow(
-                indent: 22,
-                icon: filterPropertyIcon(ws.project, f.key),
-                iconColor: f.key == DocTemplate.status ? hexColor(t.color) : null,
-                title: f.name,
-                detail: [
-                  if (f.isChoice) '${f.options.length} ${f.key == DocTemplate.status ? 'status' : 'value'}${f.options.length == 1 ? '' : (f.key == DocTemplate.status ? 'es' : 's')}' else fieldKindLabel(f.kind).toLowerCase(),
-                  if (t.values[f.key] case final v?) 'starts ${presetLabel(ws.project, f, v)}',
-                ].join(' · '),
-                tooltip: f.description,
-                selected: field?.template == t.key && field?.field == f.key,
-                onTap: () => ws.openField(t.key, f.key),
-              ),
-            SchemaRow(indent: 22, icon: Icons.add_rounded, title: 'New field', muted: true, onTap: () => newFieldFlow(context, t.key)),
-            heading('RULES', 22),
             for (final r in t.rules)
               SchemaRow(
                 indent: 22,
@@ -262,10 +235,25 @@ Future<void> newFieldFlow(BuildContext context, String key) async {
   if (ws.project.template(key)?.field(made.key) != null) ws.openField(key, made.key);
 }
 
+/// A field of [a]'s own: its name and kind asked, then added (a choice
+/// with two values, renamed from its menu in the document's properties).
+Future<void> newDocumentFieldFlow(BuildContext context, Artifact a) async {
+  final ws = WorkspaceScope.read(context);
+  final made = await showDialog<FieldDef>(
+    context: context,
+    builder: (_) => WorkspaceScope(workspace: ws, child: _NewFieldDialog(document: a)),
+  );
+  if (made == null) return;
+  ws.mutate(label: 'Add field', (p) => p.setFields(a.id, ownFields: {made.key: made}));
+}
+
 /// A new field's name and kind; the rest is set on its page.
 class _NewFieldDialog extends StatefulWidget {
-  const _NewFieldDialog({required this.template});
-  final String template;
+  const _NewFieldDialog({this.template, this.document});
+
+  /// The template it is for, or else [document], for a field of its own.
+  final String? template;
+  final Artifact? document;
 
   @override
   State<_NewFieldDialog> createState() => _NewFieldDialogState();
@@ -307,7 +295,12 @@ class _NewFieldDialogState extends State<_NewFieldDialog> {
   /// Why the name can't be used, if it can't.
   String? _problem(Project project, String key) {
     if (key.isEmpty) return null;
-    if (project.template(widget.template)?.field(key) != null) return 'It already has a field "$key"';
+    final doc = widget.document;
+    if (project.template(widget.template ?? doc?.type)?.field(key) != null) {
+      return doc == null ? 'It already has a field "$key"' : 'Its template has a field "$key"';
+    }
+    if (doc != null && doc.ownFields.any((f) => f.key == key)) return 'It already has a field "$key"';
+    if (doc != null && key == DocTemplate.status) return 'A status is a template\'s: pick another name';
     if (ProjectSchema.reserved.contains(key) && key != DocTemplate.status) return '"$key" is taken by the document itself';
     if (key == DocTemplate.status) return 'Name the status field "Status" from an existing one, or pick another name';
     return null;
@@ -350,8 +343,9 @@ class _NewFieldDialogState extends State<_NewFieldDialog> {
     final problem = _problem(ws.project, key);
     final shared = problem == null ? ws.project.schema.fields[key] : null;
     final t = ws.project.template(widget.template);
+    final doc = widget.document;
     return AlertDialog(
-      title: Text('New field for ${t?.title ?? widget.template}'),
+      title: Text(doc == null ? 'New field for ${t?.title ?? widget.template}' : 'New field for "${doc.title}"'),
       content: SizedBox(
         width: 440,
         child: Column(
@@ -368,7 +362,7 @@ class _NewFieldDialogState extends State<_NewFieldDialog> {
             const SizedBox(height: 14),
             if (shared != null)
               Text(
-                '${shared.name} is a field of ${shared.types.map((k) => ws.project.schema.type(k)?.name ?? k).join(', ')} already '
+                '${shared.name} is a field of ${shared.types.isEmpty ? 'other documents' : shared.types.map((k) => ws.project.schema.type(k)?.name ?? k).join(', ')} already '
                 '(${fieldKindLabel(shared.kind).toLowerCase()}): it comes with its values, the same field everywhere.',
                 style: const TextStyle(fontSize: 13),
               )
@@ -393,7 +387,12 @@ class _NewFieldDialogState extends State<_NewFieldDialog> {
               Text(_about[_kind] ?? '', style: const TextStyle(fontSize: 13)),
             ],
             const SizedBox(height: 4),
-            Text('Its values, its starting value and its rules are set on its page next.', style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
+            Text(
+              doc == null
+                  ? 'Its values and starting value are set on its page next; rules on it go under the template.'
+                  : 'A field of this document only, beside its template\'s: its values are set from its name in the properties. Rules are a template\'s.',
+              style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+            ),
           ],
         ),
       ),

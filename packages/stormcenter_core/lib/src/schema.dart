@@ -152,6 +152,18 @@ class FieldDef {
   /// into one while the field is empty, nor lose its value there.
   final List<String> requiredIn;
 
+  /// The field alone, without rules or the templates that have it: what
+  /// a document's field of its own holds.
+  FieldDef get bare => FieldDef(
+    key: key,
+    kind: kind,
+    label: label,
+    description: description,
+    options: options,
+    open: open,
+    onCards: onCards,
+  );
+
   /// The same field with some parts changed; [clearMin], [clearMax] and
   /// [clearTransitions] unset those.
   FieldDef copyWith({
@@ -510,8 +522,10 @@ class ProjectSchema {
   /// Each template's own fields, with its rules on them.
   final Map<String, Map<String, FieldDef>> perType;
 
-  /// The schema of [templates]: each a type, its fields by key.
-  factory ProjectSchema.fromTemplates(Iterable<DocTemplate> templates) {
+  /// The schema of [templates]: each a type, its fields by key. [docs]'
+  /// fields of their own join [fields] (without a template in their
+  /// [FieldDef.types]), so views, filters and search offer them too.
+  factory ProjectSchema.fromTemplates(Iterable<DocTemplate> templates, {Iterable<Artifact> docs = const []}) {
     final types = <String, TypeDef>{};
     final perType = <String, Map<String, FieldDef>>{};
     final fields = <String, FieldDef>{};
@@ -558,15 +572,50 @@ class ProjectSchema {
               );
       }
     }
+    for (final a in docs) {
+      for (final f in a.ownFields) {
+        if (perType[a.type]?.containsKey(f.key) ?? false) continue;
+        final had = fields[f.key];
+        fields[f.key] = had == null
+            ? f.bare
+            : had.copyWith(
+                options: [
+                  ...had.options,
+                  for (final o in f.options)
+                    if (had.option(o.value) == null) o,
+                ],
+                open: had.open || f.open,
+                onCards: had.onCards || f.onCards,
+              );
+      }
+    }
     return ProjectSchema(types: types, fields: fields, perType: perType);
   }
+
+  /// The fields of [a]: its template's (with their rules), then its own
+  /// that its template lacks.
+  List<FieldDef> fieldsOf(Artifact a) {
+    final template = perType[a.type] ?? const {};
+    return [
+      ...template.values,
+      for (final f in a.ownFields)
+        if (!template.containsKey(f.key)) f,
+    ];
+  }
+
+  /// Field [key] of [a]: its template's, else its own.
+  FieldDef? fieldOfDoc(Artifact a, String key) =>
+      perType[a.type]?[key] ?? a.ownFields.where((f) => f.key == key).firstOrNull;
 
   /// Field [key] as a document of [type] has it (with its template's
   /// rules), or as every template shares it when [type] is null.
   FieldDef? fieldOf(String? type, String key) => type == null ? fields[key] : perType[type]?[key];
 
   /// Keys a field can't take: they are the frontmatter's own.
-  static const reserved = {'id', 'title', 'kind', 'parent', 'order', 'tags', 'file', 'created', 'updated', 'type', 'status', 'fields'};
+  static const reserved = {
+    'id', 'title', 'kind', 'parent', 'order', 'tags', 'file', 'url', 'created', 'updated', 'type', 'status', 'fields', //
+    'ownFields',
+  };
 
   TypeDef? type(String? key) => key == null ? null : types[key];
 
@@ -602,15 +651,15 @@ class ProjectSchema {
     'fields': {for (final f in fields.values) f.key: f.toJson()},
   };
 
-  /// Why [value] can't go in field [key] of a document of [type], or null
-  /// if it can. [exists] tells whether an artifact id is known.
-  String? check(String key, Object? value, String? type, {bool Function(String id)? exists}) {
-    final f = type == null ? null : perType[type]?[key];
+  /// Why [value] can't go in field [key] of a document of [type] with
+  /// fields [own] of its own, or null if it can. [exists] tells whether an
+  /// artifact id is known.
+  String? check(String key, Object? value, String? type, {List<FieldDef> own = const [], bool Function(String id)? exists}) {
+    final f = (type == null ? null : perType[type]?[key]) ?? own.where((f) => f.key == key).firstOrNull;
     if (f == null) {
-      final shared = fields[key];
-      if (shared != null) return '"${shared.name}" is a field of ${shared.types.join(', ')} documents, not of ${type ?? 'plain ones'}';
-      final own = fieldsFor(type).map((f) => f.key);
-      return 'There is no field "$key"${type == null ? ': a plain document has no fields' : own.isEmpty ? ': $type has no fields' : '. Fields of $type: ${own.join(', ')}'}';
+      final has = [...fieldsFor(type).map((f) => f.key), ...own.map((f) => f.key)];
+      final what = type == null ? 'This plain document' : 'This $type';
+      return 'There is no field "$key" on it${has.isEmpty ? '' : ' (its fields: ${has.join(', ')})'}. $what can be given a field of its own first';
     }
     if (value == null) return null;
     String? choice(Object? v) =>
