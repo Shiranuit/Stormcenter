@@ -2201,7 +2201,10 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
         '${t.values.containsKey(f.key) ? ', starts ${_value(t.values[f.key])}' : ''}${f.description == null ? '' : ': ${f.description}'}',
       );
       for (final o in f.options) {
-        b.writeln('  - ${o.value}${o.label == null ? '' : ' (${o.label})'}${o.description == null ? '' : ': ${o.description}'}');
+        b.writeln(
+          '  - ${o.value}${o.label == null ? '' : ' (${o.label})'}${o.color == null ? ', no colour' : ', ${o.color}'}'
+          '${o.strike ? ', struck through' : ''}${o.description == null ? '' : ': ${o.description}'}',
+        );
       }
     }
     b.writeln('\n## Rules');
