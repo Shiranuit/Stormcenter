@@ -750,123 +750,98 @@ class _FieldsDialog extends StatelessWidget {
   }
 }
 
-/// Adds a field ([field] null) or changes one, through a dialog.
-/// Edits [field], or makes a new one (for documents of type [forType]
-/// only, when given). Returns the field saved.
-Future<FieldDef?> editFieldFlow(BuildContext context, FieldDef? field, {String? forType}) async {
+/// Opens [field]'s page; with none, asks for a new field's name and kind,
+/// makes it (for documents of type [forType] only, when given) and opens
+/// its page unless not [open]. Returns the field. Any dialog open over
+/// the workspace closes.
+Future<FieldDef?> editFieldFlow(BuildContext context, FieldDef? field, {String? forType, bool open = true}) async {
   final ws = WorkspaceScope.read(context);
-  final result = await showDialog<FieldDef>(
+  if (field != null) {
+    Navigator.of(context, rootNavigator: true).popUntil((r) => r.isFirst);
+    ws.openField(field.key);
+    return field;
+  }
+  final made = await showDialog<FieldDef>(
     context: context,
-    builder: (_) => WorkspaceScope(workspace: ws, child: _FieldEditorDialog(field: field, forType: forType)),
+    builder: (_) => WorkspaceScope(workspace: ws, child: _NewFieldDialog(forType: forType)),
   );
-  if (result == null) return null;
-  final ok = ws.mutate(label: field == null ? 'Add field' : 'Edit field', (p) {
-    p.defineField(result);
+  if (made == null) return null;
+  final ok = ws.mutate(label: 'Add field', (p) {
+    p.defineField(made);
     return true;
   });
-  return ok == true ? result : null;
+  if (ok != true) return null;
+  if (open && context.mounted) {
+    Navigator.of(context, rootNavigator: true).popUntil((r) => r.isFirst);
+    ws.openField(made.key);
+  }
+  return made;
 }
 
-class _FieldEditorDialog extends StatefulWidget {
-  const _FieldEditorDialog({this.field, this.forType});
-  final FieldDef? field;
+/// A new field's name and kind; the rest is set on its page.
+class _NewFieldDialog extends StatefulWidget {
+  const _NewFieldDialog({this.forType});
   final String? forType;
 
   @override
-  State<_FieldEditorDialog> createState() => _FieldEditorDialogState();
+  State<_NewFieldDialog> createState() => _NewFieldDialogState();
 }
 
-class _FieldEditorDialogState extends State<_FieldEditorDialog> {
-  late final _name = TextEditingController(text: widget.field?.name ?? '');
-  late final _description = TextEditingController(text: widget.field?.description ?? '');
-  late final _options = TextEditingController(
-    text: [
-      for (final o in widget.field?.options ?? const <FieldOption>[])
-        o.description == null ? o.value : '${o.value}: ${o.description}',
-    ].join('\n'),
-  );
-  late var _kind = widget.field?.kind ?? FieldKind.choice;
-  late var _open = widget.field?.open ?? false;
-  late var _onCards = widget.field?.onCards ?? true;
-  late final _types = {...?widget.field?.types, if (widget.field == null) ?widget.forType};
-  late final _min = TextEditingController(text: _number(widget.field?.min));
-  late final _max = TextEditingController(text: _number(widget.field?.max));
-  late var _whole = widget.field?.whole ?? false;
-  late final _needed = {...?widget.field?.requiredIn};
-
-  static String _number(num? n) => n == null ? '' : (n == n.roundToDouble() ? '${n.round()}' : '$n');
+class _NewFieldDialogState extends State<_NewFieldDialog> {
+  final _name = TextEditingController();
+  var _kind = FieldKind.choice;
 
   @override
   void dispose() {
     _name.dispose();
-    _description.dispose();
-    _options.dispose();
-    _min.dispose();
-    _max.dispose();
     super.dispose();
-  }
-
-  /// The statuses the field can be needed in: those of the types it is
-  /// for (every type when for every document), each value once.
-  List<({String value, String name})> _statuses(Project project) {
-    final seen = <String>{};
-    return [
-      for (final t in project.schema.types.values)
-        if (_types.isEmpty || _types.contains(t.key))
-          for (final st in t.statuses)
-            if (seen.add(st.value)) (value: st.value, name: st.name),
-    ];
   }
 
   static String keyOf(String name) =>
       name.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), '-').replaceAll(RegExp(r'^[-0-9]+|-+$'), '');
 
+  static const _about = {
+    FieldKind.text: 'A line of text: an owner, a note',
+    FieldKind.number: 'A number: an estimate, a cost',
+    FieldKind.date: 'A day: a deadline',
+    FieldKind.choice: 'One value from a list: a priority, a stage',
+    FieldKind.choices: 'Several values from a list: platforms',
+    FieldKind.checkbox: 'Yes or no',
+    FieldKind.link: 'Another document: a milestone, a parent',
+  };
+
+  static IconData _icon(FieldKind k) => switch (k) {
+    FieldKind.choice => Icons.arrow_drop_down_circle_outlined,
+    FieldKind.choices => Icons.checklist_rounded,
+    FieldKind.number => Icons.tag_rounded,
+    FieldKind.date => Icons.event_outlined,
+    FieldKind.checkbox => Icons.check_box_outlined,
+    FieldKind.link => Icons.link_rounded,
+    FieldKind.text => Icons.short_text_rounded,
+  };
+
   void _submit() {
     final name = _name.text.trim();
-    final key = widget.field?.key ?? keyOf(name);
+    final key = keyOf(name);
     if (key.isEmpty) return;
-    final old = {for (final o in widget.field?.options ?? const <FieldOption>[]) o.value: o};
-    final lines = _options.text.split('\n').map((l) => l.trim()).where((l) => l.isNotEmpty).toList();
-    final options = [
-      for (final (i, line) in lines.indexed)
-        if (line.split(RegExp(r':\s+')) case [final value, ...final rest])
-          FieldOption(
-            value.trim(),
-            label: old[value.trim()]?.label,
-            description: rest.isEmpty ? null : rest.join(': '),
-            // New options get a colour of their own.
-            color: old[value.trim()]?.color ?? colorHex(tagPalette[(i * 5) % tagPalette.length]),
-          ),
-    ];
-    final choice = _kind == FieldKind.choice || _kind == FieldKind.choices;
-    final number = _kind == FieldKind.number;
-    final statuses = {for (final st in _statuses(WorkspaceScope.read(context).project)) st.value};
+    final taken = WorkspaceScope.read(context).project.schema.fields.containsKey(key);
+    if (taken) return;
+    final list = _kind == FieldKind.choice || _kind == FieldKind.choices;
     Navigator.pop(
       context,
       FieldDef(
-        min: number ? num.tryParse(_min.text.trim()) : null,
-        max: number ? num.tryParse(_max.text.trim()) : null,
-        whole: number && _whole,
-        // Only statuses its types still have.
-        requiredIn: [for (final v in _needed) if (statuses.contains(v)) v],
         key: key,
         kind: _kind,
-        label: name.isEmpty ? null : name,
-        description: _description.text.trim().isEmpty ? null : _description.text.trim(),
-        options: choice ? options : const [],
-        open: choice && _open,
-        types: _types.toList(),
-        onCards: _onCards,
-        // Its moves stay, less any to or from a value it no longer offers.
-        transitions: _kind != FieldKind.choice
-            ? null
-            : switch (WorkspaceScope.read(context).project.schema.fields[key]?.transitions) {
-                null => null,
-                final moves => [
-                  for (final m in moves)
-                    if (options.any((o) => o.value == m.to) && m.from.every((v) => options.any((o) => o.value == v))) m,
-                ],
-              },
+        label: name,
+        types: [?widget.forType],
+        onCards: true,
+        // Two values to start from, renamed on its page.
+        options: list
+            ? [
+                FieldOption('option-1', label: 'Option 1', color: colorHex(tagPalette[0])),
+                FieldOption('option-2', label: 'Option 2', color: colorHex(tagPalette[5 % tagPalette.length])),
+              ]
+            : const [],
       ),
     );
   }
@@ -875,188 +850,58 @@ class _FieldEditorDialogState extends State<_FieldEditorDialog> {
   Widget build(BuildContext context) {
     final ws = WorkspaceScope.of(context);
     final scheme = Theme.of(context).colorScheme;
-    final label = TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: scheme.onSurfaceVariant);
-    final choice = _kind == FieldKind.choice || _kind == FieldKind.choices;
+    final key = keyOf(_name.text.trim());
+    final taken = ws.project.schema.fields.containsKey(key);
+    final type = ws.project.schema.type(widget.forType);
     return AlertDialog(
-      title: Text(widget.field == null ? 'New field' : 'Edit ${widget.field!.name}'),
+      title: Text(type == null ? 'New field' : 'New field for ${type.name.toLowerCase()}s'),
       content: SizedBox(
-        width: 820,
-        child: SingleChildScrollView(
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              // What it is, then who it is for and its rules, side by side.
-              Expanded(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    TextField(
-                      controller: _name,
-                      autofocus: true,
-                      decoration: const InputDecoration(labelText: 'Name', hintText: 'e.g. Priority'),
-                    ),
-                    const SizedBox(height: 10),
-                    TextField(
-                      controller: _description,
-                      decoration: const InputDecoration(labelText: 'What it means (optional)'),
-                    ),
-                    const SizedBox(height: 14),
-                    Text('Kind', style: label),
-                    DropdownButton<FieldKind>(
-                      value: _kind,
-                      isExpanded: true,
-                      items: [
-                        for (final k in FieldKind.values) DropdownMenuItem(value: k, child: Text(fieldKindLabel(k))),
-                      ],
-                      // Changing the kind of a field in use would strand its values.
-                      onChanged: widget.field == null ? (k) => setState(() => _kind = k ?? _kind) : null,
-                    ),
-                    if (choice) ...[
-                      const SizedBox(height: 10),
-                      TextField(
-                        controller: _options,
-                        minLines: 3,
-                        maxLines: 8,
-                        decoration: const InputDecoration(
-                          labelText: 'Options, one per line',
-                          hintText: 'P1: this milestone\nP2: the next one',
-                          alignLabelWithHint: true,
-                        ),
-                      ),
-                      CheckboxListTile(
-                        dense: true,
-                        contentPadding: EdgeInsets.zero,
-                        value: _open,
-                        onChanged: (v) => setState(() => _open = v ?? false),
-                        title: const Text('Accept other values too'),
-                      ),
-                    ],
-                    CheckboxListTile(
-                      dense: true,
-                      contentPadding: EdgeInsets.zero,
-                      value: _onCards,
-                      onChanged: (v) => setState(() => _onCards = v ?? false),
-                      title: const Text('Show on cards'),
-                    ),
-                  ],
-                ),
+        width: 440,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            TextField(
+              controller: _name,
+              autofocus: true,
+              onChanged: (_) => setState(() {}),
+              onSubmitted: (_) => _submit(),
+              decoration: InputDecoration(
+                labelText: 'Name',
+                hintText: 'e.g. Priority',
+                errorText: taken ? 'There is already a field "$key"' : null,
               ),
-              const SizedBox(width: 28),
-              Expanded(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Text('For', style: label),
-                    const SizedBox(height: 4),
-                    Wrap(
-                      spacing: 6,
-                      runSpacing: 6,
-                      children: [
-                        FilterChip(
-                          label: const Text('Every document'),
-                          selected: _types.isEmpty,
-                          onSelected: (_) => setState(_types.clear),
-                        ),
-                        for (final t in ws.project.schema.types.values)
-                          FilterChip(
-                            label: Text(t.name),
-                            selected: _types.contains(t.key),
-                            onSelected: (on) => setState(() => on ? _types.add(t.key) : _types.remove(t.key)),
-                          ),
-                      ],
-                    ),
-                    const SizedBox(height: 18),
-                    Text('Rules', style: label),
-                    Text(
-                      'Checked on every change, by you or by Claude.',
-                      style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
-                    ),
-                    if (_kind == FieldKind.number) ...[
-                      const SizedBox(height: 8),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: TextField(
-                              controller: _min,
-                              keyboardType: const TextInputType.numberWithOptions(decimal: true, signed: true),
-                              decoration: const InputDecoration(labelText: 'At least', hintText: 'No lowest value', isDense: true),
-                            ),
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: TextField(
-                              controller: _max,
-                              keyboardType: const TextInputType.numberWithOptions(decimal: true, signed: true),
-                              decoration: const InputDecoration(labelText: 'At most', hintText: 'No highest value', isDense: true),
-                            ),
-                          ),
-                        ],
-                      ),
-                      CheckboxListTile(
-                        dense: true,
-                        contentPadding: EdgeInsets.zero,
-                        value: _whole,
-                        onChanged: (v) => setState(() => _whole = v ?? false),
-                        title: const Text('Whole numbers only'),
-                      ),
-                    ],
-                    if (_kind == FieldKind.choice) ...[
-                      const SizedBox(height: 8),
-                      Row(
-                        children: [
-                          Icon(Icons.alt_route_rounded, size: 17, color: scheme.onSurfaceVariant),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              switch (ws.project.schema.fields[widget.field?.key]?.transitions) {
-                                null => 'Any value can become any other.',
-                                final moves => '${moves.length} move${moves.length == 1 ? '' : 's'} drawn between its values.',
-                              },
-                              style: const TextStyle(fontSize: 13),
-                            ),
-                          ),
-                          TextButton(
-                            // The moves are drawn on the field as saved.
-                            onPressed: widget.field == null
-                                ? null
-                                : () async {
-                                    await editFieldMoves(context, widget.field!.key);
-                                    if (mounted) setState(() {});
-                                  },
-                            child: Text(widget.field == null ? 'Add the field first' : 'Draw the moves…'),
-                          ),
-                        ],
-                      ),
-                    ],
-                    if (_statuses(ws.project) case final statuses when statuses.isNotEmpty) ...[
-                      const SizedBox(height: 10),
-                      Text('Needs a value when the document is', style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant)),
-                      const SizedBox(height: 4),
-                      Wrap(
-                        spacing: 6,
-                        runSpacing: 6,
-                        children: [
-                          for (final st in statuses)
-                            FilterChip(
-                              label: Text(st.name),
-                              selected: _needed.contains(st.value),
-                              onSelected: (on) => setState(() => on ? _needed.add(st.value) : _needed.remove(st.value)),
-                            ),
-                        ],
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-            ],
-          ),
+            ),
+            const SizedBox(height: 14),
+            Text('Kind', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: scheme.onSurfaceVariant)),
+            const SizedBox(height: 4),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (final k in FieldKind.values)
+                  ChoiceChip(
+                    avatar: Icon(_icon(k), size: 16),
+                    label: Text(fieldKindLabel(k)),
+                    selected: _kind == k,
+                    showCheckmark: false,
+                    onSelected: (_) => setState(() => _kind = k),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Text(_about[_kind] ?? '', style: const TextStyle(fontSize: 13)),
+            const SizedBox(height: 4),
+            Text(
+              'Its values, who has it and its rules are set on its page next.',
+              style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+            ),
+          ],
         ),
       ),
       actions: [
         TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
-        FilledButton(onPressed: _submit, child: Text(widget.field == null ? 'Add' : 'Save')),
+        FilledButton(onPressed: key.isEmpty || taken ? null : _submit, child: const Text('Add')),
       ],
     );
   }
@@ -1124,9 +969,10 @@ class _TypeListState extends State<TypeList> {
           tooltip: [
             ?f.description,
             if (f.rules.isNotEmpty) 'Rules: ${f.rules.join('; ')}',
-            'Click to change it and its rules.',
+            'Click to open it: its values, who has it, its rules.',
           ].join('\n'),
-          onTap: () => editFieldFlow(context, f),
+          selected: ws.openedField == f.key,
+          onTap: () => ws.openField(f.key),
         ),
       if (template == null)
         _SchemaRow(

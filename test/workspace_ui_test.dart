@@ -291,7 +291,7 @@ void main() {
     await drain(tester);
   });
 
-  testWidgets('a choice field gets moves between its values, kept when the field is edited', variant: _linux, (tester) async {
+  testWidgets("a field opens as a page: its values and moves, who has it", variant: _linux, (tester) async {
     project.defineField(
       const FieldDef(
         key: 'build',
@@ -300,45 +300,80 @@ void main() {
       ),
     );
     await pumpApp(tester);
-    final context = tester.element(find.byType(WorkspaceScreen));
-    unawaited(editFieldMoves(context, 'build'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Only the moves drawn'));
-    await tester.pumpAndSettle();
-    expect(project.schema.fields['build']!.transitions!.map((m) => m.to), ['not-built', 'in-progress', 'built']);
-    await tester.tap(find.text('Done'));
-    await tester.pumpAndSettle();
-
-    unawaited(editFieldFlow(context, project.schema.fields['build']));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Save'));
-    await tester.pumpAndSettle();
-    expect(project.schema.fields['build']!.transitions, hasLength(3), reason: 'editing the field keeps its moves');
-    await drain(tester);
-  });
-
-  testWidgets("a field's rules: range, whole numbers, statuses that need it, from the tree", variant: _linux, (tester) async {
-    project.defineField(const FieldDef(key: 'cost', kind: FieldKind.number, types: ['idea']));
-    await pumpApp(tester);
     ws.tab = SidebarTab.types;
     ws.schemaOpen.addAll(['type:idea', 'fields:idea']);
     await tester.pumpAndSettle();
-    await tester.tap(find.descendant(of: find.byType(TypeList), matching: find.text('Cost')));
+    await tester.tap(find.descendant(of: find.byType(TypeList), matching: find.text('Build')));
     await tester.pumpAndSettle();
-    expect(find.text('Rules'), findsOneWidget);
-    await tester.enterText(find.widgetWithText(TextField, 'At least'), '0');
-    await tester.enterText(find.widgetWithText(TextField, 'At most'), '10');
-    await tester.tap(find.text('Whole numbers only'));
+    expect(find.byType(FieldPage), findsOneWidget, reason: 'in the middle, not a dialog');
+    expect(find.byType(Dialog), findsNothing);
+    expect(find.text('VALUES AND MOVES'), findsOneWidget);
+
+    await tester.tap(find.text('Only the moves drawn'));
+    await tester.pumpAndSettle();
+    expect(project.schema.fields['build']!.transitions!.map((m) => m.to), ['not-built', 'in-progress', 'built']);
+
+    // Who has it: only ideas; its moves stay.
+    await tester.tap(find.widgetWithText(FilterChip, 'Idea'));
+    await tester.pumpAndSettle();
+    final f = project.schema.fields['build']!;
+    expect((f.types.join(), f.transitions!.length), ('idea', 3));
+
+    // A value added from the page.
+    await tester.tap(find.text('Add a value'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.descendant(of: find.byType(Dialog), matching: find.byType(TextField)), 'To review');
+    await tester.tap(find.widgetWithText(FilledButton, 'Add'));
+    await tester.pumpAndSettle();
+    expect(project.schema.fields['build']!.options.map((o) => o.value), ['not-built', 'in-progress', 'built', 'to-review']);
+    expect(find.text('Value: To review'), findsOneWidget, reason: 'selected, to edit');
+    expect(errors, isEmpty);
+    await drain(tester);
+  });
+
+  testWidgets("a field's rules on its page: range, whole numbers, statuses that need it", variant: _linux, (tester) async {
+    project.defineField(const FieldDef(key: 'cost', kind: FieldKind.number, types: ['idea']));
+    await pumpApp(tester);
+    ws.openField('cost');
+    await tester.pumpAndSettle();
+    expect(find.text('RULES'), findsOneWidget);
+    final boxes = find.descendant(of: find.byType(FieldPage), matching: find.byType(TextField));
+    await tester.enterText(find.widgetWithText(TextField, 'no lowest'), '0');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.widgetWithText(TextField, 'no highest'), '10');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    expect(boxes, findsWidgets);
+    await tester.tap(find.byType(Switch).last);
+    await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(FilterChip, 'Decided'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
     final f = project.schema.fields['cost']!;
     expect((f.min, f.max, f.whole, f.requiredIn.join()), (0, 10, true, 'decided'));
-    expect(find.text('number · 0 to 10 · whole numbers · needed when decided'), findsOneWidget, reason: 'the tree says its rules');
 
+    ws.tab = SidebarTab.types;
+    ws.schemaOpen.addAll(['type:idea', 'fields:idea']);
+    await tester.pumpAndSettle();
+    expect(find.text('number · 0 to 10 · whole numbers · needed when decided'), findsOneWidget, reason: 'the tree says its rules');
     final a = project.createArtifact(title: 'Parry', type: 'idea');
     expect(() => project.setFields(a.id, status: 'decided'), throwsA(isA<ProjectException>()));
+    expect(errors, isEmpty);
+    await drain(tester);
+  });
+
+  testWidgets('a new field asks its name and kind, then opens its page', variant: _linux, (tester) async {
+    await pumpApp(tester);
+    final context = tester.element(find.byType(WorkspaceScreen));
+    unawaited(editFieldFlow(context, null, forType: 'idea'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.descendant(of: find.byType(Dialog), matching: find.byType(TextField)), 'Stage');
+    await tester.pump();
+    await tester.tap(find.widgetWithText(FilledButton, 'Add'));
+    await tester.pumpAndSettle();
+    final f = project.schema.fields['stage']!;
+    expect((f.kind, f.types.join(), f.options.length), (FieldKind.choice, 'idea', 2));
+    expect(ws.openedField, 'stage');
     expect(errors, isEmpty);
     await drain(tester);
   });
@@ -1079,15 +1114,16 @@ void main() {
     await tester.tap(find.text('Add a field'));
     await tester.pumpAndSettle();
     await tester.enterText(find.widgetWithText(TextField, 'Name'), 'Milestone');
-    await tester.enterText(find.widgetWithText(TextField, 'Options, one per line'), 'Vertical slice: first playable\nAlpha');
+    await tester.pump();
     await tester.tap(find.widgetWithText(FilledButton, 'Add'));
     await tester.pumpAndSettle();
     final f = project.schema.fields['milestone']!;
     expect((f.kind, f.name, f.onCards), (FieldKind.choice, 'Milestone', true));
-    expect(f.options.map((o) => (o.value, o.description)), [('Vertical slice', 'first playable'), ('Alpha', null)]);
     expect(f.options.every((o) => o.color != null), isTrue, reason: 'new options get colours');
-    expect(find.text('Milestone'), findsOneWidget);
+    expect(ws.openedField, 'milestone', reason: 'its page opens, where its values are set');
 
+    showFieldsDialog(tester.element(find.byType(WorkspaceScreen)));
+    await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Remove Milestone'));
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(FilledButton, 'Remove'));

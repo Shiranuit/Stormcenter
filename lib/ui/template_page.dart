@@ -112,7 +112,7 @@ class _TemplatePageState extends State<TemplatePage> {
     ]);
     if (choice == null || !mounted) return;
     if (choice == '\u0000new') {
-      await editFieldFlow(context, null, forType: t.type);
+      await editFieldFlow(context, null, forType: t.type, open: false);
       return;
     }
     final f = schema.fields[choice]!;
