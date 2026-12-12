@@ -28,13 +28,13 @@ void main() {
 
   tearDown(() => dir.deleteSync(recursive: true));
 
-  Future<void> pumpType(WidgetTester tester, String key) async {
+  Future<void> pumpField(WidgetTester tester, String template, String field) async {
     tester.view.physicalSize = const Size(1700, 1100);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     ws = Workspace(project, onError: (m) => m.startsWith('Undid') ? null : fail(m));
     addTearDown(ws.dispose);
-    ws.openType(key);
+    ws.openField(template, field);
     await tester.pumpWidget(
       AppScope(
         app: AppState(Settings.load()),
@@ -56,14 +56,19 @@ void main() {
     return tester.getTopLeft(box) + rect.center;
   }
 
-  testWidgets('the moves are drawn, added by dragging, and edited', (tester) async {
-    await pumpType(tester, 'idea');
-    expect(find.byType(TypePage), findsOneWidget);
+  testWidgets('the moves are a rule on the status: drawn, added by dragging, and edited', (tester) async {
+    await pumpField(tester, 'idea', 'status');
+    expect(find.byType(TemplateFieldPage), findsOneWidget);
     expect(idea().transitions, isNull, reason: 'ideas start with any move');
 
-    // Only the moves drawn: any move, drawn, is a move from Any to each.
-    await tester.tap(find.text('Only the moves drawn'));
+    // A moves rule, made from the status page: any move, drawn, is a move
+    // from Any to each.
+    await tester.tap(find.text('Add a rule'));
     await tester.pumpAndSettle();
+    await tester.tap(find.text('Moves between values'));
+    await tester.pumpAndSettle();
+    expect(find.byType(RulePage), findsOneWidget);
+    expect(ws.openedRule?.kind, RuleKind.moves);
     expect([for (final m in idea().transitions!) '${m.from.join(',')}>${m.to}'], [
       for (final s in idea().statuses) '>${s.value}',
     ]);

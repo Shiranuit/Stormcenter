@@ -5,7 +5,6 @@ import 'package:material_ui/material_ui.dart';
 import '../app/app_state.dart';
 import '../state/workspace.dart';
 import 'dialogs.dart';
-import 'fields.dart';
 import 'document/document_view.dart';
 import 'side_panel.dart';
 import 'template_page.dart';
@@ -136,8 +135,8 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
                           builder: (context, _) {
                             final ws = WorkspaceScope.read(context);
                             if (ws.openedTemplate case final key?) return TemplatePage(templateKey: key);
-                            if (ws.openedType case final key?) return TypePage(typeKey: key);
-                            if (ws.openedField case final key?) return FieldPage(fieldKey: key);
+                            if (ws.openedField case final f?) return TemplateFieldPage(templateKey: f.template, fieldKey: f.field);
+                            if (ws.openedRule case final r?) return RulePage(templateKey: r.template, kind: r.kind, fieldKey: r.field);
                             return const DocumentView();
                           },
                         ),
@@ -225,8 +224,8 @@ class _Toolbar extends StatelessWidget {
               const Divider(),
               MenuItemButton(
                 leadingIcon: const Icon(Icons.tune_rounded, size: 18),
-                onPressed: () => showFieldsDialog(context),
-                child: const Text('Types, fields and templates…'),
+                onPressed: () => WorkspaceScope.read(context).tab = SidebarTab.templates,
+                child: const Text('Templates…'),
               ),
               MenuItemButton(
                 leadingIcon: const Icon(Icons.delete_outline_rounded, size: 18),

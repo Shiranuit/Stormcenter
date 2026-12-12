@@ -395,8 +395,8 @@ class _HeaderState extends State<_Header> {
                 Builder(
                   builder: (button) => _HeaderButton(
                     icon: Icons.category_outlined,
-                    label: 'Type',
-                    tooltip: 'What this document is: an idea, a question…',
+                    label: 'Template',
+                    tooltip: 'What this document is: an idea, a question… Its template gives its fields.',
                     onPressed: () {
                       final box = button.findRenderObject()! as RenderBox;
                       pickTypeFlow(button, a, box.localToGlobal(box.size.bottomLeft(Offset.zero)));

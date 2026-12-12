@@ -49,30 +49,30 @@ Sections are the areas of the subject, so they depend on the project:
 
 ## Templates and workflows
 
-A project's schema can carry what would otherwise be repeated in every document: a template gives a kind of document its sections, and a type's transitions say how its status may move. Set both up once, when a project starts or after an import, and agree them with the user first.
+A project's templates carry what would otherwise be repeated in every document: a template gives a kind of document its sections, and its moves rule says how its status may move. Set both up once, when a project starts or after an import, and agree them with the user first.
 
-**Templates.** When documents of one type share sections, make them a template rather than retyping them:
+**Templates.** When documents of one kind share sections, put them in their template rather than retyping them:
 
-1. Read a few good documents of the type and list the sections they share (for an idea: **Why:**, **How it works:**, **Costs:**, **Sources:**; for a question: why it matters, the options so far, what would settle it).
-2. `define_template` with that type, the sections as its body (each with a line saying what goes there), and `default: true`. From then on `create_artifact` starts every document of the type from it, questions included, and so does the app's New for the user.
+1. Read a few good documents of the kind and list the sections they share (for an idea: **Why:**, **How it works:**, **Costs:**, **Sources:**; for a question: why it matters, the options so far, what would settle it).
+2. `define_template` with that template's key and the sections as its `body` (each with a line saying what goes there). From then on `create_artifact` starts every document of the kind from it, questions included, and so does the app's New for the user. A kind that needs other sections (a bug beside an idea) is a template of its own: `copy_from` the closest one.
 3. `apply_template` brings older documents in line: it appends the sections they lack and changes nothing they have. Moving existing text into the new sections is a separate `edit_body`.
 4. When writing a document from a template, fill its sections in place. Don't add a second set of sections in other words, and delete a section's placeholder line once it is written.
 
 Keep a template to the sections every document of its kind needs. A section that is usually empty doesn't belong in it.
 
-**Workflows.** A type without transitions shows "any move" in the app: its status can jump anywhere, so a tentative idea can become decided without anyone deciding it. Give each type the moves it really has:
+**Workflows.** A template without a moves rule on its status allows any move: its status can jump anywhere, so a tentative idea can become decided without anyone deciding it. Give each template the moves it really has:
 
-1. `list_fields` shows each type's statuses and moves.
+1. `read_template` shows a template's statuses and its rules.
 2. Propose the moves to the user, each with when it applies. For example, for an idea: proposal → favoured → decided, any status → parked or dropped, parked → proposal. For a source: to process → partly processed → processed.
-3. `define_type` with the same statuses (each with a `description` of when it applies) and `transitions`: each with `from`, `to` and a `label` naming the action ("Favour", "Decide", "Park"). Keep `requires: answer` where a move needs a written answer.
-4. From then on, change a status only with `set_fields` (or by moving a card on a tied Kanban column). A move the type doesn't allow is refused, with the moves that are open. Take one of them, or ask the user whether the workflow should change. Never retype a document to get around a move.
+3. `define_template` with `rules: [{rule: moves, field: status, moves: [...]}]`, each move with `from`, `to` and a `label` naming the action ("Favour", "Decide", "Park"), and each status with a `description` of when it applies. Keep `requires: answer` where a move needs a written answer.
+4. From then on, change a status only with `set_fields` (or by moving a card on a tied Kanban column). A move the template doesn't allow is refused, with the moves that are open. Take one of them, or ask the user whether the workflow should change. Never retype a document to get around a move.
 
 ## Statuses held in tags
 
-Imported projects often keep state in tags (`decided`, `leaning`, `todo`). Move it into types and statuses, one tag at a time:
+Imported projects often keep state in tags (`decided`, `leaning`, `todo`). Move it into templates and statuses, one tag at a time:
 
 1. `list_tags`, then decide with the user which tags are states and which status each one becomes (`leaning` becomes `favoured`, say). A theme tag stays a tag.
-2. `define_type` for any type the project lacks, with the statuses it needs.
+2. `define_template` for any template the project lacks, with the statuses it needs.
 3. For each state tag: `search` with `tag:<tag>` (`limit: 0` lists every hit), `set_fields` with `ids`, type and status, then `tag_artifacts` with those `ids` and `remove: [<tag>]`. The reply to `set_fields` names any document whose status could not change.
 4. Put each card's topic tag first with `tag_artifacts` and `first: true`, so it takes its section's colour.
 5. Run `search` with `type:none kind:document` and `find_problems` to catch what was missed.

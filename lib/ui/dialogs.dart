@@ -644,13 +644,11 @@ Future<Artifact?> createFlow(
       title: result.title,
       kind: idea == null ? kind : ArtifactKind.document,
       parent: result.place,
-      type: idea == null ? type : ProjectSchema.idea,
+      // Its template is what it is.
+      type: idea == null ? (kind == ArtifactKind.document ? result.docTemplate : null) : ProjectSchema.idea,
       status: idea,
       body: result.details.isEmpty ? '' : '${result.details}\n',
       kanbanTemplate: result.template,
-      template: result.docTemplate,
-      // Blank chosen: not even the type's default template.
-      blank: result.docTemplate == null,
     );
     if (result.about != null) p.link(Endpoint(a.id), Endpoint(result.about!, anchor));
     return a;
@@ -725,7 +723,7 @@ class _CreateDialogState extends State<_CreateDialog> {
   late String? _about = widget.about;
   bool _choosingAbout = false;
   KanbanTemplate _template = KanbanTemplate.priority;
-  late String? _docTemplate = widget.template ?? WorkspaceScope.read(context).project.defaultTemplate(widget.type)?.key;
+  late String? _docTemplate = widget.template ?? widget.type;
 
   bool get _isIdea => widget.idea != null;
 
@@ -757,18 +755,6 @@ class _CreateDialogState extends State<_CreateDialog> {
       _ => 'New ${kindLabel(widget.kind).toLowerCase()}',
     };
     final label = TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: scheme.onSurfaceVariant);
-    // The templates to start from: the type's, or all of them grouped by
-    // type, the defaults first.
-    final types = ws.project.schema.types.keys.toList();
-    final offered = [
-      for (final t in ws.project.templates)
-        if (widget.type == null || t.type == widget.type) t,
-    ]..sort((a, b) {
-        int rank(DocTemplate t) => t.type == null ? types.length : types.indexOf(t.type!).clamp(0, types.length);
-        final byType = rank(a) - rank(b);
-        return byType != 0 ? byType : (b.isDefault ? 1 : 0) - (a.isDefault ? 1 : 0);
-      });
-
     return AlertDialog(
       title: Text(heading),
       content: SizedBox(
@@ -823,7 +809,7 @@ class _CreateDialogState extends State<_CreateDialog> {
               ],
               onChanged: (v) => setState(() => _place = v),
             ),
-            if (widget.kind == ArtifactKind.document && !_isIdea && offered.isNotEmpty) ...[
+            if (widget.kind == ArtifactKind.document && !_isIdea && ws.project.templates.isNotEmpty) ...[
               const SizedBox(height: 16),
               Text('Template', style: label),
               const SizedBox(height: 4),
@@ -832,34 +818,25 @@ class _CreateDialogState extends State<_CreateDialog> {
                 isExpanded: true,
                 decoration: const InputDecoration(isDense: true),
                 items: [
-                  const DropdownMenuItem(value: null, child: Text('Blank')),
-                  for (final t in offered)
+                  DropdownMenuItem(
+                    value: null,
+                    child: Row(
+                      children: [
+                        Icon(Icons.notes_rounded, size: 16, color: scheme.onSurfaceVariant),
+                        const SizedBox(width: 8),
+                        const Flexible(child: Text('Plain document · no fields', overflow: TextOverflow.ellipsis)),
+                      ],
+                    ),
+                  ),
+                  for (final t in ws.project.templates)
                     DropdownMenuItem(
                       value: t.key,
                       child: Row(
                         children: [
-                          // Without a type asked for, each template says
-                          // which type it makes.
-                          if (widget.type == null) ...[
-                            Icon(
-                              iconNamed(ws.project.schema.type(t.type)?.icon) ?? Icons.description_outlined,
-                              size: 16,
-                              color: hexColor(ws.project.schema.type(t.type)?.color) ?? scheme.onSurfaceVariant,
-                            ),
-                            const SizedBox(width: 8),
-                          ],
+                          Icon(iconNamed(t.icon) ?? Icons.description_outlined, size: 16, color: hexColor(t.color) ?? scheme.onSurfaceVariant),
+                          const SizedBox(width: 8),
                           Flexible(
-                            child: Text(
-                              [
-                                switch (widget.type == null ? ws.project.schema.type(t.type) : null) {
-                                  final type? => '${type.name}: ${t.title}',
-                                  null => t.title,
-                                },
-                                if (t.isDefault) 'default',
-                                ?t.description,
-                              ].join(' · '),
-                              overflow: TextOverflow.ellipsis,
-                            ),
+                            child: Text([t.title, ?t.description].join(' · '), overflow: TextOverflow.ellipsis),
                           ),
                         ],
                       ),

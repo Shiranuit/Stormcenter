@@ -8,6 +8,7 @@ import 'dialogs.dart';
 import 'fields.dart';
 import 'media.dart' show withMediaClosed;
 import 'style.dart';
+import 'templates.dart';
 import 'toast.dart';
 import 'clipped_text.dart';
 
@@ -43,7 +44,7 @@ class Sidebar extends StatelessWidget {
                   count: count(ProjectSchema.parked),
                 ),
                 const _TabButton(tab: SidebarTab.tags, icon: Icons.sell_outlined, label: 'Tags'),
-                const _TabButton(tab: SidebarTab.types, icon: Icons.category_outlined, label: 'Types and templates'),
+                const _TabButton(tab: SidebarTab.templates, icon: Icons.category_outlined, label: 'Templates'),
               ],
             ),
           ),
@@ -54,7 +55,7 @@ class Sidebar extends StatelessWidget {
               SidebarTab.questions => const IdeaList(which: ProjectSchema.question),
               SidebarTab.parked => const IdeaList(which: ProjectSchema.parked),
               SidebarTab.tags => const TagList(),
-              SidebarTab.types => const TypeList(),
+              SidebarTab.templates => const TemplateTree(),
             },
           ),
         ],

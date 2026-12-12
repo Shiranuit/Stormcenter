@@ -5,7 +5,7 @@ import 'package:flutter/widgets.dart';
 
 import '../agent/agent_service.dart';
 
-enum SidebarTab { tree, questions, parked, tags, types }
+enum SidebarTab { tree, questions, parked, tags, templates }
 
 enum PanelTab {
   links,
@@ -73,8 +73,7 @@ class Workspace extends ChangeNotifier {
 
   final expanded = <String>{};
 
-  /// What is unfolded in the Types and templates tab: `type:<key>`,
-  /// `fields:<type key>` and `template:<key>`.
+  /// The templates unfolded in the Templates tab: `template:<key>`.
   final schemaOpen = <String>{};
 
   /// The last part of a whiteboard copied (as [BoardClip] text): pasted
@@ -223,8 +222,8 @@ class Workspace extends ChangeNotifier {
   /// Opens template [key]'s page; opening an artifact leaves it.
   void openTemplate(String key) {
     _template = key;
-    _type = null;
     _field = null;
+    _rule = null;
     notifyListeners();
   }
 
@@ -235,36 +234,17 @@ class Workspace extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// The type whose page (its statuses and moves) is open in place of
-  /// [current], if any.
-  String? get openedType => _type;
-  String? _type;
+  /// The field of a template whose page (what it is, its values, its
+  /// rules) is open in place of [current], if any.
+  ({String template, String field})? get openedField => _field;
+  ({String template, String field})? _field;
 
-  /// Opens type [key]'s page; opening an artifact leaves it.
-  void openType(String key) {
-    _type = key;
+  /// Opens field [field] of template [template]; opening an artifact
+  /// leaves it.
+  void openField(String template, String field) {
+    _field = (template: template, field: field);
     _template = null;
-    _field = null;
-    notifyListeners();
-  }
-
-  /// Leaves the type page for what was open before.
-  void closeType() {
-    if (_type == null) return;
-    _type = null;
-    notifyListeners();
-  }
-
-  /// The field whose page (what it is, its values, its rules) is open in
-  /// place of [current], if any.
-  String? get openedField => _field;
-  String? _field;
-
-  /// Opens field [key]'s page; opening an artifact leaves it.
-  void openField(String key) {
-    _field = key;
-    _type = null;
-    _template = null;
+    _rule = null;
     notifyListeners();
   }
 
@@ -272,6 +252,24 @@ class Workspace extends ChangeNotifier {
   void closeField() {
     if (_field == null) return;
     _field = null;
+    notifyListeners();
+  }
+
+  /// The rule of a template whose page is open in place of [current]: its
+  /// kind and the field it is on (one rule of a kind per field).
+  ({String template, RuleKind kind, String field})? get openedRule => _rule;
+  ({String template, RuleKind kind, String field})? _rule;
+
+  void openRule(String template, RuleKind kind, String field) {
+    _rule = (template: template, kind: kind, field: field);
+    _template = null;
+    _field = null;
+    notifyListeners();
+  }
+
+  void closeRule() {
+    if (_rule == null) return;
+    _rule = null;
     notifyListeners();
   }
 
@@ -292,8 +290,8 @@ class Workspace extends ChangeNotifier {
       return;
     }
     _template = null;
-    _type = null;
     _field = null;
+    _rule = null;
     if (record && _selected != null && _selected != id) {
       _back.add(_selected!);
       _forward.clear();
@@ -314,8 +312,8 @@ class Workspace extends ChangeNotifier {
 
   void back() {
     if (_template != null) return closeTemplate();
-    if (_type != null) return closeType();
     if (_field != null) return closeField();
+    if (_rule != null) return closeRule();
     if (_back.isEmpty) return;
     if (_selected != null) _forward.add(_selected!);
     _selected = _back.removeLast();

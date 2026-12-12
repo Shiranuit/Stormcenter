@@ -3,9 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../state/workspace.dart';
 import 'dialogs.dart';
-import 'filter_editor.dart' show filterPropertyIcon;
 import 'style.dart';
-import 'type_page.dart' show editFieldMoves, freshValue;
 import 'toast.dart';
 
 // ------------------------------------------------------------------ values
@@ -111,10 +109,10 @@ class FieldsPanel extends StatelessWidget {
   const FieldsPanel({super.key, required this.artifact});
   final Artifact artifact;
 
-  /// Whether [a] has a panel: a typed document, or one that can carry
-  /// fields.
+  /// Whether [a] has a panel: a document of a template (or one with
+  /// values left from one).
   static bool shows(ProjectSchema schema, Artifact a) =>
-      a.kind == ArtifactKind.document && (a.type != null || a.fields.isNotEmpty || schema.fieldsFor(null).isNotEmpty);
+      a.kind == ArtifactKind.document && (a.type != null || a.fields.isNotEmpty);
 
   @override
   Widget build(BuildContext context) {
@@ -127,7 +125,7 @@ class FieldsPanel extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          PropertyRow(label: 'Type', tooltip: type?.description, child: _TypeValue(artifact: a)),
+          PropertyRow(label: 'Template', tooltip: type?.description, child: _TypeValue(artifact: a)),
           // A question's status is in its own bar.
           if (type != null && type.statuses.isNotEmpty && !a.isQuestion)
             PropertyRow(label: 'Status', child: StatusButton(artifact: a)),
@@ -140,7 +138,8 @@ class FieldsPanel extends StatelessWidget {
   }
 }
 
-/// Apply a template to the document, or start one from it.
+/// Bring the document in line with its template (or make it one of a
+/// template), or start a template from it.
 class _TemplateActions extends StatelessWidget {
   const _TemplateActions({required this.artifact});
   final Artifact artifact;
@@ -149,59 +148,61 @@ class _TemplateActions extends StatelessWidget {
   Widget build(BuildContext context) {
     final ws = WorkspaceScope.of(context);
     final a = artifact;
-    final fitting = [
-      for (final t in ws.project.templates)
-        if (t.type == null || a.type == null || t.type == a.type) t,
-    ];
+    final own = ws.project.template(a.type);
     final style = TextButton.styleFrom(
       visualDensity: VisualDensity.compact,
       textStyle: const TextStyle(fontSize: 12.5),
       foregroundColor: Theme.of(context).colorScheme.onSurfaceVariant,
     );
+    void apply(BuildContext button, String key) {
+      final r = ws.mutate(label: 'Apply template', (p) => p.applyTemplate(a.id, key));
+      if (r != null && button.mounted) {
+        showToast(
+          button,
+          r.added.isEmpty ? 'It already follows ${ws.project.template(key)?.title ?? key}.' : 'Added ${r.added.join(', ')}.',
+          duration: const Duration(seconds: 4),
+        );
+      }
+    }
+
     return Row(
       children: [
-        if (fitting.isNotEmpty)
+        if (own != null)
           Builder(
             builder: (button) => TextButton.icon(
               style: style,
               icon: const Icon(Icons.auto_fix_high_outlined, size: 15),
-              label: const Text('Apply a template…'),
-              onPressed: () async {
-                final box = button.findRenderObject()! as RenderBox;
-                final at = box.localToGlobal(box.size.bottomLeft(Offset.zero));
-                final key = await menuAt(button, at, [
-                  for (final t in fitting)
-                    optionItem(t.key, t.title, icon: Icons.description_outlined, description: t.description),
-                ]);
-                if (key == null) return;
-                final r = ws.mutate(label: 'Apply template', (p) => p.applyTemplate(a.id, key));
-                if (r != null && button.mounted) {
-                  showToast(
-                    button,
-                    r.added.isEmpty
-                        ? 'It already follows ${ws.project.template(key)?.title ?? key}.'
-                        : 'Added ${r.added.join(', ')}.',
-                    duration: const Duration(seconds: 4),
-                  );
-                }
-              },
+              label: const Text('Bring in line with its template'),
+              onPressed: () => apply(button, own.key),
             ),
           ),
         TextButton.icon(
           style: style,
           icon: const Icon(Icons.post_add_rounded, size: 15),
           label: const Text('Save as template…'),
-          onPressed: () => editTemplateFlow(
-            context,
-            null,
-            from: DocTemplate(
-              key: '',
-              type: a.type,
-              tags: a.tags,
-              // Its sections, emptied: the skeleton, not this document's text.
-              body: [for (final sec in templateSections(a.body)) '## ${sec.heading}\n'].join('\n'),
-            ),
-          ),
+          onPressed: () async {
+            final name = (await promptText(context, title: 'New template from "${a.title}"', hint: 'e.g. Character', action: 'Add'))?.trim();
+            if (name == null || name.isEmpty) return;
+            final made = ws.mutate(label: 'Add template', (p) {
+              final from = p.template(a.type);
+              return p.defineTemplate(
+                DocTemplate(
+                  key: p.freshTemplateKey(name),
+                  name: name,
+                  icon: from?.icon,
+                  color: from?.color,
+                  // Its template's fields and rules, its values to start with.
+                  fields: from?.fields ?? const [],
+                  rules: from?.rules ?? const [],
+                  values: {...?from?.values, ...a.fields},
+                  tags: a.tags,
+                  // Its sections, emptied: the skeleton, not this document's text.
+                  body: [for (final sec in templateSections(a.body)) '## ${sec.heading}\n'].join('\n'),
+                ),
+              );
+            });
+            if (made != null) ws.openTemplate(made.key);
+          },
         ),
       ],
     );
@@ -372,7 +373,7 @@ Future<void> pickTypeFlow(BuildContext context, Artifact artifact, Offset at) as
         description: t.description,
       ),
     if (artifact.type != null) const PopupMenuDivider(),
-    if (artifact.type != null) optionItem(_none, 'No type', icon: Icons.block_rounded),
+    if (artifact.type != null) optionItem(_none, 'Plain document', icon: Icons.block_rounded),
   ]);
   if (choice == null || choice == artifact.type) return;
   ws.mutate(
@@ -578,886 +579,4 @@ Future<String?> pickArtifact(BuildContext context, {required String title, Set<S
       ),
     ),
   );
-}
-
-// ----------------------------------------------------- types and fields dialog
-
-/// The project's types and fields: fields can be added, changed and
-/// removed here.
-Future<void> showFieldsDialog(BuildContext context) {
-  final ws = WorkspaceScope.read(context);
-  return showDialog<void>(
-    context: context,
-    builder: (_) => WorkspaceScope(workspace: ws, child: const _FieldsDialog()),
-  );
-}
-
-class _FieldsDialog extends StatelessWidget {
-  const _FieldsDialog();
-
-  @override
-  Widget build(BuildContext context) {
-    final ws = WorkspaceScope.of(context);
-    final scheme = Theme.of(context).colorScheme;
-    final schema = ws.project.schema;
-    final section = TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, letterSpacing: 0.6, color: scheme.onSurfaceVariant);
-    final muted = TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant);
-
-    String summary(FieldDef f) => [
-      fieldKindLabel(f.kind),
-      if (f.isChoice) f.options.map((o) => o.name).join(', ') + (f.open ? ', …' : ''),
-      if (f.types.isNotEmpty) 'for ${f.types.map((t) => schema.type(t)?.name ?? t).join(', ')}',
-      if (f.onCards) 'on cards',
-      if (f.transitions case final moves?) '${moves.length} move${moves.length == 1 ? '' : 's'}',
-    ].join(' · ');
-
-    return AlertDialog(
-      title: const Text('Types, fields and templates'),
-      content: SizedBox(
-        width: 580,
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('FIELDS', style: section),
-              const SizedBox(height: 4),
-              if (schema.fields.isEmpty)
-                Text('None yet. A field is a value documents can carry: a priority, a milestone, an owner…', style: muted),
-              for (final f in schema.fields.values)
-                ListTile(
-                  dense: true,
-                  contentPadding: EdgeInsets.zero,
-                  title: Text(f.name, style: const TextStyle(fontWeight: FontWeight.w600)),
-                  subtitle: Text(summary(f), maxLines: 2, overflow: TextOverflow.ellipsis),
-                  trailing: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (f.kind == FieldKind.choice && f.options.length > 1)
-                        IconButton(
-                          tooltip: 'Moves between its values',
-                          icon: const Icon(Icons.alt_route_rounded, size: 18),
-                          onPressed: () => editFieldMoves(context, f.key),
-                        ),
-                      IconButton(
-                        tooltip: 'Edit ${f.name}',
-                        icon: const Icon(Icons.edit_outlined, size: 18),
-                        onPressed: () => editFieldFlow(context, f),
-                      ),
-                      IconButton(
-                        tooltip: 'Remove ${f.name}',
-                        icon: const Icon(Icons.delete_outline_rounded, size: 18),
-                        onPressed: () async {
-                          final ok = await confirm(
-                            context,
-                            title: 'Remove the field "${f.name}"?',
-                            message: 'Documents keep their values in their files, unshown.',
-                            action: 'Remove',
-                            destructive: true,
-                          );
-                          if (ok) ws.mutate(label: 'Remove field', (p) => p.removeField(f.key));
-                        },
-                      ),
-                    ],
-                  ),
-                ),
-              const SizedBox(height: 4),
-              TextButton.icon(
-                onPressed: () => editFieldFlow(context, null),
-                icon: const Icon(Icons.add_rounded, size: 18),
-                label: const Text('Add a field'),
-              ),
-              const SizedBox(height: 16),
-              Text('TEMPLATES', style: section),
-              const SizedBox(height: 4),
-              if (ws.project.templates.isEmpty)
-                Text('None yet. A template is the skeleton new documents of a kind start from.', style: muted),
-              for (final t in ws.project.templates)
-                ListTile(
-                  dense: true,
-                  contentPadding: EdgeInsets.zero,
-                  title: Text(t.title, style: const TextStyle(fontWeight: FontWeight.w600)),
-                  subtitle: Text(
-                    [
-                      if (t.type != null) '${schema.type(t.type)?.name ?? t.type}${t.isDefault ? ' (default)' : ''}',
-                      if (t.tags.isNotEmpty) t.tags.map((x) => '#$x').join(' '),
-                      if (t.sections.isNotEmpty) t.sections.join(' / '),
-                      ?t.description,
-                    ].join(' · '),
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  trailing: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      IconButton(
-                        tooltip: 'Edit ${t.title}',
-                        icon: const Icon(Icons.edit_outlined, size: 18),
-                        onPressed: () => editTemplateFlow(context, t),
-                      ),
-                      IconButton(
-                        tooltip: 'Remove ${t.title}',
-                        icon: const Icon(Icons.delete_outline_rounded, size: 18),
-                        onPressed: () async {
-                          final ok = await confirm(
-                            context,
-                            title: 'Remove the template "${t.title}"?',
-                            message: 'Documents made from it stay as they are.',
-                            action: 'Remove',
-                            destructive: true,
-                          );
-                          if (ok) ws.mutate(label: 'Remove template', (p) => p.removeTemplate(t.key));
-                        },
-                      ),
-                    ],
-                  ),
-                ),
-              const SizedBox(height: 4),
-              TextButton.icon(
-                onPressed: () => editTemplateFlow(context, null),
-                icon: const Icon(Icons.add_rounded, size: 18),
-                label: const Text('Add a template'),
-              ),
-              const SizedBox(height: 16),
-              Text('TYPES', style: section),
-              const SizedBox(height: 4),
-              for (final t in schema.types.values)
-                ListTile(
-                  dense: true,
-                  contentPadding: EdgeInsets.zero,
-                  onTap: () => openTypeFlow(context, t.key),
-                  trailing: Icon(Icons.chevron_right_rounded, color: scheme.onSurfaceVariant),
-                  leading: Icon(iconNamed(t.icon) ?? Icons.label_outline_rounded, color: hexColor(t.color), size: 20),
-                  title: Text(t.name, style: const TextStyle(fontWeight: FontWeight.w600)),
-                  subtitle: Wrap(
-                    spacing: 4,
-                    runSpacing: 4,
-                    children: [for (final s in t.statuses) StatusBadge(status: s)],
-                  ),
-                ),
-              const SizedBox(height: 4),
-              TextButton.icon(
-                onPressed: () => addTypeFlow(context),
-                icon: const Icon(Icons.add_rounded, size: 18),
-                label: const Text('Add a type'),
-              ),
-            ],
-          ),
-        ),
-      ),
-      actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Close'))],
-    );
-  }
-}
-
-/// Opens [field]'s page; with none, asks for a new field's name and kind,
-/// makes it (for documents of type [forType] only, when given) and opens
-/// its page unless not [open]. Returns the field. Any dialog open over
-/// the workspace closes.
-Future<FieldDef?> editFieldFlow(BuildContext context, FieldDef? field, {String? forType, bool open = true}) async {
-  final ws = WorkspaceScope.read(context);
-  if (field != null) {
-    Navigator.of(context, rootNavigator: true).popUntil((r) => r.isFirst);
-    ws.openField(field.key);
-    return field;
-  }
-  final made = await showDialog<FieldDef>(
-    context: context,
-    builder: (_) => WorkspaceScope(workspace: ws, child: _NewFieldDialog(forType: forType)),
-  );
-  if (made == null) return null;
-  final ok = ws.mutate(label: 'Add field', (p) {
-    p.defineField(made);
-    return true;
-  });
-  if (ok != true) return null;
-  if (open && context.mounted) {
-    Navigator.of(context, rootNavigator: true).popUntil((r) => r.isFirst);
-    ws.openField(made.key);
-  }
-  return made;
-}
-
-/// A new field's name and kind; the rest is set on its page.
-class _NewFieldDialog extends StatefulWidget {
-  const _NewFieldDialog({this.forType});
-  final String? forType;
-
-  @override
-  State<_NewFieldDialog> createState() => _NewFieldDialogState();
-}
-
-class _NewFieldDialogState extends State<_NewFieldDialog> {
-  final _name = TextEditingController();
-  var _kind = FieldKind.choice;
-
-  @override
-  void dispose() {
-    _name.dispose();
-    super.dispose();
-  }
-
-  static String keyOf(String name) =>
-      name.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), '-').replaceAll(RegExp(r'^[-0-9]+|-+$'), '');
-
-  static const _about = {
-    FieldKind.text: 'A line of text: an owner, a note',
-    FieldKind.number: 'A number: an estimate, a cost',
-    FieldKind.date: 'A day: a deadline',
-    FieldKind.choice: 'One value from a list: a priority, a stage',
-    FieldKind.choices: 'Several values from a list: platforms',
-    FieldKind.checkbox: 'Yes or no',
-    FieldKind.link: 'Another document: a milestone, a parent',
-  };
-
-  static IconData _icon(FieldKind k) => switch (k) {
-    FieldKind.choice => Icons.arrow_drop_down_circle_outlined,
-    FieldKind.choices => Icons.checklist_rounded,
-    FieldKind.number => Icons.tag_rounded,
-    FieldKind.date => Icons.event_outlined,
-    FieldKind.checkbox => Icons.check_box_outlined,
-    FieldKind.link => Icons.link_rounded,
-    FieldKind.text => Icons.short_text_rounded,
-  };
-
-  void _submit() {
-    final name = _name.text.trim();
-    final key = keyOf(name);
-    if (key.isEmpty) return;
-    final taken = WorkspaceScope.read(context).project.schema.fields.containsKey(key);
-    if (taken) return;
-    final list = _kind == FieldKind.choice || _kind == FieldKind.choices;
-    Navigator.pop(
-      context,
-      FieldDef(
-        key: key,
-        kind: _kind,
-        label: name,
-        types: [?widget.forType],
-        onCards: true,
-        // Two values to start from, renamed on its page.
-        options: list
-            ? [
-                FieldOption('option-1', label: 'Option 1', color: colorHex(tagPalette[0])),
-                FieldOption('option-2', label: 'Option 2', color: colorHex(tagPalette[5 % tagPalette.length])),
-              ]
-            : const [],
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final ws = WorkspaceScope.of(context);
-    final scheme = Theme.of(context).colorScheme;
-    final key = keyOf(_name.text.trim());
-    final taken = ws.project.schema.fields.containsKey(key);
-    final type = ws.project.schema.type(widget.forType);
-    return AlertDialog(
-      title: Text(type == null ? 'New field' : 'New field for ${type.name.toLowerCase()}s'),
-      content: SizedBox(
-        width: 440,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            TextField(
-              controller: _name,
-              autofocus: true,
-              onChanged: (_) => setState(() {}),
-              onSubmitted: (_) => _submit(),
-              decoration: InputDecoration(
-                labelText: 'Name',
-                hintText: 'e.g. Priority',
-                errorText: taken ? 'There is already a field "$key"' : null,
-              ),
-            ),
-            const SizedBox(height: 14),
-            Text('Kind', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: scheme.onSurfaceVariant)),
-            const SizedBox(height: 4),
-            Wrap(
-              spacing: 6,
-              runSpacing: 6,
-              children: [
-                for (final k in FieldKind.values)
-                  ChoiceChip(
-                    avatar: Icon(_icon(k), size: 16),
-                    label: Text(fieldKindLabel(k)),
-                    selected: _kind == k,
-                    showCheckmark: false,
-                    onSelected: (_) => setState(() => _kind = k),
-                  ),
-              ],
-            ),
-            const SizedBox(height: 6),
-            Text(_about[_kind] ?? '', style: const TextStyle(fontSize: 13)),
-            const SizedBox(height: 4),
-            Text(
-              'Its values, who has it and its rules are set on its page next.',
-              style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
-            ),
-          ],
-        ),
-      ),
-      actions: [
-        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
-        FilledButton(onPressed: key.isEmpty || taken ? null : _submit, child: const Text('Add')),
-      ],
-    );
-  }
-}
-
-/// Asks for a name, makes a type with two statuses (draft, done) and opens
-/// its page.
-Future<void> addTypeFlow(BuildContext context) async {
-  final ws = WorkspaceScope.read(context);
-  final name = (await promptText(context, title: 'New type', hint: 'e.g. Character', action: 'Add'))?.trim();
-  if (name == null || name.isEmpty || !context.mounted) return;
-  final key = freshValue(ws.project.schema.types.keys, name);
-  ws.mutate(
-    label: 'Add type',
-    (p) => p.defineType(
-      TypeDef(key: key, label: name, statuses: const [FieldOption('draft'), FieldOption('done')]),
-    ),
-  );
-  if (ws.project.schema.types.containsKey(key) && context.mounted) await openTypeFlow(context, key);
-}
-
-/// The project's types as a tree: a type unfolds to its statuses, its
-/// fields and its templates, a template to the fields its documents get
-/// (with the values it sets). A type or template clicked opens its page
-/// and unfolds; a field clicked opens its settings and rules.
-class TypeList extends StatefulWidget {
-  const TypeList({super.key});
-
-  @override
-  State<TypeList> createState() => _TypeListState();
-}
-
-class _TypeListState extends State<TypeList> {
-  void _toggle(Workspace ws, String key) =>
-      setState(() => ws.schemaOpen.contains(key) ? ws.schemaOpen.remove(key) : ws.schemaOpen.add(key));
-
-  /// Opens a page and unfolds its row; a second click on the row of the
-  /// page already open folds it.
-  void _openAndToggle(Workspace ws, String key, bool isOpen, VoidCallback open) {
-    if (isOpen) {
-      _toggle(ws, key);
-    } else {
-      setState(() => ws.schemaOpen.add(key));
-      open();
-    }
-  }
-
-  /// The fields documents of [type] get (null: those for every document),
-  /// as rows under [indent]; with [template], the values it sets.
-  List<Widget> _fields(Workspace ws, String? type, double indent, {DocTemplate? template}) {
-    final fields = [
-      for (final f in ws.project.schema.fields.values)
-        if (type == null ? f.types.isEmpty : f.appliesTo(type)) f,
-    ];
-    return [
-      for (final f in fields)
-        _SchemaRow(
-          indent: indent,
-          icon: filterPropertyIcon(ws.project, f.key),
-          title: f.name,
-          detail: [
-            if (template != null) _presetLabel(ws.project, f, template.fields[f.key]) else fieldKindLabel(f.kind).toLowerCase(),
-            ...f.rules,
-          ].join(' · '),
-          tooltip: [
-            ?f.description,
-            if (f.rules.isNotEmpty) 'Rules: ${f.rules.join('; ')}',
-            'Click to open it: its values, who has it, its rules.',
-          ].join('\n'),
-          selected: ws.openedField == f.key,
-          onTap: () => ws.openField(f.key),
-        ),
-      if (template == null)
-        _SchemaRow(
-          indent: indent,
-          icon: Icons.add_rounded,
-          title: 'New field',
-          muted: true,
-          onTap: () => editFieldFlow(context, null, forType: type),
-        ),
-      if (template != null && fields.isEmpty)
-        _SchemaRow(indent: indent, icon: Icons.remove_rounded, title: 'No fields yet', muted: true),
-    ];
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final ws = WorkspaceScope.of(context);
-    final scheme = Theme.of(context).colorScheme;
-    final muted = TextStyle(fontSize: 12, color: scheme.onSurfaceVariant);
-    final types = ws.project.schema.types.values.toList();
-    final open = ws.schemaOpen;
-
-    List<Widget> templates(String? type, double indent) => [
-      for (final tpl in templatesOf(ws.project, type)) ...[
-        TemplateRow(
-          template: tpl,
-          indent: indent,
-          expanded: open.contains('template:${tpl.key}'),
-          onToggle: () => _toggle(ws, 'template:${tpl.key}'),
-          onTap: () => _openAndToggle(
-            ws,
-            'template:${tpl.key}',
-            ws.openedTemplate == tpl.key && open.contains('template:${tpl.key}'),
-            () => editTemplateFlow(context, tpl),
-          ),
-        ),
-        if (open.contains('template:${tpl.key}')) ..._fields(ws, type, indent + 22, template: tpl),
-      ],
-      NewTemplateButton(type: type, indent: indent),
-    ];
-
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(8, 6, 8, 12),
-      children: [
-        Row(
-          children: [
-            Expanded(
-              child: Padding(
-                padding: const EdgeInsets.only(left: 6),
-                child: Text(
-                  'TYPES AND TEMPLATES',
-                  style: TextStyle(fontSize: 11.5, letterSpacing: 0.6, fontWeight: FontWeight.w600, color: scheme.onSurfaceVariant),
-                ),
-              ),
-            ),
-            TextButton.icon(
-              onPressed: () => addTypeFlow(context),
-              icon: const Icon(Icons.add_rounded, size: 17),
-              label: const Text('New type'),
-            ),
-          ],
-        ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(8, 0, 8, 6),
-          child: Text(
-            'What documents are, the statuses they move through, their fields and the templates they start from. '
-            'Click a type or a template to open it; a field, to set its rules.',
-            style: muted,
-          ),
-        ),
-        for (final t in types) ...[
-          _SchemaRow(
-            expanded: open.contains('type:${t.key}'),
-            onToggle: () => _toggle(ws, 'type:${t.key}'),
-            icon: iconNamed(t.icon) ?? Icons.label_outline_rounded,
-            iconColor: hexColor(t.color),
-            title: t.name,
-            strong: true,
-            detail: [
-              '${t.statuses.length} status${t.statuses.length == 1 ? '' : 'es'}',
-              if (templatesOf(ws.project, t.key).length case final n when n > 0) '$n template${n == 1 ? '' : 's'}',
-            ].join(' · '),
-            tooltip: t.description,
-            selected: ws.openedType == t.key,
-            onTap: () => _openAndToggle(ws, 'type:${t.key}', ws.openedType == t.key && open.contains('type:${t.key}'), () => ws.openType(t.key)),
-          ),
-          if (open.contains('type:${t.key}')) ...[
-            _SchemaRow(
-              indent: 22,
-              icon: Icons.alt_route_rounded,
-              title: 'Statuses',
-              detail: [
-                t.statuses.map((x) => x.name).join(' → '),
-                t.transitions == null ? 'any move' : '${t.transitions!.length} moves',
-              ].join(' · '),
-              tooltip: 'Its statuses and the moves between them: click to open them.',
-              onTap: () => ws.openType(t.key),
-            ),
-            _SchemaRow(
-              indent: 22,
-              expanded: open.contains('fields:${t.key}'),
-              onToggle: () => _toggle(ws, 'fields:${t.key}'),
-              icon: Icons.tune_rounded,
-              title: 'Fields',
-              detail: '${ws.project.schema.fields.values.where((f) => f.appliesTo(t.key)).length}',
-              tooltip: 'What documents of this type record, and the rules on each.',
-              onTap: () => _toggle(ws, 'fields:${t.key}'),
-            ),
-            if (open.contains('fields:${t.key}')) ..._fields(ws, t.key, 44),
-            ...templates(t.key, 22),
-          ],
-          const SizedBox(height: 2),
-        ],
-        const Divider(height: 16),
-        _SchemaRow(
-          expanded: open.contains('type:'),
-          onToggle: () => _toggle(ws, 'type:'),
-          icon: Icons.description_outlined,
-          title: 'Plain documents',
-          strong: true,
-          detail: [
-            if (templatesOf(ws.project, null).length case final n when n > 0) '$n template${n == 1 ? '' : 's'}',
-          ].join(),
-          tooltip: 'Documents without a type: the fields every document gets, and their templates.',
-          onTap: () => _toggle(ws, 'type:'),
-        ),
-        if (open.contains('type:')) ...[
-          _SchemaRow(
-            indent: 22,
-            expanded: open.contains('fields:'),
-            onToggle: () => _toggle(ws, 'fields:'),
-            icon: Icons.tune_rounded,
-            title: 'Fields',
-            detail: '${ws.project.schema.fields.values.where((f) => f.types.isEmpty).length}',
-            tooltip: 'The fields every document gets.',
-            onTap: () => _toggle(ws, 'fields:'),
-          ),
-          if (open.contains('fields:')) ..._fields(ws, null, 44),
-          ...templates(null, 22),
-        ],
-      ],
-    );
-  }
-}
-
-/// What a template sets [f] to, in words; "—" when it leaves it empty.
-String _presetLabel(Project project, FieldDef f, Object? value) => switch (value) {
-  null => '—',
-  final bool b => b ? 'Yes' : 'No',
-  final List<Object?> l => l.map((v) => f.option('$v')?.name ?? '$v').join(', '),
-  final String v when f.kind == FieldKind.link => project.artifact(v)?.title ?? v,
-  final v => f.option('$v')?.name ?? '$v',
-};
-
-/// A row of the Types and templates tree: a chevron when it folds
-/// ([expanded] non-null), an icon, its title and a muted detail.
-class _SchemaRow extends StatelessWidget {
-  const _SchemaRow({
-    required this.icon,
-    required this.title,
-    this.indent = 0,
-    this.expanded,
-    this.onToggle,
-    this.iconColor,
-    this.detail,
-    this.tooltip,
-    this.selected = false,
-    this.strong = false,
-    this.muted = false,
-    this.onTap,
-  });
-
-  final IconData icon;
-  final String title;
-  final double indent;
-  final bool? expanded;
-  final VoidCallback? onToggle;
-  final Color? iconColor;
-  final String? detail;
-  final String? tooltip;
-  final bool selected;
-  final bool strong;
-  final bool muted;
-  final VoidCallback? onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final row = Material(
-      color: selected ? scheme.secondaryContainer : Colors.transparent,
-      borderRadius: BorderRadius.circular(6),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(6),
-        onTap: onTap,
-        child: Padding(
-          padding: EdgeInsets.fromLTRB(indent + 2, 5, 6, 5),
-          child: Row(
-            children: [
-              SizedBox(
-                width: 20,
-                child: expanded == null
-                    ? null
-                    : InkWell(
-                        borderRadius: BorderRadius.circular(4),
-                        onTap: onToggle,
-                        child: Icon(
-                          expanded! ? Icons.expand_more_rounded : Icons.chevron_right_rounded,
-                          size: 17,
-                          color: scheme.onSurfaceVariant,
-                        ),
-                      ),
-              ),
-              Icon(icon, size: 16, color: muted ? scheme.outline : iconColor ?? scheme.onSurfaceVariant),
-              const SizedBox(width: 8),
-              Flexible(
-                flex: 0,
-                child: Text(
-                  title,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: strong ? 13.5 : 13,
-                    fontWeight: strong ? FontWeight.w600 : null,
-                    color: muted ? scheme.onSurfaceVariant : null,
-                  ),
-                ),
-              ),
-              if (detail != null && detail!.isNotEmpty) ...[
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    detail!,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
-                  ),
-                ),
-              ] else
-                const Spacer(),
-            ],
-          ),
-        ),
-      ),
-    );
-    return tooltip == null || tooltip!.isEmpty
-        ? row
-        : Tooltip(message: tooltip!, waitDuration: const Duration(milliseconds: 700), child: row);
-  }
-}
-
-/// The templates of type [type] (null: those without a known type), the
-/// default first.
-List<DocTemplate> templatesOf(Project project, String? type) => [
-  for (final t in project.templates)
-    if (type == null ? project.schema.type(t.type) == null : t.type == type) t,
-]..sort((a, b) => (b.isDefault ? 1 : 0) - (a.isDefault ? 1 : 0));
-
-/// Opens type [key]'s page (its statuses and moves); any dialog open over
-/// the workspace closes.
-Future<void> openTypeFlow(BuildContext context, String key) async {
-  final ws = WorkspaceScope.read(context);
-  Navigator.of(context, rootNavigator: true).popUntil((r) => r.isFirst);
-  ws.openType(key);
-}
-
-/// Opens [template]'s page; with none, first adds one (prefilled from
-/// [from]) named after it, or "Untitled template". Any dialog open over
-/// the workspace closes.
-Future<void> editTemplateFlow(BuildContext context, DocTemplate? template, {DocTemplate? from}) async {
-  final ws = WorkspaceScope.read(context);
-  var key = template?.key;
-  if (key == null) {
-    final name = from?.name != null ? '${from!.title} (copy)' : 'Untitled template';
-    key = ws.mutate(
-      label: 'Add template',
-      (p) => p.defineTemplate(
-        DocTemplate(
-          key: p.freshTemplateKey(name),
-          name: name,
-          description: from?.description,
-          type: from?.type,
-          status: from?.status,
-          tags: from?.tags ?? const [],
-          fields: from?.fields ?? const {},
-          body: from?.body ?? '',
-        ),
-      ),
-    )?.key;
-    if (key == null) return;
-  }
-  if (context.mounted) Navigator.of(context, rootNavigator: true).popUntil((r) => r.isFirst);
-  ws.openTemplate(key);
-}
-
-/// A new template for documents of type [type] (none: plain documents),
-/// opened on its page. The first template of a type becomes its default.
-Future<void> newTemplateFor(BuildContext context, String? type) async {
-  final ws = WorkspaceScope.read(context);
-  final first = type != null && !ws.project.templates.any((t) => t.type == type);
-  final name = type == null ? 'Untitled template' : '${ws.project.schema.type(type)?.name ?? type} template';
-  final key = ws.mutate(
-    label: 'Add template',
-    (p) => p.defineTemplate(
-      DocTemplate(key: p.freshTemplateKey(name), name: name, type: type, status: null, isDefault: first),
-    ),
-  )?.key;
-  if (key == null) return;
-  if (context.mounted) Navigator.of(context, rootNavigator: true).popUntil((r) => r.isFirst);
-  ws.openTemplate(key);
-}
-
-/// A template in a list (under its type): its name, whether it is the
-/// default, what it is for; click to open it, right-click or ⋯ for the
-/// rest (start a document, duplicate, default, remove).
-class TemplateRow extends StatelessWidget {
-  const TemplateRow({super.key, required this.template, this.indent = 0, this.expanded, this.onToggle, this.onTap});
-  final DocTemplate template;
-  final double indent;
-
-  /// Whether its fields show under it, in a tree; null: no chevron.
-  final bool? expanded;
-  final VoidCallback? onToggle;
-
-  /// What a click does; by default, opens its page.
-  final VoidCallback? onTap;
-
-  Future<void> _menu(BuildContext context, Offset at) async {
-    final t = template;
-    final ws = WorkspaceScope.read(context);
-    final type = ws.project.schema.type(t.type);
-    final choice = await menuAt(context, at, [
-      optionItem('edit', 'Open', icon: Icons.open_in_new_rounded),
-      optionItem('new', 'New document from it…', icon: Icons.note_add_outlined),
-      optionItem('copy', 'Duplicate', icon: Icons.copy_rounded),
-      if (type != null)
-        optionItem(
-          'default',
-          t.isDefault ? 'Stop being the default' : 'Make it the default for ${type.name.toLowerCase()}s',
-          icon: t.isDefault ? Icons.star_rounded : Icons.star_outline_rounded,
-        ),
-      const PopupMenuDivider(),
-      optionItem('remove', 'Remove…', icon: Icons.delete_outline_rounded),
-    ]);
-    if (!context.mounted) return;
-    switch (choice) {
-      case 'edit':
-        await editTemplateFlow(context, t);
-      case 'new':
-        await createFlow(context, template: t.key);
-      case 'copy':
-        await editTemplateFlow(context, null, from: t);
-      case 'default':
-        ws.mutate(label: 'Template default', (p) => p.defineTemplate(t.copyWith(isDefault: !t.isDefault)));
-      case 'remove':
-        final ok = await confirm(
-          context,
-          title: 'Remove the template "${t.title}"?',
-          message: 'Documents made from it stay as they are.',
-          action: 'Remove',
-          destructive: true,
-        );
-        if (ok) ws.mutate(label: 'Remove template', (p) => p.removeTemplate(t.key));
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final t = template;
-    final ws = WorkspaceScope.of(context);
-    final scheme = Theme.of(context).colorScheme;
-    final muted = TextStyle(fontSize: 12, color: scheme.onSurfaceVariant);
-    final type = ws.project.schema.type(t.type);
-    return Builder(
-      builder: (row) => Padding(
-        padding: EdgeInsets.only(left: indent),
-        child: Material(
-          // The template whose page is open.
-          color: ws.openedTemplate == t.key ? scheme.secondaryContainer : Colors.transparent,
-          borderRadius: BorderRadius.circular(6),
-          child: InkWell(
-            borderRadius: BorderRadius.circular(6),
-            onTap: onTap ?? () => editTemplateFlow(context, t),
-            onSecondaryTapUp: (d) => _menu(row, d.globalPosition),
-            child: Padding(
-              padding: EdgeInsets.fromLTRB(expanded == null ? 8 : 2, 4, 2, 4),
-              child: Row(
-                children: [
-                  if (expanded != null)
-                    SizedBox(
-                      width: 20,
-                      child: InkWell(
-                        borderRadius: BorderRadius.circular(4),
-                        onTap: onToggle,
-                        child: Icon(
-                          expanded! ? Icons.expand_more_rounded : Icons.chevron_right_rounded,
-                          size: 17,
-                          color: scheme.onSurfaceVariant,
-                        ),
-                      ),
-                    ),
-                  Icon(Icons.description_outlined, size: 15, color: scheme.onSurfaceVariant),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Tooltip(
-                      message: [
-                        ?t.description,
-                        if (t.tags.isNotEmpty) t.tags.map((x) => '#$x').join(' '),
-                        if (t.sections.isNotEmpty) 'Sections: ${t.sections.join(' / ')}',
-                      ].join('\n'),
-                      waitDuration: const Duration(milliseconds: 600),
-                      child: Row(
-                        children: [
-                          Flexible(
-                            // The name before the tags, which give way first.
-                            flex: 3,
-                            child: Text(t.title, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13)),
-                          ),
-                          if (t.isDefault) ...[
-                            const SizedBox(width: 6),
-                            Tooltip(
-                              message: 'New ${type?.name.toLowerCase() ?? t.type}s start from it',
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-                                decoration: BoxDecoration(
-                                  color: scheme.secondaryContainer,
-                                  borderRadius: BorderRadius.circular(6),
-                                ),
-                                child: Text('default', style: TextStyle(fontSize: 10.5, color: scheme.onSecondaryContainer)),
-                              ),
-                            ),
-                          ],
-                          if (t.tags.isNotEmpty) ...[
-                            const SizedBox(width: 6),
-                            Flexible(
-                              child: Text(t.tags.map((x) => '#$x').join(' '), overflow: TextOverflow.ellipsis, style: muted),
-                            ),
-                          ],
-                        ],
-                      ),
-                    ),
-                  ),
-                  Builder(
-                    builder: (button) => IconButton(
-                      tooltip: 'More',
-                      visualDensity: VisualDensity.compact,
-                      iconSize: 17,
-                      icon: const Icon(Icons.more_horiz_rounded),
-                      onPressed: () {
-                        final box = button.findRenderObject()! as RenderBox;
-                        _menu(button, box.localToGlobal(box.size.bottomLeft(Offset.zero)));
-                      },
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// A small "+ New template" under a type's templates.
-class NewTemplateButton extends StatelessWidget {
-  const NewTemplateButton({super.key, required this.type, this.indent = 0});
-  final String? type;
-  final double indent;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return Padding(
-      padding: EdgeInsets.only(left: indent),
-      child: Align(
-        alignment: Alignment.centerLeft,
-        child: TextButton.icon(
-          style: TextButton.styleFrom(
-            foregroundColor: scheme.onSurfaceVariant,
-            visualDensity: VisualDensity.compact,
-            textStyle: const TextStyle(fontSize: 12.5),
-          ),
-          onPressed: () => newTemplateFor(context, type),
-          icon: const Icon(Icons.add_rounded, size: 15),
-          label: const Text('New template'),
-        ),
-      ),
-    );
-  }
 }

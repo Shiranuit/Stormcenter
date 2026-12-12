@@ -1976,8 +1976,8 @@ Intro to places.
         const FieldDef(key: 'priority', kind: FieldKind.choice, options: [FieldOption('P1'), FieldOption('P2')]),
       );
       final k = project.createArtifact(title: 'K', kind: ArtifactKind.kanban);
-      final a = project.createArtifact(title: 'A', fields: {'priority': 'P1'});
-      final b = project.createArtifact(title: 'B');
+      final a = project.createArtifact(title: 'A', type: 'idea', fields: {'priority': 'P1'});
+      final b = project.createArtifact(title: 'B', type: 'idea');
       project.setKanbanColumns(k.id, [
         (id: null, title: 'P1', tag: 'priority:P1'),
         (id: null, title: 'P2', tag: 'priority:P2'),
@@ -2086,7 +2086,7 @@ Intro to places.
         throwsA(isA<ProjectException>()),
         reason: 'answered is a question status',
       );
-      final f = Project.open(project.root).schema.fields['cost']!;
+      final f = Project.open(project.root).schema.fieldOf('idea', 'cost')!;
       expect((f.min, f.max, f.whole, f.rules.join('; ')), (0, 10, true, '0 to 10; whole numbers'));
     });
 
@@ -2102,9 +2102,9 @@ Intro to places.
         ],
       );
       project.defineField(build);
-      final a = project.createArtifact(title: 'Rivers', fields: {'build': 'in-progress'});
+      final a = project.createArtifact(title: 'Rivers', type: 'idea', fields: {'build': 'in-progress'});
       expect(() => project.setFields(a.id, values: {'build': 'not-built'}), throwsA(predicate((e) => '$e'.contains('can become built, removed'))));
-      final b = project.createArtifact(title: 'Lakes', fields: {'build': 'not-built'});
+      final b = project.createArtifact(title: 'Lakes', type: 'idea', fields: {'build': 'not-built'});
       project.setFields(b.id, values: {'build': 'built'});
       expect(project.require(b.id).fields['build'], 'built', reason: 'through in-progress, in one go');
       project.setFields(b.id, values: {'build': null});
@@ -2118,7 +2118,7 @@ Intro to places.
           options: [FieldOption('a')],
           transitions: [Transition(to: 'b', label: 'B')],
         )),
-        throwsA(predicate((e) => '$e'.contains('no option "b"'))),
+        throwsA(predicate((e) => '$e'.contains('no value "b"'))),
       );
       expect(
         () => project.defineField(const FieldDef(
@@ -2129,7 +2129,7 @@ Intro to places.
         )),
         throwsA(isA<ProjectException>()),
       );
-      expect(Project.open(project.root).schema.fields['build']!.transitions!.length, 3, reason: 'kept in the schema file');
+      expect(Project.open(project.root).schema.fieldOf('idea', 'build')!.transitions!.length, 3, reason: 'kept in the schema file');
     });
 
     test('a status further on is reached through the statuses between, requirements met', () {
@@ -2221,45 +2221,60 @@ Intro to places.
   });
 
   group('templates', () {
-    test('are saved as markdown, read back, and checked against the schema', () {
-      project.defineField(const FieldDef(key: 'priority', kind: FieldKind.choice, options: [FieldOption('P1'), FieldOption('P2')]));
-      project.transaction('Template', () {
-        project.defineTemplate(
-          const DocTemplate(
-            key: 'mechanic',
-            name: ' Mechanic ',
-            description: 'Something the player does.',
-            type: 'idea',
-            tags: ['Core loop'],
-            fields: {'priority': 'P2'},
-            body: '## What the player does\n\n## Why it is fun',
-            isDefault: true,
-          ),
-        );
-      });
+    const priority = FieldDef(key: 'priority', kind: FieldKind.choice, options: [FieldOption('P1'), FieldOption('P2')]);
+    DocTemplate mechanic({List<String> tags = const ['mechanic'], String body = '## What the player does\n'}) => DocTemplate.ofType(
+      ProjectSchema.builtInTypes['idea']!,
+      key: 'mechanic',
+      name: ' Mechanic ',
+      description: 'Something the player does.',
+      fields: const [priority],
+      values: const {'priority': 'P2'},
+      tags: tags,
+      body: body,
+    );
+
+    test('a project starts with the built-in templates, each a type', () {
+      expect(project.templates.map((t) => t.key), containsAll(['idea', 'question']));
+      final idea = project.template('idea')!;
+      expect(idea.statusField!.options.map((o) => o.value), ['proposal', 'favoured', 'decided', 'parked', 'dropped']);
+      expect(project.template('question')!.rule(RuleKind.moves, 'status'), isNotNull);
+      expect(project.schema.types['question']!.statuses.length, 3);
+      expect(File(p.join(project.root, 'templates', 'idea.md')).existsSync(), isTrue);
+    });
+
+    test('are saved as markdown, read back, and checked whole', () {
+      project.transaction('Template', () => project.defineTemplate(mechanic(tags: ['Core loop'], body: '## What the player does\n\n## Why it is fun')));
       final file = File(p.join(project.root, 'templates', 'mechanic.md'));
       expect(file.readAsStringSync(), startsWith('---\nname: "Mechanic"\n'));
       final reopened = Project.open(project.root);
       final t = reopened.template('mechanic')!;
-      expect((t.title, t.type, t.isDefault), ('Mechanic', 'idea', true));
+      expect((t.title, t.values['priority'], t.legacy), ('Mechanic', 'P2', null));
+      expect(t.fields.map((f) => f.key), ['status', 'priority']);
       expect(t.tags, ['Core-loop']);
-      expect(t.fields, {'priority': 'P2'});
       expect(t.sections, ['What the player does', 'Why it is fun']);
-      expect(reopened.defaultTemplate('idea')?.key, 'mechanic');
+      expect(reopened.schema.types['mechanic']!.start, 'proposal');
+      expect(reopened.schema.fieldOf('mechanic', 'priority')?.kind, FieldKind.choice);
 
-      expect(() => project.defineTemplate(const DocTemplate(key: 'Bad Key')), throwsA(isA<ProjectException>()));
-      expect(() => project.defineTemplate(const DocTemplate(key: 'x', type: 'nope')), throwsA(isA<ProjectException>()));
-      expect(() => project.defineTemplate(const DocTemplate(key: 'x', type: 'idea', status: 'open')), throwsA(isA<ProjectException>()));
-      expect(() => project.defineTemplate(const DocTemplate(key: 'x', fields: {'priority': 'P9'})), throwsA(isA<ProjectException>()));
-      expect(() => project.defineTemplate(const DocTemplate(key: 'x', isDefault: true)), throwsA(isA<ProjectException>()));
+      ProjectException? why(DocTemplate t) {
+        try {
+          project.defineTemplate(t);
+          return null;
+        } on ProjectException catch (e) {
+          return e;
+        }
+      }
 
-      // A new default takes over; undo brings the old one back.
-      project.transaction('Template', () => project.defineTemplate(const DocTemplate(key: 'feature', type: 'idea', isDefault: true)));
-      expect(project.defaultTemplate('idea')?.key, 'feature');
-      expect(project.template('mechanic')!.isDefault, isFalse);
-      project.undo();
-      expect(project.defaultTemplate('idea')?.key, 'mechanic');
-      expect(project.template('feature'), isNull);
+      expect(why(const DocTemplate(key: 'Bad Key')), isNotNull);
+      expect(why(DocTemplate(key: 'x', fields: const [FieldDef(key: 'title', kind: FieldKind.text)])), isNotNull, reason: 'reserved');
+      expect(why(DocTemplate(key: 'x', fields: const [FieldDef(key: 'status', kind: FieldKind.text)])), isNotNull);
+      expect(why(DocTemplate(key: 'x', fields: const [priority], values: const {'priority': 'P9'})), isNotNull);
+      expect(why(DocTemplate(key: 'x', fields: const [FieldDef(key: 'priority', kind: FieldKind.number)])), isNotNull,
+          reason: 'priority is a choice in mechanic: one key, one kind');
+      expect(why(DocTemplate(key: 'x', fields: const [priority], rules: const [FieldRule(kind: RuleKind.range, field: 'priority', min: 1)])), isNotNull);
+      expect(why(DocTemplate(key: 'x', fields: const [priority], rules: const [FieldRule(kind: RuleKind.needed, field: 'priority', when: ['decided'])])), isNotNull,
+          reason: 'no status to be needed in');
+      expect(why(mechanic().copyWith(key: 'y', values: const {'status': 'open'})), isNotNull);
+      expect(why(mechanic().copyWith(key: 'y', rules: const [FieldRule(kind: RuleKind.moves, field: 'status', moves: [Transition(to: 'nowhere', label: 'Go')])])), isNotNull);
 
       project.transaction('Remove', () => project.removeTemplate('mechanic'));
       expect(file.existsSync(), isFalse);
@@ -2267,55 +2282,40 @@ Intro to places.
       expect(project.template('mechanic'), isNotNull);
     });
 
-    test('new documents start from a template, given values winning', () {
-      project.defineField(const FieldDef(key: 'priority', kind: FieldKind.choice, options: [FieldOption('P1'), FieldOption('P2')]));
-      project.defineTemplate(
-        const DocTemplate(
-          key: 'mechanic',
-          type: 'idea',
-          status: 'favoured',
-          tags: ['mechanic'],
-          fields: {'priority': 'P2'},
-          body: '## What the player does\n',
-        ),
-      );
-      final a = project.createArtifact(title: 'Parry', template: 'mechanic', tags: ['combat'], fields: {'priority': 'P1'});
-      expect((a.type, a.status, a.body), ('idea', 'favoured', '## What the player does\n'));
+    test('new documents start from their template, given values winning', () {
+      project.defineTemplate(mechanic().copyWith(values: const {'priority': 'P2', 'status': 'favoured'}));
+      final a = project.createArtifact(title: 'Parry', type: 'mechanic', tags: ['combat'], fields: {'priority': 'P1'});
+      expect((a.type, a.status, a.body), ('mechanic', 'favoured', '## What the player does\n'));
       expect(a.tags, ['mechanic', 'combat']);
       expect(a.fields, {'priority': 'P1'});
       final b = project.createArtifact(title: 'Dodge', template: 'mechanic', body: 'Written.\n', status: 'proposal');
-      expect((b.status, b.body), ('proposal', 'Written.\n'));
+      expect((b.type, b.status, b.body), ('mechanic', 'proposal', 'Written.\n'));
+      final c = project.createArtifact(title: 'Roll', type: 'mechanic', blank: true);
+      expect((c.status, c.body, c.tags.length, c.fields.length), ('favoured', '', 0, 0));
       expect(() => project.createArtifact(title: 'Q', template: 'mechanic', type: 'question'), throwsA(isA<ProjectException>()));
       expect(() => project.createArtifact(title: 'K', template: 'mechanic', kind: ArtifactKind.kanban), throwsA(isA<ProjectException>()));
       expect(() => project.createArtifact(title: 'N', template: 'nope'), throwsA(isA<ProjectException>()));
+      expect(() => project.createArtifact(title: 'P', fields: {'priority': 'P1'}), throwsA(isA<ProjectException>()),
+          reason: 'a plain document has no fields');
 
-      // A type's default applies when no template is named, questions too.
-      project.defineTemplate(const DocTemplate(key: 'question', type: 'question', body: '## Options\n\n## Answer\n', isDefault: true));
+      // Questions too.
+      project.defineTemplate(project.template('question')!.copyWith(body: '## Options\n\n## Answer\n'));
       final q = project.ask('Parry arrows?');
       expect(q.body, '## Options\n\n## Answer\n');
       expect(project.hasAnswer(q), isFalse, reason: 'an empty Answer section is no answer');
       expect(() => project.setStatus(q.id, 'answered'), throwsA(isA<ProjectException>()));
       project.answer(q.id, text: 'Only with a shield.');
       expect(project.require(q.id).status, 'answered');
-      expect(project.createArtifact(title: 'Plain').body, '', reason: 'no type, no default');
+      expect(project.createArtifact(title: 'Plain').body, '', reason: 'no type, no template');
     });
 
     test('applying a template adds what a document lacks, and only that', () {
-      project.defineField(const FieldDef(key: 'priority', kind: FieldKind.choice, options: [FieldOption('P1'), FieldOption('P2')]));
-      project.defineTemplate(
-        const DocTemplate(
-          key: 'mechanic',
-          type: 'idea',
-          tags: ['mechanic'],
-          fields: {'priority': 'P2'},
-          body: 'Intro, not a section.\n\n## What the player does\n\n_The action, in a sentence._\n\n## Why it is fun\n',
-        ),
-      );
-      final a = project.createArtifact(title: 'Parry', body: 'Block at the right time.\n\n## Why it is FUN\n\nTension.\n', fields: {'priority': 'P1'});
+      project.defineTemplate(mechanic(body: 'Intro, not a section.\n\n## What the player does\n\n_The action, in a sentence._\n\n## Why it is fun\n'));
+      final a = project.createArtifact(title: 'Parry', body: 'Block at the right time.\n\n## Why it is FUN\n\nTension.\n');
       final r = project.transaction('Apply', () => project.applyTemplate(a.id, 'mechanic'));
-      expect(r.added, ['type idea', '#mechanic', 'section "What the player does"']);
+      expect(r.added, ['type mechanic', '#mechanic', 'field Priority', 'section "What the player does"']);
       final now = project.require(a.id);
-      expect((now.type, now.status, now.fields['priority']), ('idea', 'proposal', 'P1'));
+      expect((now.type, now.status, now.fields['priority']), ('mechanic', 'proposal', 'P2'));
       expect(now.tags, ['mechanic']);
       expect(
         now.body,
@@ -2327,6 +2327,107 @@ Intro to places.
 
       final q = project.ask('Why?');
       expect(() => project.applyTemplate(q.id, 'mechanic'), throwsA(isA<ProjectException>()));
+    });
+
+    test('rules check their template\'s fields: moves, range, needed', () {
+      project.defineTemplate(
+        mechanic().copyWith(
+          fields: [...mechanic().fields, const FieldDef(key: 'estimate', kind: FieldKind.number)],
+          rules: [
+            ...mechanic().rules,
+            const FieldRule(kind: RuleKind.range, field: 'estimate', min: 1, max: 5, whole: true),
+            const FieldRule(kind: RuleKind.needed, field: 'estimate', when: ['decided']),
+            const FieldRule(kind: RuleKind.moves, field: 'priority', moves: [Transition(from: ['P2'], to: 'P1', label: 'Raise')]),
+          ],
+        ),
+      );
+      final a = project.createArtifact(title: 'Parry', type: 'mechanic');
+      expect(() => project.setFields(a.id, values: {'estimate': 7}), throwsA(isA<ProjectException>()));
+      expect(() => project.setFields(a.id, values: {'estimate': 2.5}), throwsA(isA<ProjectException>()));
+      expect(() => project.setStatus(a.id, 'decided'), throwsA(isA<ProjectException>()), reason: 'estimate is needed');
+      project.setFields(a.id, values: {'estimate': 3, 'priority': 'P1'});
+      expect(() => project.setFields(a.id, values: {'priority': 'P2'}), throwsA(isA<ProjectException>()), reason: 'no move back');
+      project.setStatus(a.id, 'decided');
+      expect(() => project.setFields(a.id, values: {'estimate': null}), throwsA(isA<ProjectException>()));
+      // The same key in another template is the same field for views, with
+      // its own rules.
+      final idea = project.template('idea')!;
+      project.defineTemplate(idea.copyWith(fields: [...idea.fields, const FieldDef(key: 'estimate', kind: FieldKind.number)]));
+      final b = project.createArtifact(title: 'Swim', type: 'idea', fields: {'estimate': 40});
+      expect(b.fields['estimate'], 40);
+      expect(project.schema.fields['estimate']!.types, unorderedEquals(['mechanic', 'idea']));
+    });
+
+    test('renaming a template retypes its documents', () {
+      project.defineTemplate(mechanic());
+      final a = project.createArtifact(title: 'Parry', type: 'mechanic');
+      project.transaction('Rename', () => project.renameTemplate('mechanic', 'move'));
+      expect(project.require(a.id).type, 'move');
+      expect(project.template('mechanic'), isNull);
+      expect(project.schema.types['move'], isNotNull);
+    });
+
+    test('an older project is converted on open, its files kept aside', () {
+      final root = project.root;
+      Directory(p.join(root, 'templates')).deleteSync(recursive: true);
+      File(p.join(root, 'fields.json')).writeAsStringSync(
+        jsonEncode({
+          'version': 1,
+          'types': {
+            'source': {
+              'label': 'Source',
+              'statuses': [
+                {'value': 'to-process'},
+                {'value': 'processed'},
+              ],
+            },
+          },
+          'fields': {
+            'priority': {'type': 'choice', 'options': ['P1', 'P2'], 'types': ['idea', 'question'], 'onCards': true},
+            'estimate': {'type': 'number', 'types': ['idea'], 'min': 1, 'max': 5, 'requiredIn': ['decided', 'answered']},
+            'build': {
+              'type': 'choice',
+              'options': ['todo', 'done'],
+              'types': ['idea'],
+              'transitions': [
+                {'from': ['todo'], 'to': 'done', 'label': 'Finish'},
+              ],
+            },
+          },
+        }),
+      );
+      Directory(p.join(root, 'templates')).createSync();
+      File(p.join(root, 'templates', 'idea.md')).writeAsStringSync('---\nname: "Idea"\ntype: "idea"\ndefault: true\n---\n## Why\n');
+      File(p.join(root, 'templates', 'bug.md')).writeAsStringSync(
+        '---\nname: "Bug"\ntype: "idea"\nstatus: "favoured"\ntags: ["bug"]\nfields: {"priority": "P1"}\n---\n## Reported\n',
+      );
+      File(p.join(root, 'templates', 'source.md')).writeAsStringSync('---\nname: "Paper"\ntype: "source"\n---\n## Notes\n');
+      final doc = project.createArtifact(title: 'Kept');
+
+      final opened = Project.open(root);
+      expect(File(p.join(root, 'fields.json')).existsSync(), isFalse);
+      final backups = Directory(p.join(root, '.stormcenter')).listSync().where((e) => p.basename(e.path).startsWith('before-templates-'));
+      expect(backups, hasLength(1));
+      expect(File(p.join(backups.single.path, 'fields.json')).existsSync(), isTrue);
+      expect(File(p.join(backups.single.path, 'templates', 'bug.md')).existsSync(), isTrue);
+
+      final idea = opened.template('idea')!;
+      expect(idea.fields.map((f) => f.key), ['status', 'priority', 'estimate', 'build']);
+      expect(idea.body, '## Why\n', reason: 'its own template\'s text');
+      expect(idea.rule(RuleKind.range, 'estimate')!.max, 5);
+      expect(idea.rule(RuleKind.needed, 'estimate')!.when, ['decided'], reason: 'only its own statuses');
+      expect(idea.rule(RuleKind.moves, 'build')!.moves.single.label, 'Finish');
+      expect(opened.template('question')!.rule(RuleKind.moves, 'status'), isNotNull);
+      expect(opened.template('question')!.fields.map((f) => f.key), ['status', 'priority']);
+
+      final bug = opened.template('bug')!;
+      expect(bug.fields.map((f) => f.key), ['status', 'priority', 'estimate', 'build'], reason: 'a copy of idea');
+      expect((bug.values['status'], bug.values['priority'], bug.tags.join(), bug.body), ('favoured', 'P1', 'bug', '## Reported\n'));
+
+      expect(opened.template('source')!.statusField!.options.length, 2);
+      expect(opened.template('source')!.title, 'Paper');
+      expect(opened.require(doc.id).title, 'Kept');
+      expect(Project.open(root).templates.length, opened.templates.length, reason: 'converted once');
     });
   });
 

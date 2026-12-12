@@ -23,8 +23,8 @@ Stormcenter guide. Call guide with one of these topics (or "all"):
 
 - brainstorming: how to brainstorm well here. Read it before adding ideas.
 - model: folders, documents, media, what goes where.
-- fields: document types, their statuses and transitions, and the project's fields.
-- templates: the skeletons new documents start from, and bringing old ones in line.
+- fields: templates (the kinds of document), their fields, the status among them, and rules.
+- templates: a template's text, the skeleton new documents start from, and bringing old ones in line.
 - tags: free labels, colours, descriptions.
 - links: inline links, embeds, block anchors, typed relations and what each type means.
 - questions: asking, answering, parking and deciding. The answer lives in the question's own document.
@@ -44,7 +44,7 @@ A good Stormcenter project is one you can think with: distinct ideas, each in it
 - Call project_overview, then search the topic with several wordings (synonyms, the user's own terms). Read the closest documents in full, with their relations (list_relations) and their open questions (search type:question status:open, and status:leaning).
 - Look for what is already settled (status:decided) and what was rejected (status:dropped): decided documents are the fixed points new ideas build on, and dropped ones record what was tried and why it was set aside. An idea that conflicts with a decided document, or resembles a dropped one, says so and links it (contradicts, alternative-to).
 - Read the parked ideas on the topic (status:parked): they were deferred on purpose and may be what the topic needs now.
-- Reuse the project's vocabulary: the names of things, its types and fields (list_fields) and the existing tags. Search and links only connect ideas that use the same words.
+- Reuse the project's vocabulary: the names of things, its templates and their fields (list_templates) and the existing tags. Search and links only connect ideas that use the same words.
 
 ## 2. Diverge: several genuinely different ideas
 - Produce distinct alternatives, not variations of one idea. If two ideas differ only in a number, they are one idea with an open question.
@@ -60,7 +60,7 @@ A good Stormcenter project is one you can think with: distinct ideas, each in it
   4. Consequences and costs: what it changes elsewhere, what it makes harder.
   5. Open points: each becomes a question (create_artifact with about), not a bullet left in the text.
 - Where it came from (the sources, who decided it) goes in closing lines at the end, never in the first sentence: cards show the first lines.
-- When the project has a template for the type (list_templates), the document follows it: create_artifact applies the type's default, and apply_template brings an older one in line.
+- A document follows its template (list_templates): create_artifact with its type fills in the template's sections, and apply_template brings an older one in line.
 - Put it in the folder of its topic. If the user's document already holds the idea in a section, promote that section rather than copying it.
 
 ## 4. Connect everything
@@ -118,36 +118,34 @@ const _tags = '''
 - search tag:x lists everything with a tag; combine with words, kind:x, type:x, status:x or a field (priority:P1).''';
 
 const _fields = '''
-# Types, statuses and fields
+# Templates, statuses and fields
 
-Every document can say what it is (its type), where it stands (its status) and anything else the project tracks (its fields). They are checked: a document can't be in a status its type doesn't have, jump between statuses its type doesn't connect, or hold a value its field doesn't accept. list_fields shows the whole schema.
+A template is a kind of document: a document's type names its template. The template holds the fields its documents carry (the status is one), the rules on those fields, the values and tags they start with, and their skeleton text. Everything is checked: a document can't be in a status its template doesn't have, move between statuses its rules don't connect, or hold a value a field or rule refuses. list_templates shows them all; read_template one in full.
 
-## Types and statuses
-- Built-in types:
-  - question: open, leaning (a tentative answer, written under ## Leaning; still open), answered (the answer is written under ## Answer). Made by create_artifact with about; answered by writing the answer, then set_fields status answered.
-  - idea: proposal, favoured (preferred so far), decided (settled by the user), parked (deferred on purpose), dropped (rejected, kept as history; its title is struck through, and a line in it says why).
-- A document without a type is a plain note. Give ideas the type idea; a document that only lists candidates or holds source material suits a type the project defines for it.
-- A status changes only by its type's transitions: set_fields with status. A status further on is reached in one call through the statuses between (the shortest chain of allowed moves, each requirement checked). The reply lists the moves open next and the statuses further on. A question can't become answered before its answer is written (or it is linked to what it shaped).
-- define_type adds a type (lore-page, catalogue, source...) with its own statuses and transitions, or changes a built-in one for this project. Keep statuses few, each with a description saying when it applies.
+## Statuses
+- question: open, leaning (a tentative answer, written under ## Leaning; still open), answered (the answer is written under ## Answer). Made by create_artifact with about; answered by writing the answer, then set_fields status answered.
+- idea: proposal, favoured (preferred so far), decided (settled by the user), parked (deferred on purpose), dropped (rejected, kept as history; its title is struck through, and a line in it says why).
+- A document without a type is a plain note, with no fields. Give ideas the type idea; a document that only lists candidates or holds source material suits a template the project defines for it.
+- A status changes only by its template's moves: set_fields with status. A status further on is reached in one call through the statuses between (the shortest chain of allowed moves, each requirement checked). The reply lists the moves open next and the statuses further on. A question can't become answered before its answer is written (or it is linked to what it shaped).
 
-## Fields
-- define_field adds a field: text, number, date (YYYY-MM-DD), choice (one option), choices (several), checkbox, or link (another artifact's id). Choice fields list their options, each with a description; open: true accepts new values too.
-- A field can apply to some types only, and can show on cards (on_cards).
-- A choice field can have moves between its values (define_field transitions), as a type has between its statuses: for a value that advances in steps (a build stage: not-built, in-progress, to-review, built). set_fields and Kanban columns tied to its values then change it by those moves, through the values between in one go; a first value, or none, is always allowed.
-- Other rules a field can carry (define_field): a number field's min, max and whole (whole numbers only); required_in, the statuses a document can't be in without a value there (it can't move into one with the field empty, nor be made there, nor lose the value there). Its first status is never held back.
+## Fields and rules
+- define_template adds a template (lore-page, catalogue, source...) or changes one, field by field. The status is the field "status", a choice whose options are its statuses in order, each with a description saying when it applies. Keep statuses few.
+- Kinds of field: text, number, date (YYYY-MM-DD), choice (one option), choices (several), checkbox, link (another artifact's id). Choice fields list their options, each with a description; open: true accepts new values too. on_cards shows it on cards.
+- The same key is the same field in every template that has it: a Kanban grouped by priority holds ideas and bugs alike, and priority:P1 finds both. Give it the same kind everywhere.
+- Rules, each on one field: moves (a choice field changes value only along the moves listed, through the values between in one go: the status, a build stage not-built, in-progress, to-review, built; a first value, or none, is always allowed), range (a number field's min, max, whole), needed (the field can't be empty in the statuses listed: a document can't move into one with it empty, nor be made there, nor lose the value there; its first status is never held back).
 - Set values with set_fields (fields: {"priority": "P1"}; null removes one), or when creating a document (create_artifact fields).
 - Fields are for what the project sorts, groups or filters by: priority, milestone, owner, area. Kanban columns can be tied to a choice field's values, and search filters by them (priority:P1).
 - Don't define a field for something one document needs: that belongs in its text.''';
 
 const _templates = '''
-# Templates
+# Template text
 
-A template is the skeleton of a kind of document: its type and starting status, its tags and field values, and its body, usually the ## sections every such document should have. Documents of one kind that share sections are easy to read, compare and keep complete.
+A template's body is the skeleton of its documents, usually the ## sections every such document should have. Documents of one kind that share sections are easy to read, compare and keep complete.
 
-- list_templates shows them with their sections; read_template one in full.
-- create_artifact with template starts a document from it: everything not given comes from the template (a body given replaces the template's). A type's default template applies when no template is named, questions included.
-- define_template adds or replaces one. Its body holds the ## sections, each with a line saying what goes there, which the writer replaces. Keep a template to the sections every document of its kind needs: a section that is often left empty doesn't belong in it.
-- apply_template brings an existing document in line: type if it has none, tags, unset fields, and the missing sections appended at the end, each with the template's line under it. It never changes or removes what the document has, so moving existing text into the new sections is a separate edit (edit_body).
+- list_templates shows each template with its sections; read_template one in full.
+- create_artifact with a type starts a document from its template: everything not given comes from it (a body given replaces the template's; blank: true leaves the body, tags and values out).
+- define_template with body sets it: the ## sections, each with a line saying what goes there, which the writer replaces. Keep a template to the sections every document of its kind needs: a section that is often left empty doesn't belong in it. copy_from starts a new template as a copy of another (a bug from an idea).
+- apply_template brings an existing document in line: tags, unset fields, and the missing sections appended at the end, each with the template's line under it. It never changes or removes what the document has, so moving existing text into the new sections is a separate edit (edit_body).
 - When a template changes, documents made from it don't: apply_template brings them in line.''';
 
 const _links = '''
@@ -187,7 +185,7 @@ Open points are first-class: never leave a question buried in prose or a "TODO" 
 - Use create_artifact with about, always (the type is question then):
   - title: the question, phrased as a real question ending with "?". Make it specific and decision-shaped: "Should a perfect parry refund stamina?", not "Stamina?" or "Thoughts on parrying".
   - about: the id of the document the question was raised from or is about, and about_anchor when it concerns one block. This is essential: the question is linked to its origin (relation question --questions--> document), shows on that document's page under QUESTIONS, and is filed in that document's folder. A question without about is only right when it truly concerns nothing in particular.
-  - body: why it matters, the options considered so far, and what would settle it. This is the start of the question's own document. The question type's default template, if the project has one, fills in what isn't given, like for any document.
+  - body: why it matters, the options considered so far, and what would settle it. This is the start of the question's own document. The question template fills in what isn't given, like for any document.
   - parent: by default the folder of the document it is about. A project that keeps a Questions folder per section: parent "Questions" files it in the one nearest that document. A path of titles works too (Combat/Questions).
 - Never create a question without about (type question alone), or by writing a document titled with a question: it would have no link to its origin.
 - One question per document. If a question has parts, ask them separately and link them depends-on where one needs the other.
@@ -285,9 +283,9 @@ const _planning = '''
 Statuses say where each document stands; fields and Kanbans turn that into a plan. Tracking lives in tied columns, so a board stays right by itself: answering a question or deciding an idea moves its card.
 
 ## The pieces
-- Priority: a choice field (define_field priority, on_cards: true), with few options, each described: now / next / later, or P1 / P2 / P3. It applies to the types that are worked on (idea, question, and any task type).
-- Milestone: a choice field whose options are the milestones in order (m1-prototype, m2-vertical-slice...), each described by what it delivers. If the project already has such a field (a phase, a release, a build plan step: list_fields), use it rather than adding a second one.
-- Work that is neither an idea nor a question ("Write the biome catalogue", "Draw the region map") can be a type of its own: define_type task with statuses todo, doing, done (and dropped), each described. Ideas and questions remain the main units: a task is for doing something, not for deciding it.
+- Priority: a choice field (define_template fields priority, on_cards: true) in each template that is worked on (idea, question, and any task template), with few options, each described: now / next / later, or P1 / P2 / P3.
+- Milestone: a choice field whose options are the milestones in order (m1-prototype, m2-vertical-slice...), each described by what it delivers. If the project already has such a field (a phase, a release, a build plan step: list_templates), use it rather than adding a second one.
+- Work that is neither an idea nor a question ("Write the biome catalogue", "Draw the region map") can be a template of its own: define_template task with a status field of todo, doing, done (and dropped), each described. Ideas and questions remain the main units: a task is for doing something, not for deciding it.
 - Folders are the sections of the project (Story, Biomes...). Section Kanbans are scoped to them.
 
 ## A Kanban per section
