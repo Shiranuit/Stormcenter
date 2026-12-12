@@ -1824,6 +1824,7 @@ class Project {
     KanbanTemplate kanbanTemplate = KanbanTemplate.priority,
     String? template,
     String? url,
+    bool blank = false,
   }) {
     _requireFolder(parent);
     if (kind.hasFilePayload) {
@@ -1835,10 +1836,11 @@ class Project {
       if (title.trim().isEmpty) title = Uri.parse(url).host;
     }
     // A template fills in what isn't given; a document of a type that has
-    // a default template gets it unless one is named.
+    // a default template gets it unless one is named, or [blank] asks for
+    // none.
     final t = template != null
         ? requireTemplate(template)
-        : (kind == ArtifactKind.document ? defaultTemplate(type) : null);
+        : (kind == ArtifactKind.document && !blank ? defaultTemplate(type) : null);
     if (t != null) {
       if (kind != ArtifactKind.document) throw ProjectException('Templates are for documents');
       if (type != null && t.type != null && type != t.type) {

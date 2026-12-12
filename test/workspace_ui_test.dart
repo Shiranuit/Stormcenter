@@ -218,9 +218,9 @@ void main() {
 
   testWidgets('the Types tab lists types and opens their statuses and moves', variant: _linux, (tester) async {
     await pumpApp(tester);
-    await tester.tap(find.byTooltip('Types and statuses'));
+    await tester.tap(find.byTooltip('Types and templates'));
     await tester.pumpAndSettle();
-    expect(find.text('TYPES'), findsOneWidget);
+    expect(find.text('TYPES AND TEMPLATES'), findsOneWidget);
     await tester.tap(find.text('Question').first);
     await tester.pumpAndSettle();
     expect(ws.openedType, ProjectSchema.question);
@@ -1082,7 +1082,7 @@ void main() {
     await tester.enterText(inDialog(find.byType(TextField)).first, 'Parry');
     await tester.tap(find.text('Blank'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Mechanic').last);
+    await tester.tap(find.textContaining('Idea: Mechanic').last, warnIfMissed: false);
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(FilledButton, 'Create'));
     await tester.pumpAndSettle();
@@ -1092,16 +1092,21 @@ void main() {
     expect(errors, isEmpty);
   });
 
-  testWidgets('the Templates tab lists templates to edit and start documents from', variant: _linux, (tester) async {
+  testWidgets('the Templates tab lists templates under their types, to edit and start documents from', variant: _linux, (tester) async {
     project.defineField(const FieldDef(key: 'priority', kind: FieldKind.choice, options: [FieldOption('P1'), FieldOption('P2')]));
     project.defineTemplate(
       const DocTemplate(key: 'mechanic', name: 'Mechanic', type: 'idea', isDefault: true, body: '## What the player does\n'),
     );
     await pumpApp(tester);
-    await tester.tap(find.byTooltip('Templates'));
+    await tester.tap(find.byTooltip('Types and templates'));
     await tester.pumpAndSettle();
     expect(find.text('Mechanic'), findsOneWidget);
     expect(find.text('default'), findsOneWidget);
+    expect(
+      tester.getTopLeft(find.text('Mechanic')).dy,
+      greaterThan(tester.getTopLeft(find.text('Idea').first).dy),
+      reason: 'under its type',
+    );
 
     // Its page sets the status it starts in and its field values.
     await tester.tap(find.text('Mechanic'));
@@ -1129,6 +1134,54 @@ void main() {
     final a = project.artifacts.singleWhere((x) => x.title == 'Parry');
     expect((a.type, a.status, a.fields['priority']), ('idea', 'favoured', 'P1'));
     expect(errors, isEmpty);
+  });
+
+  testWidgets("a type's templates: made under it, offered by New <type>, Blank for none", variant: _linux, (tester) async {
+    project.defineType(
+      const TypeDef(key: 'bug', label: 'Bug', statuses: [FieldOption('reported'), FieldOption('fixed')]),
+    );
+    await pumpApp(tester);
+    ws.openType('bug');
+    await tester.pumpAndSettle();
+    expect(find.text('Templates'), findsOneWidget);
+
+    // New template under a type makes one for it, its default as the first.
+    await tester.tap(find.text('New template').first);
+    await tester.pumpAndSettle();
+    final first = project.templates.single;
+    expect((first.type, first.isDefault, first.name), ('bug', true, 'Bug template'));
+    expect(find.byType(TemplatePage), findsOneWidget);
+    project.defineTemplate(DocTemplate(key: first.key, name: first.name, type: 'bug', isDefault: true, body: '## Steps\n'));
+    project.defineTemplate(const DocTemplate(key: 'crash', name: 'Crash', type: 'bug', body: '## Stack\n'));
+
+    // Its page links back to the type; New bug offers its templates.
+    await tester.tap(find.text('Bug').first);
+    await tester.pumpAndSettle();
+    expect(ws.openedType, 'bug');
+    await tester.tap(find.text('New bug'));
+    await tester.pumpAndSettle();
+    expect(find.text('Bug template · default'), findsOneWidget, reason: 'the default is chosen');
+    await tester.enterText(inDialog(find.byType(TextField)).first, 'Falls through floor');
+    await tester.tap(find.widgetWithText(FilledButton, 'Create'));
+    await tester.pumpAndSettle();
+    final a = project.artifacts.singleWhere((x) => x.title == 'Falls through floor');
+    expect((a.type, a.status, a.body.trim()), ('bug', 'reported', '## Steps'));
+
+    ws.openType('bug');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('New bug'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Bug template · default'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Blank').last);
+    await tester.pumpAndSettle();
+    await tester.enterText(inDialog(find.byType(TextField)).first, 'Odd shadow');
+    await tester.tap(find.widgetWithText(FilledButton, 'Create'));
+    await tester.pumpAndSettle();
+    final b = project.artifacts.singleWhere((x) => x.title == 'Odd shadow');
+    expect((b.type, b.body.trim()), ('bug', ''), reason: 'Blank: not even the default template');
+    expect(errors, isEmpty);
+    await drain(tester);
   });
 
   testWidgets('a template is applied to a document, or saved from one', variant: _linux, (tester) async {

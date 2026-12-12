@@ -373,6 +373,25 @@ class _TemplatePageState extends State<TemplatePage> {
               children: [
                 Row(
                   children: [
+                    if (type != null) ...[
+                      // Its type, to go back to: a template belongs to it.
+                      InkWell(
+                        borderRadius: BorderRadius.circular(4),
+                        onTap: () => ws.openType(type.key),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 1),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(iconNamed(type.icon) ?? Icons.category_outlined, size: 14, color: hexColor(type.color) ?? scheme.onSurfaceVariant),
+                              const SizedBox(width: 4),
+                              Text(type.name, style: muted),
+                            ],
+                          ),
+                        ),
+                      ),
+                      Icon(Icons.chevron_right_rounded, size: 14, color: scheme.onSurfaceVariant),
+                    ],
                     Icon(Icons.description_outlined, size: 14, color: scheme.onSurfaceVariant),
                     const SizedBox(width: 4),
                     Text('Template', style: muted),

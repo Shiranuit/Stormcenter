@@ -228,7 +228,7 @@ class _TypePageState extends State<TypePage> {
                 Wrap(
                   spacing: 2,
                   children: [
-                    action(Icons.note_add_outlined, 'New ${t.name.toLowerCase()}', () => createFlow(context, idea: t.key)),
+                    action(Icons.note_add_outlined, 'New ${t.name.toLowerCase()}', () => t.key == ProjectSchema.question ? createFlow(context, idea: t.key) : createFlow(context, type: t.key)),
                     if (builtIn != null)
                       action(Icons.restart_alt_rounded, 'Back to the built-in ${builtIn.name.toLowerCase()}', () async {
                         final ok = await confirm(
@@ -307,6 +307,16 @@ class _TypePageState extends State<TypePage> {
                   _StatusEditor(key: ValueKey('status-$value'), type: t, value: value, onSave: _save, onDeleted: () => _select((status: null, move: null)))
                 else if (selection.move case final index?)
                   _MoveEditor(key: ValueKey('move-$index-${t.transitions!.length}'), type: t, index: index, onSave: _save, onDeleted: () => _select((status: null, move: null))),
+                const SizedBox(height: 20),
+                Text('Templates', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: scheme.onSurface)),
+                const SizedBox(height: 4),
+                Text(
+                  'What new ${t.name.toLowerCase()}s start from: sections, tags, values. The default is used when none is chosen.',
+                  style: muted,
+                ),
+                const SizedBox(height: 6),
+                for (final tpl in templatesOf(ws.project, t.key)) TemplateRow(template: tpl),
+                NewTemplateButton(type: t.key),
               ],
             ),
           ),
