@@ -7,14 +7,16 @@ KanbanView _shownView(Workspace ws, String kanbanId, Kanban kanban) =>
 
 void _setScope(
   BuildContext context,
-  String kanbanId, {
-  required String? folder,
-  required String? tag,
-  required String? type,
-}) => WorkspaceScope.read(context).mutate(
+  String kanbanId,
+  KanbanScope scope,
+) => WorkspaceScope.read(context).mutate(
   label: 'Kanban scope',
-  (p) => p.setKanbanScope(kanbanId, folder: folder, tag: tag, type: type),
+  (p) => p.setKanbanScope(kanbanId, folder: scope.folder, tags: scope.tags, types: scope.types),
 );
+
+/// [list] with [value] added, or taken out when it is there.
+List<String> _toggled(List<String> list, String value) =>
+    list.contains(value) ? [for (final v in list) if (v != value) v] : [...list, value];
 
 /// One tied column per value of [by] (`status:<type>`, `field:<key>` or
 /// `type`), in order, then the plain columns as they were. Columns
@@ -43,9 +45,9 @@ void _fillColumns(BuildContext context, String kanbanId, Kanban kanban, String b
     p.setKanbanScope(
       kanbanId,
       folder: scope.folder,
-      tag: scope.tag,
+      tags: scope.tags,
       // Statuses belong to a type; grouping by type shows every type.
-      type: statusOf?.key ?? (field == null ? null : scope.type),
+      types: statusOf != null ? [statusOf.key] : (field == null ? const [] : scope.types),
     );
     p.setKanbanColumns(kanbanId, specs);
   });
@@ -305,16 +307,16 @@ class _KanbanViewPanelState extends State<KanbanViewPanel> {
       PanelRow(
         icon: type == null ? Icons.category_outlined : iconNamed(type.icon) ?? Icons.label_outline_rounded,
         iconColor: hexColor(type?.color),
-        label: 'Type',
-        value: type?.name ?? 'Any type',
+        label: scope.types.length > 1 ? 'Types' : 'Type',
+        value: scope.types.isEmpty ? 'Any type' : scope.types.map((k) => schema.type(k)?.name ?? k).join(', '),
         more: true,
         onTap: () => _go(_Page.type),
       ),
       PanelRow(
         icon: Icons.sell_outlined,
-        iconColor: scope.tag == null ? null : tagColor(project, scope.tag!),
-        label: 'Tag',
-        value: scope.tag == null ? 'Any tag' : '#${scope.tag}',
+        iconColor: scope.tags.length == 1 ? tagColor(project, scope.tags.single) : null,
+        label: scope.tags.length > 1 ? 'Tags' : 'Tag',
+        value: scope.tags.isEmpty ? 'Any tag' : scope.tags.join(', '),
         more: true,
         onTap: () => _go(_Page.tag),
       ),
@@ -675,7 +677,7 @@ class _KanbanViewPanelState extends State<KanbanViewPanel> {
               icon: place.id == null ? Icons.public_rounded : place.icon,
               label: place.id == null ? 'Anywhere in the project' : place.label,
               selected: scope.folder == place.id,
-              onTap: () => _setScope(context, kanbanId, folder: place.id, tag: scope.tag, type: scope.type),
+              onTap: () => _setScope(context, kanbanId, place.id == null ? scope.copyWith(clearFolder: true) : scope.copyWith(folder: place.id)),
             ),
           ),
     ];
@@ -684,12 +686,12 @@ class _KanbanViewPanelState extends State<KanbanViewPanel> {
   List<Widget> _type(BuildContext context, Workspace ws, Kanban kanban) {
     final scope = kanban.scope;
     return [
-      const PanelNote('Take in only the documents of this type. Status columns need one.'),
+      const PanelNote('Take in only the documents of these types: pick one or several. Status columns need a single one.'),
       PanelRow(
         icon: Icons.category_outlined,
         label: 'Any type',
-        selected: scope.type == null,
-        onTap: () => _setScope(context, kanbanId, folder: scope.folder, tag: scope.tag, type: null),
+        selected: scope.types.isEmpty,
+        onTap: () => _setScope(context, kanbanId, scope.copyWith(types: const [])),
       ),
       for (final t in ws.project.schema.types.values)
         PanelRow(
@@ -697,8 +699,8 @@ class _KanbanViewPanelState extends State<KanbanViewPanel> {
           iconColor: hexColor(t.color),
           label: t.name,
           description: t.description,
-          selected: scope.type == t.key,
-          onTap: () => _setScope(context, kanbanId, folder: scope.folder, tag: scope.tag, type: t.key),
+          selected: scope.types.contains(t.key),
+          onTap: () => _setScope(context, kanbanId, scope.copyWith(types: _toggled(scope.types, t.key))),
         ),
     ];
   }
@@ -708,14 +710,14 @@ class _KanbanViewPanelState extends State<KanbanViewPanel> {
     final project = ws.project;
     final counts = project.tagCounts();
     return [
-      const PanelNote('Take in only the documents with this tag.'),
+      const PanelNote('Take in only the documents with one of these tags: pick one or several.'),
       PanelSearch(hint: 'Find a tag…', onChanged: (v) => setState(() => _find = v)),
       if (_found('Any tag'))
         PanelRow(
           icon: Icons.sell_outlined,
           label: 'Any tag',
-          selected: scope.tag == null,
-          onTap: () => _setScope(context, kanbanId, folder: scope.folder, tag: null, type: scope.type),
+          selected: scope.tags.isEmpty,
+          onTap: () => _setScope(context, kanbanId, scope.copyWith(tags: const [])),
         ),
       for (final (group, tags) in project.tagSections(counts.keys.where(_found))) ...[
         if (project.tagGroups.isNotEmpty) PanelSection(group?.name ?? 'Other tags'),
@@ -723,11 +725,11 @@ class _KanbanViewPanelState extends State<KanbanViewPanel> {
           PanelRow(
             icon: Icons.sell_outlined,
             iconColor: tagColor(project, t),
-            label: '#$t',
+            label: t,
             description: project.tagDescription(t),
             value: '${counts[t]}',
-            selected: scope.tag == t,
-            onTap: () => _setScope(context, kanbanId, folder: scope.folder, tag: t, type: scope.type),
+            selected: scope.tags.contains(t),
+            onTap: () => _setScope(context, kanbanId, scope.copyWith(tags: _toggled(scope.tags, t))),
           ),
       ],
     ];

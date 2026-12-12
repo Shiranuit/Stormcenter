@@ -2266,6 +2266,28 @@ Intro to places.
     });
   });
 
+  test('a Kanban scope takes several types and tags, any of them; one is written as before', () {
+    final k = project.createArtifact(title: 'Board', kind: ArtifactKind.kanban);
+    final idea = project.createArtifact(title: 'Parry', type: 'idea', tags: ['combat']);
+    final question = project.createArtifact(title: 'Arrows?', type: 'question', tags: ['ui']);
+    project.createArtifact(title: 'Lore', tags: ['combat']);
+    project.setKanbanScope(k.id, types: ['idea', 'question'], tags: ['combat', '#ui']);
+    final kb = project.readKanban(k.id);
+    expect(kb.scope.types.join(','), 'idea,question');
+    expect(kb.scope.tags.join(','), 'combat,ui');
+    expect(kb.scope.type, isNull, reason: 'no single type');
+    expect([idea, question].every((a) => kb.scope.fits(a)), isTrue);
+    expect(project.artifacts.where(kb.scope.fits).map((a) => a.title).toSet(), {'Parry', 'Arrows?'});
+    expect(() => project.setKanbanScope(k.id, types: ['nope']), throwsA(isA<ProjectException>()));
+    // One value is a plain string in the file, as older projects have it.
+    expect(KanbanScope(types: const ['idea']).toJson(), {'type': 'idea'});
+    expect(KanbanScope.fromJson({'type': 'idea', 'tag': 'combat'}).type, 'idea');
+    // A tag renamed keeps the type.
+    project.renameTag('combat', 'fights');
+    expect(project.readKanban(k.id).scope.types.join(','), 'idea,question');
+    expect(project.readKanban(k.id).scope.tags.join(','), 'fights,ui');
+  });
+
   group('required fields and needed values', () {
     const build = FieldDef(
       key: 'build',
@@ -2410,7 +2432,7 @@ Intro to places.
       project.defineTemplate(mechanic(body: 'Intro, not a section.\n\n## What the player does\n\n_The action, in a sentence._\n\n## Why it is fun\n'));
       final a = project.createArtifact(title: 'Parry', body: 'Block at the right time.\n\n## Why it is FUN\n\nTension.\n');
       final r = project.transaction('Apply', () => project.applyTemplate(a.id, 'mechanic'));
-      expect(r.added, ['type mechanic', '#mechanic', 'field Priority', 'section "What the player does"']);
+      expect(r.added, ['type mechanic', 'tag mechanic', 'field Priority', 'section "What the player does"']);
       final now = project.require(a.id);
       expect((now.type, now.status, now.fields['priority']), ('mechanic', 'proposal', 'P2'));
       expect(now.tags, ['mechanic']);

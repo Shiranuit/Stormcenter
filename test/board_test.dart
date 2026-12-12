@@ -885,14 +885,14 @@ void main() {
     project.updateArtifact(a.id, tags: ['combat']);
     project.setTagDescription('combat', 'Fights and weapons.');
     await pumpBoard(tester);
-    final tag = find.descendant(of: find.byType(BoardCanvas).first, matching: find.text('#combat'));
+    final tag = find.descendant(of: find.byType(BoardCanvas).first, matching: find.text('combat'));
     final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
     await mouse.addPointer(location: Offset.zero);
     addTearDown(mouse.removePointer);
     await mouse.moveTo(tester.getCenter(tag));
     await tester.pump(const Duration(milliseconds: 600));
     await tester.pumpAndSettle();
-    expect(find.text('#combat: Fights and weapons.'), findsOneWidget);
+    expect(find.text('combat: Fights and weapons.'), findsOneWidget);
 
     await tester.tapAt(tester.getCenter(tag));
     await tester.pumpAndSettle();
@@ -932,9 +932,9 @@ void main() {
     project.setFields(a.id, type: ProjectSchema.idea, status: ProjectSchema.decided);
     project.comment(artifactId: a.id, author: 'user', body: 'Hmm');
     await pumpBoard(tester);
-    expect(find.text('#combat'), findsOneWidget);
+    expect(find.text('combat'), findsOneWidget);
     expect(find.text('Decided'), findsOneWidget);
-    expect(find.text('#decided'), findsNothing);
+    expect(find.text('decided'), findsNothing, reason: 'the status is a badge, not a tag');
     expect(find.byTooltip('1 open comment thread'), findsOneWidget);
 
     // A colour set on the card overrides the tag's, and can be reset.
