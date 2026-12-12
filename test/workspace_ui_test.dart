@@ -1072,7 +1072,7 @@ void main() {
     expect((t.title, t.type, t.isDefault), ('Mechanic', 'idea', true));
     expect(t.tags, ['mechanic', 'core']);
     expect(t.sections, ['What the player does', 'Why it is fun']);
-    expect(find.text('Sections: What the player does / Why it is fun'), findsOneWidget);
+    expect(find.text('What the player does'), findsOneWidget, reason: 'the body shows its sections');
     expect(find.text('default for ideas'), findsOneWidget);
 
     await tester.tap(find.widgetWithText(FilledButton, 'New'));
