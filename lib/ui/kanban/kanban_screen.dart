@@ -679,7 +679,7 @@ class _Card extends StatelessWidget {
             height: 34,
             child: Text(switch (column) {
               null => 'Remove from this Kanban',
-              final c when c.tag != null => 'Remove #${c.tag} (leaves this Kanban)',
+              final c when c.tag != null => 'Remove ${c.tag} (leaves this Kanban)',
               final c => 'Clear ${ws.project.schema.fields[c.field]?.name ?? c.field} (leaves this Kanban)',
             }),
           ),
@@ -1126,7 +1126,7 @@ Widget _columnTitle(BuildContext context, Project project, Kanban kanban, Kanban
   final Widget? tie;
   if (column.tag case final tag?) {
     tie = Tooltip(
-      message: 'Shows every document tagged #$tag',
+      message: 'Shows every document tagged $tag',
       child: TagChip(tag: tag, color: tagColor(project, tag), dense: true),
     );
   } else if ((column.field == 'status' ? _statusOption(project, kanban, column.value!) : null) case final status?) {
@@ -1308,10 +1308,10 @@ bool _namedAfterTie(Project project, KanbanColumn column) {
   return column.title == column.value || (option != null && column.title == option.name);
 }
 
-/// What a tied [column] shows, in words: `#combat`, `Open`, `Priority P1`.
+/// What a tied [column] shows, in words: `combat`, `Open`, `Priority P1`.
 String tieLabel(Project project, Kanban kanban, KanbanColumn column) => switch (column.field) {
   null => '',
-  'tags' => '#${column.value}',
+  'tags' => column.value ?? '',
   'status' => _statusOption(project, kanban, column.value!)?.name ?? column.value!,
   'type' => project.schema.type(column.value)?.name ?? column.value!,
   final f => '${project.schema.fields[f]?.name ?? f} ${column.value}',

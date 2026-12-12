@@ -1,4 +1,5 @@
 import 'kanban_view.dart';
+import 'model.dart';
 
 /// A column of a Kanban board.
 ///
@@ -65,22 +66,44 @@ class KanbanColumn {
 }
 
 /// What a Kanban's tied columns draw from: documents in [folder] (at any
-/// depth), carrying [tag], and of [type]. All null means the whole project.
+/// depth), carrying any of [tags], and of any of [types]. All empty means
+/// the whole project.
 class KanbanScope {
-  const KanbanScope({this.folder, this.tag, this.type});
+  const KanbanScope({this.folder, this.tags = const [], this.types = const []});
   final String? folder;
-  final String? tag;
-  final String? type;
+  final List<String> tags;
+  final List<String> types;
 
-  bool get isEmpty => folder == null && tag == null && type == null;
+  bool get isEmpty => folder == null && tags.isEmpty && types.isEmpty;
 
+  /// Its type when it has exactly one (a board of one kind: its statuses
+  /// are the columns'), else null.
+  String? get type => types.length == 1 ? types.single : null;
+
+  /// Whether [a]'s tags and type fit (its folder is checked apart).
+  bool fits(Artifact a) => (tags.isEmpty || tags.any(a.hasTag)) && (types.isEmpty || types.contains(a.type));
+
+  KanbanScope copyWith({String? folder, bool clearFolder = false, List<String>? tags, List<String>? types}) => KanbanScope(
+    folder: clearFolder ? null : folder ?? this.folder,
+    tags: tags ?? this.tags,
+    types: types ?? this.types,
+  );
+
+  /// `tag` and `type` hold one value, or a list of several.
   factory KanbanScope.fromJson(Object? json) {
     if (json is! Map) return const KanbanScope();
     String? text(Object? v) => v is String && v.isNotEmpty ? v : null;
-    return KanbanScope(folder: text(json['folder']), tag: text(json['tag']), type: text(json['type']));
+    List<String> list(Object? v) => [
+      if (v is List) ...v.map(text).nonNulls else ?text(v),
+    ];
+    return KanbanScope(folder: text(json['folder']), tags: list(json['tag']), types: list(json['type']));
   }
 
-  Map<String, Object?> toJson() => {'folder': ?folder, 'tag': ?tag, 'type': ?type};
+  Map<String, Object?> toJson() => {
+    'folder': ?folder,
+    if (tags.isNotEmpty) 'tag': tags.length == 1 ? tags.single : tags,
+    if (types.isNotEmpty) 'type': types.length == 1 ? types.single : types,
+  };
 }
 
 /// One column in [Project.setKanbanColumns]: an existing [id] (or title)

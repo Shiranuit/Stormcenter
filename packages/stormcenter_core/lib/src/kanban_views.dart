@@ -168,8 +168,7 @@ extension KanbanViews on Project {
   bool inScope(Kanban kanban, String kanbanId, Artifact a) {
     if (a.id == kanbanId) return false;
     if (a.kind == ArtifactKind.folder || a.kind == ArtifactKind.board || a.kind == ArtifactKind.kanban) return false;
-    if (kanban.scope.tag case final t? when !a.hasTag(t)) return false;
-    if (kanban.scope.type case final t? when a.type != t) return false;
+    if (!kanban.scope.fits(a)) return false;
     if (kanban.scope.folder case final f? when !ancestors(a.id).any((x) => x.id == f)) return false;
     return true;
   }

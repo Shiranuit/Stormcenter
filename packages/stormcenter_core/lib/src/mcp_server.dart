@@ -383,7 +383,7 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
               description: 'A Kanban: its columns, as set_kanban_columns takes them ("Open #status:open").',
             ),
             'scope': Schema.object(
-              description: 'A Kanban: its scope, as set_kanban_scope takes it: {"folder": id, "tag": x, "type": x}.',
+              description: 'A Kanban: its scope, as set_kanban_scope takes it: {"folder": id, "tag" or "tags", "type" or "types"}.',
             ),
           },
           required: ['title'],
@@ -1143,14 +1143,16 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
         name: 'set_kanban_scope',
         description:
             'Limits what a Kanban\'s tied columns show: documents inside a '
-            'folder (at any depth), carrying a tag, of a type. Omit all to '
-            'show the whole project.',
+            'folder (at any depth), carrying any of some tags, of any of some types (templates). '
+            'Omit all to show the whole project.',
         inputSchema: Schema.object(
           properties: {
             'kanban': Schema.string(),
             'folder': Schema.string(description: 'Folder id.'),
-            'tag': Schema.string(),
-            'type': Schema.string(),
+            'tag': Schema.string(description: 'One tag; tags for several.'),
+            'tags': Schema.list(items: Schema.string(), description: 'Several tags: a document carrying any of them.'),
+            'type': Schema.string(description: 'One type; types for several.'),
+            'types': Schema.list(items: Schema.string(), description: 'Several types: a document of any of them.'),
           },
           required: ['kanban'],
         ),
@@ -2099,12 +2101,7 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
     if (kanban && (args['columns'] != null || args['scope'] != null)) {
       final scope = _optMap(args, 'scope');
       if (scope.isNotEmpty) {
-        project.setKanbanScope(
-          a.id,
-          folder: scope['folder'] as String?,
-          tag: scope['tag'] as String?,
-          type: scope['type'] as String?,
-        );
+        project.setKanbanScope(a.id, folder: scope['folder'] as String?, tags: _oneOrMany(scope, 'tag'), types: _oneOrMany(scope, 'type'));
       }
       final columns = _optStrings(args, 'columns');
       if (columns != null) _setKanbanColumns({'kanban': a.id, 'columns': columns});
@@ -2834,8 +2831,8 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
       b.writeln([
         'Shows:',
         if (folder != null) 'inside ${folder.title} [${folder.id}]',
-        if (k.scope.tag != null) 'tagged #${k.scope.tag}',
-        if (k.scope.type != null) 'of type ${k.scope.type}',
+        if (k.scope.tags.isNotEmpty) 'tagged ${k.scope.tags.map((t) => '#$t').join(' or ')}',
+        if (k.scope.types.isNotEmpty) 'of type ${k.scope.types.join(' or ')}',
       ].join(' '));
     }
     for (final c in k.columns) {
@@ -2994,12 +2991,7 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
 
   CallToolResult _setKanbanScope(Map<String, Object?> args) {
     final id = _string(args, 'kanban');
-    final k = project.setKanbanScope(
-      id,
-      folder: _optString(args, 'folder'),
-      tag: _optString(args, 'tag'),
-      type: _optString(args, 'type'),
-    );
+    final k = project.setKanbanScope(id, folder: _optString(args, 'folder'), tags: _oneOrMany(args, 'tag'), types: _oneOrMany(args, 'type'));
     return _text(_kanbanText(id, k, cards: false));
   }
 
@@ -3748,6 +3740,16 @@ Map<String, Object?> _optMap(Map<String, Object?> args, String key) => switch (a
   final Map m => m.cast<String, Object?>(),
   _ => throw _ArgumentError('$key must be an object'),
 };
+
+/// [key] (one value, or a list) and [key]s (a list), together.
+List<String> _oneOrMany(Map<String, Object?> args, String key) => [
+  for (final v in [args[key], args['${key}s']])
+    if (v is String && v.isNotEmpty)
+      v
+    else if (v is List)
+      for (final x in v)
+        if (x is String && x.isNotEmpty) x,
+];
 
 List<String>? _optStrings(Map<String, Object?> args, String key) =>
     (args[key] as List?)?.map((e) => e.toString()).toList();

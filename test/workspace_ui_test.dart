@@ -724,7 +724,7 @@ void main() {
     ws.open(a.id);
     await tester.pumpAndSettle();
 
-    final chip = tester.widget<TagChip>(find.widgetWithText(TagChip, '#combat'));
+    final chip = tester.widget<TagChip>(find.widgetWithText(TagChip, 'combat'));
     expect(chip.color, const Color(0xFF3F6FD8));
 
     // Adding a tag offers existing ones and normalises new ones.
@@ -736,7 +736,7 @@ void main() {
     expect(project.require(a.id).tags, ['combat', 'items', 'Old-lore']);
 
     // Clicking a tag lists everything carrying it.
-    await tester.tap(find.widgetWithText(TagChip, '#combat'));
+    await tester.tap(find.widgetWithText(TagChip, 'combat'));
     await tester.pumpAndSettle();
     expect(ws.tab, SidebarTab.tags);
     expect(find.text('Shield wall'), findsOneWidget);
@@ -837,7 +837,7 @@ void main() {
     await pumpApp(tester);
     ws.open(a.id);
     await tester.pumpAndSettle();
-    expect(find.byTooltip('#combat: Fights and weapons.'), findsOneWidget);
+    expect(find.byTooltip('combat: Fights and weapons.'), findsOneWidget);
     expect(
       find.byTooltip('Decided: ${ProjectSchema.builtInTypes[ProjectSchema.idea]!.status(ProjectSchema.decided)!.description}'),
       findsWidgets,
@@ -1334,7 +1334,7 @@ void main() {
     final now = project.require(a.id);
     expect(now.body, 'Block in time.\n\n## Why it is fun\n\nTension.\n\n## What the player does\n');
     expect(now.tags, ['mechanic']);
-    expect(find.text('Added #mechanic, section "What the player does".'), findsOneWidget);
+    expect(find.text('Added tag mechanic, section "What the player does".'), findsOneWidget);
     await drain(tester);
 
     await tester.tap(find.text('Save as template…'));

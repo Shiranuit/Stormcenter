@@ -941,7 +941,7 @@ class Project {
     final missing = [for (final s in templateSections(t.body)) if (!have.contains(s.heading.toLowerCase())) s];
     final added = [
       if (a.type == null) 'type ${t.key}',
-      for (final tag in tags) '#$tag',
+      for (final tag in tags) 'tag $tag',
       for (final k in values.keys) 'field ${_schema.fields[k]?.name ?? k}',
       for (final s in missing) 'section "${s.heading}"',
     ];
@@ -1378,8 +1378,8 @@ class Project {
         c.tag = target;
         touched = true;
       }
-      if (data.scope.tag == from) {
-        data.scope = KanbanScope(folder: data.scope.folder, tag: target);
+      if (data.scope.tags.contains(from)) {
+        data.scope = data.scope.copyWith(tags: {for (final t in data.scope.tags) t == from ? target : t}.toList());
         touched = true;
       }
       if (touched) writeKanban(k.id, data);
@@ -2847,7 +2847,7 @@ class Project {
         changed |= c.cards.length != before;
       }
       if (ids.contains(data.scope.folder)) {
-        data.scope = KanbanScope(tag: data.scope.tag);
+        data.scope = data.scope.copyWith(clearFolder: true);
         changed = true;
       }
       if (changed) writeKanban(k.id, data);
@@ -5373,8 +5373,7 @@ class Project {
   /// Whether [a] can be pulled into the tied columns of Kanban [kanbanId].
   bool _onKanban(Kanban k, String kanbanId, Artifact a) {
     if (a.kind == ArtifactKind.folder || a.id == kanbanId) return false;
-    if (k.scope.tag case final t? when !a.hasTag(t)) return false;
-    if (k.scope.type case final t? when a.type != t) return false;
+    if (!k.scope.fits(a)) return false;
     if (k.scope.folder case final f?) {
       if (!ancestors(a.id).any((x) => x.id == f)) return false;
     }
@@ -5399,7 +5398,7 @@ class Project {
         ],
       ),
       KanbanTemplate.questions => Kanban(
-        scope: KanbanScope(folder: folder, type: ProjectSchema.question),
+        scope: KanbanScope(folder: folder, types: const [ProjectSchema.question]),
         columns: [
           for (final s in ProjectSchema.builtInTypes[ProjectSchema.question]!.statuses)
             KanbanColumn(id: col(), title: s.name, field: 'status', value: s.value),
@@ -5481,7 +5480,8 @@ class Project {
           for (final t in a.tags)
             if (!others.contains(t)) t,
           if (!a.hasTag(value)) value,
-          if (kanban.scope.tag case final s? when !a.hasTag(s)) s,
+          // In a scope of tags, it keeps one of them.
+          if (kanban.scope.tags.isNotEmpty && !kanban.scope.tags.any(a.hasTag)) kanban.scope.tags.first,
         ];
         if (tags.length != a.tags.length || !tags.every(a.tags.contains)) {
           a.tags = tags;
@@ -5559,7 +5559,7 @@ class Project {
     final ties = <String>{};
     for (final spec in columns) {
       if (_tie(spec.tag) case (final f, final v) when !ties.add('$f:$v')) {
-        throw ProjectException('Two columns can\'t both show ${f == 'tags' ? '#$v' : '$f $v'}');
+        throw ProjectException('Two columns can\'t both show ${f == 'tags' ? 'tag $v' : '$f $v'}');
       }
     }
     final kanban = readKanban(kanbanId);
@@ -5611,12 +5611,17 @@ class Project {
 
   /// Sets what the Kanban's tied columns draw from: documents inside
   /// [folder] (a folder id), tagged [tag], of [type]. Null means no limit.
-  Kanban setKanbanScope(String kanbanId, {String? folder, String? tag, String? type}) {
+  Kanban setKanbanScope(String kanbanId, {String? folder, List<String> tags = const [], List<String> types = const []}) {
     _requireFolder(folder);
-    if (type != null && _schema.type(type) == null) throw ProjectException('There is no type "$type"');
+    for (final type in types) {
+      if (_schema.type(type) == null) throw ProjectException('There is no template "$type". Templates: ${_schema.types.keys.join(', ')}');
+    }
     final kanban = readKanban(kanbanId);
-    final t = tag == null ? null : normalizeTag(tag);
-    kanban.scope = KanbanScope(folder: folder, tag: t == null || t.isEmpty ? null : t, type: type);
+    kanban.scope = KanbanScope(
+      folder: folder,
+      tags: {for (final t in tags.map(normalizeTag)) if (t.isNotEmpty) t}.toList(),
+      types: types.toSet().toList(),
+    );
     writeKanban(kanbanId, kanban);
     return readKanban(kanbanId);
   }

@@ -966,7 +966,7 @@ class _TagListState extends State<TagList> {
             children: [
               Expanded(
                 child: Text(
-                  '#$selected',
+                  selected,
                   style: TextStyle(fontWeight: FontWeight.w600, color: tagColor(ws.project, selected)),
                 ),
               ),
@@ -1078,7 +1078,7 @@ class _TagListState extends State<TagList> {
     } else if (choice == 'describe') {
       final text = await promptText(
         context,
-        title: 'What #$tag means',
+        title: 'What "$tag" means',
         initial: ws.project.tagDescriptions[tag] ?? ws.project.tagDescription(tag),
         hint: 'Shown when hovering the tag. Empty: no description',
         action: 'Save',
@@ -1090,7 +1090,7 @@ class _TagListState extends State<TagList> {
     } else if (choice == 'rename') {
       final to = await promptText(
         context,
-        title: 'Rename #$tag',
+        title: 'Rename "$tag"',
         initial: tag,
         hint: 'An existing tag merges them',
         action: 'Rename',

@@ -374,7 +374,7 @@ class _HeaderState extends State<_Header> {
             children: [
               for (final tag in a.tags)
                 Tooltip(
-                  message: 'Show everything tagged #$tag',
+                  message: 'Show everything tagged $tag',
                   child: TagChip(
                     tag: tag,
                     color: tagColor(ws.project, tag),
