@@ -371,43 +371,13 @@ Future<Artifact?> newWebPageFlow(
   bool open = true,
 }) async {
   final ws = WorkspaceScope.read(context);
-  final address = TextEditingController(text: url);
-  final title = TextEditingController();
-  final go = await showDialog<bool>(
+  final asked = await showDialog<({String address, String title})>(
     context: context,
-    builder: (context) => AlertDialog(
-      title: const Text('New web page'),
-      content: SizedBox(
-        width: 480,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: address,
-              autofocus: true,
-              decoration: const InputDecoration(labelText: 'Address', hintText: 'https://…', isDense: true),
-              onSubmitted: (_) => Navigator.pop(context, true),
-            ),
-            const SizedBox(height: 10),
-            TextField(
-              controller: title,
-              decoration: const InputDecoration(labelText: 'Title', hintText: 'Its site, if left empty', isDense: true),
-              onSubmitted: (_) => Navigator.pop(context, true),
-            ),
-          ],
-        ),
-      ),
-      actions: [
-        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
-        FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Add')),
-      ],
-    ),
+    builder: (_) => _AddressDialog(title: 'New web page', address: url, askTitle: true),
   );
-  final text = address.text;
-  final name = title.text.trim();
-  address.dispose();
-  title.dispose();
-  if (go != true) return null;
+  if (asked == null) return null;
+  final text = asked.address;
+  final name = asked.title.trim();
   final made = ws.mutate(
     label: 'New web page',
     (p) => p.createArtifact(
@@ -423,30 +393,72 @@ Future<Artifact?> newWebPageFlow(
 
 /// Asks for a web address (and nothing else), or null.
 Future<String?> askWebAddress(BuildContext context) async {
-  final address = TextEditingController();
-  final ok = await showDialog<bool>(
+  final asked = await showDialog<({String address, String title})>(
     context: context,
-    builder: (context) => AlertDialog(
-      title: const Text('Web page'),
-      content: SizedBox(
-        width: 480,
-        child: TextField(
-          controller: address,
-          autofocus: true,
-          decoration: const InputDecoration(labelText: 'Address', hintText: 'https://…', isDense: true),
-          onSubmitted: (_) => Navigator.pop(context, true),
-        ),
-      ),
-      actions: [
-        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
-        FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Add')),
-      ],
-    ),
+    builder: (_) => const _AddressDialog(title: 'Web page'),
   );
-  final text = address.text;
-  address.dispose();
-  if (ok != true) return null;
+  if (asked == null) return null;
+  final text = asked.address;
   final url = webAddress(text);
   if (url == null && context.mounted) showToast(context, 'Not a web address: $text');
   return url;
+}
+
+/// Asks for a web address, and a title when [askTitle]. Owns its
+/// controllers, so they are disposed with the route rather than when
+/// [showDialog] completes: the dialog still rebuilds during its exit
+/// animation.
+class _AddressDialog extends StatefulWidget {
+  const _AddressDialog({required this.title, this.address, this.askTitle = false});
+  final String title;
+  final String? address;
+  final bool askTitle;
+
+  @override
+  State<_AddressDialog> createState() => _AddressDialogState();
+}
+
+class _AddressDialogState extends State<_AddressDialog> {
+  late final _address = TextEditingController(text: widget.address);
+  final _title = TextEditingController();
+
+  @override
+  void dispose() {
+    _address.dispose();
+    _title.dispose();
+    super.dispose();
+  }
+
+  void _done() => Navigator.pop(context, (address: _address.text, title: _title.text));
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: Text(widget.title),
+    content: SizedBox(
+      width: 480,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          TextField(
+            controller: _address,
+            autofocus: true,
+            decoration: const InputDecoration(labelText: 'Address', hintText: 'https://…', isDense: true),
+            onSubmitted: (_) => _done(),
+          ),
+          if (widget.askTitle) ...[
+            const SizedBox(height: 10),
+            TextField(
+              controller: _title,
+              decoration: const InputDecoration(labelText: 'Title', hintText: 'Its site, if left empty', isDense: true),
+              onSubmitted: (_) => _done(),
+            ),
+          ],
+        ],
+      ),
+    ),
+    actions: [
+      TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+      FilledButton(onPressed: _done, child: const Text('Add')),
+    ],
+  );
 }

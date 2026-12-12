@@ -11,6 +11,7 @@ import 'package:stormcenter/ui/style.dart';
 import 'package:stormcenter/ui/template_page.dart';
 import 'package:stormcenter/ui/templates.dart';
 import 'package:stormcenter/ui/type_page.dart';
+import 'package:stormcenter/ui/web_page.dart';
 import 'package:stormcenter/ui/document/outline.dart';
 import 'package:stormcenter/ui/workspace_screen.dart';
 import 'package:stormcenter_core/stormcenter_core.dart';
@@ -1175,6 +1176,31 @@ void main() {
     expect(project.require(a.id).fields.containsKey('priority'), isFalse);
     await drain(tester);
     expect(errors, isEmpty);
+  });
+
+  testWidgets('the web page dialogs close cleanly, the page made or not', variant: _linux, (tester) async {
+    await pumpApp(tester);
+    final context = tester.element(find.byType(WorkspaceScreen));
+    final made = newWebPageFlow(context, topLevel: true, open: false);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.widgetWithText(TextField, 'Address'), 'example.com');
+    await tester.enterText(find.widgetWithText(TextField, 'Title'), 'Example');
+    await tester.tap(find.widgetWithText(FilledButton, 'Add'));
+    // Through the dialog's exit animation, which still builds its fields.
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    final page = await made;
+    expect((page?.title, page?.url), ('Example', 'https://example.com'));
+
+    final asked = askWebAddress(context);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.widgetWithText(TextField, 'Address'), 'example.org');
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(await asked, isNull);
+    expect(errors, isEmpty);
+    await drain(tester);
   });
 
   testWidgets('a value left from another template shows as left over, and can be removed', variant: _linux, (tester) async {
