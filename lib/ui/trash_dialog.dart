@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:stormcenter_core/stormcenter_core.dart';
 
 import '../state/workspace.dart';
+import 'clipped_text.dart';
 import 'dialogs.dart';
 import 'style.dart';
 import 'toast.dart';
@@ -108,7 +109,7 @@ class _TrashDialogState extends State<_TrashDialog> {
                           dense: true,
                           contentPadding: const EdgeInsets.symmetric(horizontal: 4),
                           leading: Icon(kindIcon(e.kind), size: 18, color: kindColor(e.kind) ?? scheme.onSurfaceVariant),
-                          title: Text(e.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+                          title: ClippedText(e.title, maxLines: 1),
                           subtitle: Text(
                             [
                               'Deleted ${_when(e.deleted)}',

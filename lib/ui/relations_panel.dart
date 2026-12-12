@@ -4,12 +4,12 @@ import 'package:material_ui/material_ui.dart';
 
 import '../app/app_state.dart';
 import '../state/workspace.dart';
+import 'clipped_text.dart';
 import 'fields.dart';
 import 'dialogs.dart';
 import 'document/markdown_view.dart';
 import 'style.dart';
 import 'toast.dart';
-import 'clipped_text.dart';
 
 /// Right-hand panel: typed relations, backlinks and details of the open
 /// artifact.
@@ -236,7 +236,7 @@ class _RelationTileState extends State<_RelationTile> {
                 if (otherSnippet != null)
                   Padding(
                     padding: const EdgeInsets.only(top: 3, left: 20),
-                    child: Text(otherSnippet, maxLines: 2, overflow: TextOverflow.ellipsis, style: muted),
+                    child: ClippedText(otherSnippet, maxLines: 2, style: muted),
                   ),
                 if (mySnippet != null)
                   Padding(

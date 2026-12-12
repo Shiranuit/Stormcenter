@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:stormcenter_core/stormcenter_core.dart';
 
 import '../state/workspace.dart';
+import 'clipped_text.dart';
 import 'dialogs.dart';
 import 'field_form.dart';
 import 'fields.dart';
@@ -333,20 +334,16 @@ class SchemaRow extends StatelessWidget {
                       children: [
                         ConstrainedBox(
                           constraints: BoxConstraints(maxWidth: box.maxWidth * (detail == null || detail!.isEmpty ? 1 : 0.7)),
-                          child: Text(
-                            title,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
+                          child: ClippedText(title, style: TextStyle(
                               fontSize: strong ? 13.5 : 13,
                               fontWeight: strong ? FontWeight.w600 : null,
                               color: muted ? scheme.onSurfaceVariant : null,
-                            ),
-                          ),
+                            )),
                         ),
                         if (detail != null && detail!.isNotEmpty) ...[
                           const SizedBox(width: 8),
                           Expanded(
-                            child: Text(detail!, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
+                            child: ClippedText(detail!, style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
                           ),
                         ],
                       ],

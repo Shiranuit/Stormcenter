@@ -9,6 +9,7 @@ import 'package:path/path.dart' as p;
 
 import '../../state/workspace.dart';
 import '../board/board_screen.dart';
+import '../clipped_text.dart';
 import '../dialogs.dart';
 import '../media.dart';
 import '../fields.dart';
@@ -17,7 +18,6 @@ import '../menu_panel.dart';
 import '../document/document_view.dart';
 import '../document/markdown_view.dart';
 import '../style.dart';
-import '../clipped_text.dart';
 
 part 'kanban_settings.dart';
 part 'kanban_views_ui.dart';
@@ -712,12 +712,7 @@ class _Card extends StatelessWidget {
           Icon(Icons.public_rounded, size: 14, color: Theme.of(context).colorScheme.primary),
           const SizedBox(width: 5),
           Expanded(
-            child: Text(
-              Uri.tryParse(artifact.url!)?.host ?? artifact.url!,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.onSurfaceVariant),
-            ),
+            child: ClippedText(Uri.tryParse(artifact.url!)?.host ?? artifact.url!, maxLines: 1, style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.onSurfaceVariant)),
           ),
         ],
       ),
@@ -778,12 +773,7 @@ class _Card extends StatelessWidget {
               if (snippet != null)
                 Padding(
                   padding: const EdgeInsets.only(top: 4),
-                  child: Text(
-                    snippet,
-                    maxLines: 3,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 12, height: 1.35, color: scheme.onSurfaceVariant),
-                  ),
+                  child: ClippedText(snippet, maxLines: 3, style: TextStyle(fontSize: 12, height: 1.35, color: scheme.onSurfaceVariant)),
                 ),
               if (properties case final keys?)
                 if ([for (final k in keys) ?_propertyValue(context, ws.project, artifact, k)] case final shown when shown.isNotEmpty)
@@ -1046,12 +1036,7 @@ class KanbanPreview extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
-              g.title.isEmpty ? 'None' : g.title,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14, color: scheme.onSurface),
-            ),
+            ClippedText(g.title.isEmpty ? 'None' : g.title, maxLines: 1, style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14, color: scheme.onSurface)),
             const Spacer(),
             Text('$count', style: TextStyle(fontSize: 32, fontWeight: FontWeight.w700, color: color, height: 1.05)),
           ],
@@ -1086,12 +1071,7 @@ class KanbanPreview extends StatelessWidget {
                         Icon(Icons.view_kanban_outlined, size: 17, color: scheme.onSurfaceVariant),
                         const SizedBox(width: 6),
                         Flexible(
-                          child: Text(
-                            title!,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
-                          ),
+                          child: ClippedText(title!, maxLines: 1, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
                         ),
                       ],
                     ),

@@ -134,6 +134,9 @@ Future<void> _run(Map<String, Object?> step, AppState app) async {
       _tapText(text, index: (step['index'] as int?) ?? 0);
     case {'tapTooltip': final String text}:
       _tapText(text, index: (step['index'] as int?) ?? 0, byTooltip: true);
+    case {'hover': final String text}:
+      // The mouse over the text: its tooltip shows after a moment.
+      _tapText(text, index: (step['index'] as int?) ?? 0, hover: true);
     case {'shiftDragFrom': [final num x0, final num y0], 'to': [final num x1, final num y1]}:
       // A shift-drag (marquee selection) between two window positions.
       HardwareKeyboard.instance.handleKeyEvent(
@@ -298,7 +301,7 @@ Future<void> _dragAt(Offset from, Offset to) async {
   binding.handlePointerEvent(PointerUpEvent(position: to, pointer: 9003, kind: PointerDeviceKind.mouse));
 }
 
-void _tapText(String query, {int index = 0, bool secondary = false, bool byTooltip = false}) {
+void _tapText(String query, {int index = 0, bool secondary = false, bool byTooltip = false, bool hover = false}) {
   final hits = <RenderBox>[];
   void visit(Element e) {
     final w = e.widget;
@@ -318,6 +321,11 @@ void _tapText(String query, {int index = 0, bool secondary = false, bool byToolt
   if (hits.length <= index) throw StateError('No text "$query" on screen');
   final at = hits[index].localToGlobal(hits[index].size.center(Offset.zero));
   final binding = GestureBinding.instance;
+  if (hover) {
+    binding.handlePointerEvent(PointerAddedEvent(position: at, kind: PointerDeviceKind.mouse, device: 9001));
+    binding.handlePointerEvent(PointerHoverEvent(position: at, kind: PointerDeviceKind.mouse, device: 9001));
+    return;
+  }
   final kind = secondary ? PointerDeviceKind.mouse : PointerDeviceKind.touch;
   binding.handlePointerEvent(
     PointerDownEvent(position: at, pointer: 9000, kind: kind, buttons: secondary ? kSecondaryMouseButton : kPrimaryButton),

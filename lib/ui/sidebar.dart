@@ -4,13 +4,13 @@ import 'package:stormcenter_core/stormcenter_core.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../state/workspace.dart';
+import 'clipped_text.dart';
 import 'dialogs.dart';
 import 'fields.dart';
 import 'media.dart' show withMediaClosed;
 import 'style.dart';
 import 'templates.dart';
 import 'toast.dart';
-import 'clipped_text.dart';
 
 class Sidebar extends StatelessWidget {
   const Sidebar({super.key});
@@ -109,12 +109,7 @@ class _TabButton extends StatelessWidget {
                       icon,
                       SizedBox(width: shown ? 12 : 6),
                       Flexible(
-                        child: Text(
-                          label,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: foreground),
-                        ),
+                        child: ClippedText(label, maxLines: 1, style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: foreground)),
                       ),
                     ],
                   )
@@ -454,7 +449,7 @@ class _ArtifactTreeState extends State<ArtifactTree> {
             children: [
               Icon(icon, size: 17, color: color),
               const SizedBox(width: 10),
-              Flexible(child: Text(label, style: TextStyle(color: color), overflow: TextOverflow.ellipsis)),
+              Flexible(child: ClippedText(label, style: TextStyle(color: color))),
             ],
           ),
         );
@@ -614,12 +609,7 @@ class IdeaList extends StatelessWidget {
         for (final entry in groups.entries) ...[
           Padding(
             padding: const EdgeInsets.fromLTRB(14, 10, 14, 4),
-            child: Text(
-              entry.key,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: scheme.onSurfaceVariant),
-            ),
+            child: ClippedText(entry.key, maxLines: 1, style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: scheme.onSurfaceVariant)),
           ),
           for (final a in entry.value)
             Padding(
@@ -651,19 +641,9 @@ class IdeaList extends StatelessWidget {
                                   style: const TextStyle(fontSize: 11.5, color: leaningColor),
                                 ),
                               for (final d in about(a).take(3))
-                                Text(
-                                  '↳ ${d.title}',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(fontSize: 11.5, color: scheme.primary),
-                                ),
+                                ClippedText('↳ ${d.title}', maxLines: 1, style: TextStyle(fontSize: 11.5, color: scheme.primary)),
                               if (a.parent != null)
-                                Text(
-                                  'in ${ws.project.artifact(a.parent!)?.title ?? '?'}',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(fontSize: 11.5, color: scheme.onSurfaceVariant),
-                                ),
+                                ClippedText('in ${ws.project.artifact(a.parent!)?.title ?? '?'}', maxLines: 1, style: TextStyle(fontSize: 11.5, color: scheme.onSurfaceVariant)),
                             ],
                           ),
                         ),
@@ -854,16 +834,20 @@ class _TagListState extends State<TagList> {
                           Container(width: 9, height: 9, decoration: BoxDecoration(color: hue, shape: BoxShape.circle)),
                           const SizedBox(width: 6),
                         ],
-                        Flexible(
-                          child: Text(
-                            group?.name ?? 'Other tags',
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: scheme.onSurfaceVariant),
+                        Expanded(
+                          child: Row(
+                            children: [
+                              Flexible(
+                                child: ClippedText(
+                                  group?.name ?? 'Other tags',
+                                  style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: scheme.onSurfaceVariant),
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              Text('${tags.length}', style: TextStyle(fontSize: 11.5, color: scheme.outline)),
+                            ],
                           ),
                         ),
-                        const SizedBox(width: 6),
-                        Text('${tags.length}', style: TextStyle(fontSize: 11.5, color: scheme.outline)),
-                        const Spacer(),
                         if (group != null)
                           Builder(
                             builder: (button) => IconButton(

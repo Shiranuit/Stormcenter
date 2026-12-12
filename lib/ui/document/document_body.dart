@@ -12,6 +12,7 @@ import 'package:re_editor/re_editor.dart';
 import '../../app/app_state.dart';
 import '../board/board_screen.dart';
 import '../board/board_canvas.dart';
+import '../clipped_text.dart';
 import '../editor/markdown_editor.dart';
 import '../kanban/kanban_screen.dart';
 import '../media.dart';
@@ -1120,7 +1121,7 @@ class _BlockTileState extends State<_BlockTile> {
         value: value,
         height: 34,
         child: Row(
-          children: [Icon(icon, size: 17), const SizedBox(width: 10), Flexible(child: Text(label, overflow: TextOverflow.ellipsis))],
+          children: [Icon(icon, size: 17), const SizedBox(width: 10), Flexible(child: ClippedText(label))],
         ),
       );
 }
@@ -1256,12 +1257,8 @@ class _EmbedCardState extends State<EmbedCard> {
                   artifactIcon(context, target),
                   const SizedBox(width: 8),
                   Expanded(
-                    child: Text(
-                      target.title,
-                      overflow: TextOverflow.ellipsis,
-                      style: titleStyleFor(context, target,
-                        Theme.of(context).textTheme.titleMedium),
-                    ),
+                    child: ClippedText(target.title, style: titleStyleFor(context, target,
+                        Theme.of(context).textTheme.titleMedium)),
                   ),
                   if (childCount > 0)
                     Text(
@@ -1356,7 +1353,7 @@ class EmbeddedBody extends StatelessWidget {
           children: [
             Icon(Icons.insert_drive_file_outlined, size: 18, color: Theme.of(context).colorScheme.onSurfaceVariant),
             const SizedBox(width: 8),
-            Flexible(child: Text(p.basename(artifact.file!), overflow: TextOverflow.ellipsis)),
+            Flexible(child: ClippedText(p.basename(artifact.file!))),
           ],
         ),
       );
@@ -1375,7 +1372,7 @@ class EmbeddedBody extends StatelessWidget {
                 children: [
                   artifactIcon(context, c, size: 15),
                   const SizedBox(width: 8),
-                  Expanded(child: Text(c.title, maxLines: 1, overflow: TextOverflow.ellipsis)),
+                  Expanded(child: ClippedText(c.title, maxLines: 1)),
                 ],
               ),
             ),

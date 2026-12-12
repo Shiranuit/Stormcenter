@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../agent/agent_service.dart';
 import '../app/theme.dart';
 import '../state/workspace.dart';
+import 'clipped_text.dart';
 import 'document/markdown_view.dart';
 
 /// Chat with the local Claude Code agent about the project.
@@ -105,11 +106,7 @@ class _AgentPanelState extends State<AgentPanel> {
                         onSelected: (v) => setState(() => _withContext = v),
                         visualDensity: VisualDensity.compact,
                         materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                        label: Text(
-                          'About: ${ws.current!.title}',
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontSize: 12),
-                        ),
+                        label: ClippedText('About: ${ws.current!.title}', style: const TextStyle(fontSize: 12)),
                       ),
                     ),
                   const SizedBox(height: 6),
@@ -204,12 +201,7 @@ class _EntryViewState extends State<_EntryView> {
                     Icon(Icons.bolt_rounded, size: 14, color: scheme.outline),
                     const SizedBox(width: 4),
                     Expanded(
-                      child: Text(
-                        e.text,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
-                      ),
+                      child: ClippedText(e.text, maxLines: 1, style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
                     ),
                   ],
                 ),

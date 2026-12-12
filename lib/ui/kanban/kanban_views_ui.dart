@@ -280,7 +280,7 @@ Widget? _propertyValue(BuildContext context, Project project, Artifact a, String
       );
     case 'folder':
       final f = a.parent == null ? null : project.artifact(a.parent!);
-      return f == null ? null : Text(f.title, style: small, overflow: TextOverflow.ellipsis);
+      return f == null ? null : ClippedText(f.title, style: small);
     case 'created' || 'updated':
       final d = DateTime.tryParse(key == 'created' ? a.created : a.updated)?.toLocal();
       if (d == null) return null;
@@ -575,11 +575,7 @@ class _ViewRows extends StatelessWidget {
           child: Row(
             children: [
               Flexible(
-                child: Text(
-                  ws.project.propertyName(key),
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: scheme.onSurfaceVariant),
-                ),
+                child: ClippedText(ws.project.propertyName(key), style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: scheme.onSurfaceVariant)),
               ),
               if (sorted[key] case final down?)
                 Icon(down ? Icons.arrow_downward_rounded : Icons.arrow_upward_rounded, size: 13, color: scheme.onSurfaceVariant),

@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 
 import '../app/app_state.dart';
+import 'clipped_text.dart';
 
 /// Shown when no project is open.
 class HomeScreen extends StatefulWidget {
@@ -93,7 +94,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
                     leading: const Icon(Icons.folder_outlined, size: 18),
                     title: Text(path.split(Platform.pathSeparator).last),
-                    subtitle: Text(path, maxLines: 1, overflow: TextOverflow.ellipsis),
+                    subtitle: ClippedText(path, maxLines: 1),
                     onTap: () => _openPath(path),
                     trailing: IconButton(
                       tooltip: 'Remove from list',
