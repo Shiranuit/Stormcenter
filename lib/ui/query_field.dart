@@ -181,7 +181,9 @@ class _QueryFieldState extends State<QueryField> {
       children: [
         field,
         if (_suggestions.isNotEmpty) const SizedBox(height: 6),
-        if (_suggestions.isNotEmpty) Wrap(
+        // A click on a suggestion counts as inside the field: it keeps the
+        // focus, so the suggestions stay until the click takes one.
+        if (_suggestions.isNotEmpty) TextFieldTapRegion(child: Wrap(
           spacing: 6,
           runSpacing: 6,
           children: [
@@ -193,7 +195,7 @@ class _QueryFieldState extends State<QueryField> {
                 onTap: () => _take(s),
               ),
           ],
-        ),
+        )),
       ],
     );
   }
