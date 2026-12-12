@@ -5,7 +5,7 @@ A brainstorm coins words: a product's "workspace" and "seat", a game's "stagger"
 ## Where and what
 
 - One document named **Glossary** at the project root.
-- It holds the words the project gives a meaning of its own: names of places, forces, peoples, systems and mechanics, and the project's jargon. Ordinary words don't belong in it, and neither do the types and statuses, which `list_fields` already describes.
+- It holds the words the project gives a meaning of its own: names of places, forces, peoples, systems and mechanics, and the project's jargon. Ordinary words don't belong in it, and neither do the types and statuses, which `list_templates` already describes.
 - It has one `##` section per term, in alphabetical order. The first line is the definition in one sentence. Then comes where the term is designed (a link), and optionally what it is not and its old names. The section ends with a readable anchor, so other documents can link to the term itself.
 
 ## Example body

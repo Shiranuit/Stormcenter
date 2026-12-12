@@ -15,7 +15,7 @@ A card shows the title and the first lines. So the first sentence states the ide
 
 ## An idea
 
-Create it with `create_artifact`: type `idea`, parent the section folder, plus fields and tags. The type's template supplies the sections if the project has one (`list_templates`). Write the body in this order:
+Create it with `create_artifact`: type `idea`, parent the section folder, plus fields and tags. Its template supplies the sections (`list_templates`). Write the body in this order:
 
 ```
 A team can invite guests who see only the boards shared with them, and never take a seat.

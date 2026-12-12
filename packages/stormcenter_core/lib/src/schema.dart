@@ -1,4 +1,5 @@
 import 'model.dart';
+import 'template.dart';
 
 /// What a document is (its type), where it stands (its status) and what
 /// else is known about it (its fields): the project's schema, kept in
@@ -300,6 +301,110 @@ List<({String to, List<Transition> path})> _reachable(List<Transition> Function(
   return out;
 }
 
+/// What a rule of a template checks on one of its fields.
+enum RuleKind {
+  /// A choice field (the status, say) moves only along the moves drawn.
+  moves,
+
+  /// A number field stays within a range, whole or not.
+  range,
+
+  /// A field can't be empty while the document is in some statuses.
+  needed;
+
+  static RuleKind? parse(Object? v) => RuleKind.values.where((k) => k.name == v).firstOrNull;
+}
+
+/// A rule of a template on one of its fields (see [RuleKind]).
+class FieldRule {
+  const FieldRule({
+    required this.kind,
+    required this.field,
+    this.moves = const [],
+    this.min,
+    this.max,
+    this.whole = false,
+    this.when = const [],
+  });
+
+  final RuleKind kind;
+
+  /// The key of the field it is on.
+  final String field;
+
+  /// [RuleKind.moves]: the moves allowed between the field's values.
+  final List<Transition> moves;
+
+  /// [RuleKind.range]: the lowest and highest values, if bounded, and
+  /// whether only whole numbers are allowed.
+  final num? min;
+  final num? max;
+  final bool whole;
+
+  /// [RuleKind.needed]: the statuses in which the field can't be empty.
+  final List<String> when;
+
+  FieldRule copyWith({
+    String? field,
+    List<Transition>? moves,
+    num? min,
+    bool clearMin = false,
+    num? max,
+    bool clearMax = false,
+    bool? whole,
+    List<String>? when,
+  }) => FieldRule(
+    kind: kind,
+    field: field ?? this.field,
+    moves: moves ?? this.moves,
+    min: clearMin ? null : min ?? this.min,
+    max: clearMax ? null : max ?? this.max,
+    whole: whole ?? this.whole,
+    when: when ?? this.when,
+  );
+
+  /// What it says, in a few words, for the field named [name].
+  String describe(String name, {String Function(String status)? statusName}) => switch (kind) {
+    RuleKind.moves => '$name: only the ${moves.length == 1 ? 'move' : '${moves.length} moves'} drawn',
+    RuleKind.range => [
+      '$name ',
+      if (min != null && max != null)
+        'from $min to $max'
+      else if (min != null)
+        'at least $min'
+      else if (max != null)
+        'at most $max'
+      else
+        'any number',
+      if (whole) ', whole',
+    ].join(),
+    RuleKind.needed =>
+      '$name needed when ${when.isEmpty ? '(no status yet)' : when.map(statusName ?? (s) => s).join(', ')}',
+  };
+
+  factory FieldRule.fromJson(Map<String, Object?> m) => FieldRule(
+    kind: RuleKind.parse(m['rule']) ?? RuleKind.needed,
+    field: '${m['field']}',
+    moves: [
+      if (m['moves'] is List)
+        for (final t in m['moves'] as List)
+          if (t is Map) Transition.fromJson(t.cast()),
+    ],
+    min: m['min'] is num ? m['min'] as num : null,
+    max: m['max'] is num ? m['max'] as num : null,
+    whole: m['whole'] == true,
+    when: [for (final v in (m['when'] is List ? m['when'] as List : const [])) '$v'],
+  );
+
+  Map<String, Object?> toJson() => {
+    'rule': kind.name,
+    'field': field,
+    if (kind == RuleKind.moves) 'moves': [for (final t in moves) t.toJson()],
+    if (kind == RuleKind.range) ...{'min': ?min, 'max': ?max, if (whole) 'whole': true},
+    if (kind == RuleKind.needed) 'when': when,
+  };
+}
+
 /// The icons a type (or a status) can show, by name; the app draws each.
 const typeIconNames = [
   'idea', 'question', 'leaning', 'answered', 'decided', 'parked', 'dropped', //
@@ -390,24 +495,88 @@ class TypeDef {
 }
 
 class ProjectSchema {
-  const ProjectSchema({this.types = const {}, this.fields = const {}});
+  const ProjectSchema({this.types = const {}, this.fields = const {}, this.perType = const {}});
 
+  /// The templates as types: their statuses (the status field) and the
+  /// moves between them.
   final Map<String, TypeDef> types;
+
+  /// Every template's fields, one per key across the templates (the same
+  /// key is the same field for views, filters and search): the first
+  /// template's definition, the options of all, [FieldDef.types] the
+  /// templates that have it. Rules are in [perType].
   final Map<String, FieldDef> fields;
+
+  /// Each template's own fields, with its rules on them.
+  final Map<String, Map<String, FieldDef>> perType;
+
+  /// The schema of [templates]: each a type, its fields by key.
+  factory ProjectSchema.fromTemplates(Iterable<DocTemplate> templates) {
+    final types = <String, TypeDef>{};
+    final perType = <String, Map<String, FieldDef>>{};
+    final fields = <String, FieldDef>{};
+    for (final t in templates) {
+      final status = t.statusField;
+      final initial = t.values[DocTemplate.status];
+      types[t.key] = TypeDef(
+        key: t.key,
+        label: t.name,
+        description: t.description,
+        icon: t.icon,
+        color: t.color,
+        statuses: status?.options ?? const [],
+        initial: initial is String && status?.option(initial) != null ? initial : null,
+        transitions: status == null ? null : t.rule(RuleKind.moves, DocTemplate.status)?.moves,
+      );
+      final own = {
+        for (final e in t.effectiveFields.entries)
+          if (e.key != DocTemplate.status) e.key: e.value,
+      };
+      perType[t.key] = own;
+      for (final f in own.values) {
+        final had = fields[f.key];
+        fields[f.key] = had == null
+            ? FieldDef(
+                key: f.key,
+                kind: f.kind,
+                label: f.label,
+                description: f.description,
+                options: f.options,
+                open: f.open,
+                onCards: f.onCards,
+                types: [t.key],
+              )
+            : had.copyWith(
+                options: [
+                  ...had.options,
+                  for (final o in f.options)
+                    if (had.option(o.value) == null) o,
+                ],
+                open: had.open || f.open,
+                onCards: had.onCards || f.onCards,
+                types: [...had.types, t.key],
+              );
+      }
+    }
+    return ProjectSchema(types: types, fields: fields, perType: perType);
+  }
+
+  /// Field [key] as a document of [type] has it (with its template's
+  /// rules), or as every template shares it when [type] is null.
+  FieldDef? fieldOf(String? type, String key) => type == null ? fields[key] : perType[type]?[key];
 
   /// Keys a field can't take: they are the frontmatter's own.
   static const reserved = {'id', 'title', 'kind', 'parent', 'order', 'tags', 'file', 'created', 'updated', 'type', 'status', 'fields'};
 
   TypeDef? type(String? key) => key == null ? null : types[key];
 
-  /// The fields a document of [type] can carry, in definition order.
-  List<FieldDef> fieldsFor(String? type) => [
-    for (final f in fields.values)
-      if (f.appliesTo(type)) f,
-  ];
+  /// The fields a document of [type] can carry, in its template's order;
+  /// none for a plain document.
+  List<FieldDef> fieldsFor(String? type) => [...?perType[type]?.values];
 
-  /// The schema as read from `fields.json` (null: no file), over the
+  /// The schema as an old `fields.json` held it (null: no file), over the
   /// built-in types: a type the file defines replaces the built-in one.
+  /// Read only to convert a project to templates.
   factory ProjectSchema.fromJson(Map<String, Object?>? json) {
     final types = {...builtInTypes};
     final fields = <String, FieldDef>{};
@@ -422,8 +591,8 @@ class ProjectSchema {
     return ProjectSchema(types: types, fields: fields);
   }
 
-  /// What `fields.json` holds: the fields, and the types that differ from
-  /// the built-in ones.
+  /// What an old `fields.json` held: the fields, and the types that
+  /// differ from the built-in ones.
   Map<String, Object?> toJson() => {
     'version': 1,
     'types': {
@@ -436,9 +605,13 @@ class ProjectSchema {
   /// Why [value] can't go in field [key] of a document of [type], or null
   /// if it can. [exists] tells whether an artifact id is known.
   String? check(String key, Object? value, String? type, {bool Function(String id)? exists}) {
-    final f = fields[key];
-    if (f == null) return 'There is no field "$key". Fields: ${fields.keys.join(', ')}';
-    if (!f.appliesTo(type)) return '"${f.name}" is for ${f.types.join(', ')} documents, not ${type ?? 'untyped ones'}';
+    final f = type == null ? null : perType[type]?[key];
+    if (f == null) {
+      final shared = fields[key];
+      if (shared != null) return '"${shared.name}" is a field of ${shared.types.join(', ')} documents, not of ${type ?? 'plain ones'}';
+      final own = fieldsFor(type).map((f) => f.key);
+      return 'There is no field "$key"${type == null ? ': a plain document has no fields' : own.isEmpty ? ': $type has no fields' : '. Fields of $type: ${own.join(', ')}'}';
+    }
     if (value == null) return null;
     String? choice(Object? v) =>
         v is String && (f.open || f.option(v) != null)

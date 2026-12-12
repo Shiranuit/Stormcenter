@@ -4,17 +4,19 @@ Tracking works best in **tied columns**: a column shows every document carrying 
 
 ## Setting up (once, after the user agrees)
 
-1. **Milestones.** Look for an existing field first: a phase, a release or a build-plan step (`list_fields`) is the milestone field, so don't add a second. When the milestones exist only in a document (a plan listing its phases), define the field from that document's own phases, and set each document's value from what the plan links or names. Otherwise ask the user for the milestones and run:
+1. **Milestones.** Look for an existing field first: a phase, a release or a build-plan step (`list_templates`) is the milestone field, so don't add a second. When the milestones exist only in a document (a plan listing its phases), define the field from that document's own phases, and set each document's value from what the plan links or names. Otherwise ask the user for the milestones and run:
    ```
-   define_field key: milestone, kind: choice, on_cards: true, types: [idea, question]
-     options: [{value: m1-prototype, description: "The core loop, end to end"}, {value: m2-slice, description: ...}]
+   define_template key: idea, fields: {milestone: {kind: choice, on_cards: true,
+     options: [{value: m1-prototype, description: "The core loop, end to end"}, {value: m2-slice, description: ...}]}}
+   define_template key: question, fields: {milestone: {}}      (the same field, with its options)
    ```
 2. **Priority:**
    ```
-   define_field key: priority, kind: choice, on_cards: true, types: [idea, question]
-     options: [{value: now, description: "Being worked on, or blocking"}, {value: next, ...}, {value: later, ...}]
+   define_template key: idea, fields: {priority: {kind: choice, on_cards: true,
+     options: [{value: now, description: "Being worked on, or blocking"}, {value: next, ...}, {value: later, ...}]}}
+   define_template key: question, fields: {priority: {}}
    ```
-3. **Tasks** only if the project needs work items that are neither ideas nor questions ("Draw the first wireframes"): `define_type` task, with statuses todo, doing, done and dropped.
+3. **Tasks** only if the project needs work items that are neither ideas nor questions ("Draw the first wireframes"): `define_template` task, with a `status` field of todo, doing, done and dropped, and the priority and milestone fields.
 4. **A tracker per section**, in the section folder:
    ```
    create_artifact kind: kanban, title: "<Section>: tracker", parent: <section>, template: empty,

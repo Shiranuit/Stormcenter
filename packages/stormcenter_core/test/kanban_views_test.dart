@@ -24,8 +24,8 @@ void main() {
     project.defineField(const FieldDef(key: 'milestone', kind: FieldKind.text));
     a = project.createArtifact(title: 'Alpha', type: ProjectSchema.question, fields: {'build-state': 'planned', 'estimate': 2});
     b = project.createArtifact(title: 'Beta', type: ProjectSchema.question, fields: {'build-state': 'building', 'estimate': 5, 'milestone': 'M1'});
-    c = project.createArtifact(title: 'Gamma', tags: ['combat'], fields: {'estimate': 8, 'milestone': 'M2'});
-    project.createArtifact(title: 'Delta', fields: {'build-state': 'done'});
+    c = project.createArtifact(title: 'Gamma', type: ProjectSchema.idea, tags: ['combat'], fields: {'estimate': 8, 'milestone': 'M2'});
+    project.createArtifact(title: 'Delta', type: ProjectSchema.idea, fields: {'build-state': 'done'});
     kanban = project.createArtifact(title: 'Plan', kind: ArtifactKind.kanban);
     for (final x in [a, b, c]) {
       project.placeOnKanban(kanban.id, x.id);
@@ -107,8 +107,8 @@ void main() {
     project.saveKanbanView(kanban.id, view);
     v = project.resolveView(kanban.id, view: 'All');
     expect(board(v)['No build state'], ['Gamma']);
-    expect(v.lanes.map((l) => l.title), ['Question', 'No type']);
-    expect(v.groups.first.lanes.map((l) => titles(l.cards)), [['Alpha'], <String>[]]);
+    expect(v.lanes.map((l) => l.title), ['Idea', 'Question']);
+    expect(v.groups.first.lanes.map((l) => titles(l.cards)), [<String>[], ['Alpha']]);
 
     view.sort.clear();
     view.sort.add(const KanbanSort('estimate', descending: true));

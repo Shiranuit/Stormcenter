@@ -1146,7 +1146,7 @@ void main() {
     project.defineField(
       const FieldDef(key: 'area', kind: FieldKind.choices, options: [FieldOption('combat', color: '#d9534f'), FieldOption('lore')]),
     );
-    project.setFields(a.id, values: {'area': ['lore']});
+    project.setFields(a.id, type: 'idea', values: {'area': ['lore']});
     expect(topicOf(project, project.require(a.id)), isNull, reason: 'no colour');
     project.setFields(a.id, values: {'area': ['lore', 'combat']});
     expect(topicOf(project, project.require(a.id))?.$1, 'area:combat');

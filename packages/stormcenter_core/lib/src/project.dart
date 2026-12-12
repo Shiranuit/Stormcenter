@@ -44,7 +44,7 @@ class ChangeSet {
   /// Whether the tag colours ([Project.tagsFile]) changed.
   bool tags = false;
 
-  /// Whether the types and fields ([Project.fieldsFile]) changed.
+  /// Whether the types and fields (the templates) changed.
   bool schema = false;
 
   /// Whether a template ([Project.templatesDir]) changed.
@@ -380,146 +380,37 @@ class Project {
 
   ChangeSet refresh() {
     problems.clear();
+    final templates = _refreshTemplates();
     return ChangeSet()
       ..artifacts.addAll(_items.refresh(problems))
       ..relations.addAll(_relations.refresh(problems))
       ..threads.addAll(_threads.refresh(problems))
       ..tags = _refreshTags()
-      ..schema = _refreshSchema()
-      ..templates = _refreshTemplates();
+      ..templates = templates
+      ..schema = templates;
   }
-
-  // ---------------------------------------------------------------- schema
-
-  /// Types, statuses and fields (see [ProjectSchema]): `{"version": 1, "types":
-  /// {...}, "fields": {...}}`. Without it, the built-in types and no fields.
-  static const fieldsFile = 'fields.json';
-
-  ProjectSchema _schema = ProjectSchema.fromJson(null);
-  DateTime? _schemaStamp;
-
-  ProjectSchema get schema => _schema;
-
-  bool _refreshSchema() {
-    final file = File(p.join(root, fieldsFile));
-    final stamp = file.existsSync() ? file.lastModifiedSync() : null;
-    if (stamp == _schemaStamp) return false;
-    _schemaStamp = stamp;
-    var next = ProjectSchema.fromJson(null);
-    if (stamp != null) {
-      try {
-        next = ProjectSchema.fromJson((jsonDecode(file.readAsStringSync()) as Map).cast());
-      } catch (e) {
-        problems.add(Problem(file.path, 'Unreadable types and fields: $e'));
-      }
-    }
-    _schema = next;
-    return true;
-  }
-
-  void _saveSchema(ProjectSchema schema) {
-    _journalled(p.join(root, fieldsFile), _prettyJson.convert(schema.toJson()));
-    _schema = ProjectSchema.fromJson((jsonDecode(_prettyJson.convert(schema.toJson())) as Map).cast());
-    _schemaStamp = File(p.join(root, fieldsFile)).lastModifiedSync();
-  }
-
-  static final _key = RegExp(r'^[a-z][a-z0-9-]*$');
-
-  /// Adds or replaces type [type]. A built-in type replaced is changed for
-  /// this project; documents keep their status, even one the type no
-  /// longer has.
-  void defineType(TypeDef type) {
-    if (!_key.hasMatch(type.key)) throw ProjectException('A type key is lowercase words joined by -, like "lore-page"');
-    final values = {for (final s in type.statuses) s.value};
-    if (values.length != type.statuses.length) throw ProjectException('Two statuses of ${type.key} share a value');
-    if (type.initial != null && !values.contains(type.initial)) {
-      throw ProjectException('Initial status "${type.initial}" is not one of ${values.join(', ')}');
-    }
-    for (final t in type.transitions ?? const <Transition>[]) {
-      final unknown = [t.to, ...t.from].where((v) => !values.contains(v));
-      if (unknown.isNotEmpty) throw ProjectException('Transition "${t.label}" names unknown statuses: ${unknown.join(', ')}');
-    }
-    _saveSchema(ProjectSchema(types: {..._schema.types, type.key: type}, fields: _schema.fields));
-  }
-
-  /// Removes type [key] (a built-in one goes back to its default). Its
-  /// documents keep it, shown as an unknown type.
-  void removeType(String key) {
-    final types = {..._schema.types}..remove(key);
-    if (ProjectSchema.builtInTypes[key] case final t?) types[key] = t;
-    _saveSchema(ProjectSchema(types: types, fields: _schema.fields));
-  }
-
-  /// Adds or replaces field [field].
-  void defineField(FieldDef field) {
-    if (!_key.hasMatch(field.key) || ProjectSchema.reserved.contains(field.key)) {
-      throw ProjectException('"${field.key}" can\'t be a field: use lowercase words joined by -, not ${ProjectSchema.reserved.join(', ')}');
-    }
-    if (field.isChoice && field.options.isEmpty && !field.open) {
-      throw ProjectException('A choice field needs options, or to be open to new values');
-    }
-    final unknown = field.types.where((t) => !_schema.types.containsKey(t));
-    if (unknown.isNotEmpty) throw ProjectException('Unknown types: ${unknown.join(', ')}');
-    if (field.transitions case final moves?) {
-      if (field.kind != FieldKind.choice) throw ProjectException('Only a choice field (one value) has moves between its values');
-      final values = {for (final o in field.options) o.value};
-      for (final m in moves) {
-        final strays = [m.to, ...m.from].where((v) => !values.contains(v));
-        if (strays.isNotEmpty) {
-          throw ProjectException('${field.name} has no option ${strays.map((v) => '"$v"').join(', ')}: ${values.join(', ')}');
-        }
-      }
-    }
-    if ((field.min != null || field.max != null || field.whole) && field.kind != FieldKind.number) {
-      throw ProjectException('Only a number field has a range or whole numbers');
-    }
-    if (field.min != null && field.max != null && field.min! > field.max!) {
-      throw ProjectException('${field.name}: the lowest value (${field.min}) is above the highest (${field.max})');
-    }
-    // Statuses it is needed in: those of the types it applies to.
-    final statuses = {
-      for (final t in _schema.types.values)
-        if (field.appliesTo(t.key)) ...t.statuses.map((x) => x.value),
-    };
-    final strays = field.requiredIn.where((v) => !statuses.contains(v));
-    if (strays.isNotEmpty) {
-      throw ProjectException('${field.name} is needed in no status ${strays.map((v) => '"$v"').join(', ')}: ${statuses.join(', ')}');
-    }
-    _saveSchema(ProjectSchema(types: _schema.types, fields: {..._schema.fields, field.key: field}));
-  }
-
-  /// Throws when a document of [type] in [status], with [values], lacks a
-  /// field that status needs ([FieldDef.requiredIn]). Only fields in
-  /// [only] are looked at when given (those just cleared).
-  void _checkNeeded(String? type, String? status, Map<String, Object?> values, {Iterable<String>? only}) {
-    if (type == null || status == null) return;
-    bool empty(Object? v) => v == null || (v is String && v.trim().isEmpty) || (v is List && v.isEmpty);
-    for (final f in _schema.fields.values) {
-      if (only != null && !only.contains(f.key)) continue;
-      if (!f.appliesTo(type) || !f.requiredIn.contains(status) || !empty(values[f.key])) continue;
-      final def = _schema.type(type);
-      throw ProjectException(
-        '${f.name} needs a value for ${def?.name.toLowerCase() ?? type} to be ${def?.status(status)?.name.toLowerCase() ?? status}',
-      );
-    }
-  }
-
-  /// Removes field [key]; documents keep their values, unshown.
-  void removeField(String key) =>
-      _saveSchema(ProjectSchema(types: _schema.types, fields: {..._schema.fields}..remove(key)));
 
   // ------------------------------------------------------------- templates
 
-  /// Templates for new documents, one `<key>.md` each (see [DocTemplate]).
+  /// Templates: the kinds of document, one `<key>.md` each (see
+  /// [DocTemplate]). A document's `type` names its template.
   static const templatesDir = 'templates';
 
+  /// Where an older project kept its types and fields; it is converted to
+  /// templates when the project is opened (see [_convertToTemplates]).
+  static const fieldsFile = 'fields.json';
+
+  ProjectSchema _schema = const ProjectSchema();
   Map<String, DocTemplate> _templates = {};
   String _templatesStamp = '';
+
+  /// The templates as types and fields (see [ProjectSchema]).
+  ProjectSchema get schema => _schema;
 
   /// The templates, by name.
   List<DocTemplate> get templates => _templates.values.toList()..sort((a, b) => a.title.compareTo(b.title));
 
-  DocTemplate? template(String key) => _templates[key];
+  DocTemplate? template(String? key) => key == null ? null : _templates[key];
 
   DocTemplate requireTemplate(String key) =>
       _templates[key] ??
@@ -527,11 +418,20 @@ class Project {
         'No template "$key"${_templates.isEmpty ? '' : '. Templates: ${_templates.keys.join(', ')}'}',
       ));
 
-  /// The template new documents of [type] get when none is named.
-  DocTemplate? defaultTemplate(String? type) =>
-      type == null ? null : _templates.values.where((t) => t.isDefault && t.type == type).firstOrNull;
-
   bool _refreshTemplates() {
+    final dir = Directory(p.join(root, templatesDir));
+    var changed = _readTemplates();
+    // An older project: types and fields in fields.json, templates of a
+    // type. A project without templates at all gets the built-in ones.
+    if (File(p.join(root, fieldsFile)).existsSync() || !dir.existsSync() || _templates.values.any((t) => t.legacy != null)) {
+      _convertToTemplates();
+      _readTemplates();
+      changed = true;
+    }
+    return changed;
+  }
+
+  bool _readTemplates() {
     final dir = Directory(p.join(root, templatesDir));
     final files = dir.existsSync()
         ? (dir.listSync().whereType<File>().where((f) => f.path.endsWith('.md') && !p.basename(f.path).contains('.tmp-')).toList()
@@ -550,7 +450,121 @@ class Project {
       }
     }
     _templates = next;
+    _schema = ProjectSchema.fromTemplates(next.values.where((t) => t.legacy == null));
     return true;
+  }
+
+  /// Rewrites an older project's types, fields and templates as templates,
+  /// keeping the old files in `.stormcenter/before-templates-<time>/`:
+  /// - each type becomes the template of its key, with the fields that
+  ///   applied to it; its statuses are its status field, its moves a rule,
+  ///   as are each field's moves, range and the statuses that needed it;
+  ///   a template of the same key as its type adds its text, tags, values;
+  /// - each other template becomes a template of its own, a copy of its
+  ///   type's statuses and fields with its own text, tags and values.
+  /// Documents keep their type (now their template), status and values.
+  void _convertToTemplates() {
+    final file = File(p.join(root, fieldsFile));
+    var old = ProjectSchema.fromJson(null);
+    if (file.existsSync()) {
+      try {
+        old = ProjectSchema.fromJson((jsonDecode(file.readAsStringSync()) as Map).cast());
+      } catch (e) {
+        problems.add(Problem(file.path, 'Unreadable types and fields, left as they were: $e'));
+        return;
+      }
+    }
+    final legacy = {for (final t in _templates.values) if (t.legacy != null) t.key: t};
+    final kept = {for (final t in _templates.values) if (t.legacy == null) t.key: t};
+
+    FieldDef bare(FieldDef f) => FieldDef(
+      key: f.key,
+      kind: f.kind,
+      label: f.label,
+      description: f.description,
+      options: f.options,
+      open: f.open,
+      onCards: f.onCards,
+    );
+    List<FieldRule> rulesOf(FieldDef f, TypeDef? type) => [
+      if (f.transitions != null) FieldRule(kind: RuleKind.moves, field: f.key, moves: f.transitions!),
+      if (f.min != null || f.max != null || f.whole) FieldRule(kind: RuleKind.range, field: f.key, min: f.min, max: f.max, whole: f.whole),
+      if (type != null && f.requiredIn.any((s) => type.status(s) != null))
+        FieldRule(kind: RuleKind.needed, field: f.key, when: [for (final s in f.requiredIn) if (type.status(s) != null) s]),
+    ];
+    final out = <String, DocTemplate>{};
+    final merged = <String>{};
+    for (final type in old.types.values) {
+      if (kept.containsKey(type.key)) continue;
+      final fields = [for (final f in old.fields.values) if (f.appliesTo(type.key)) f];
+      final same = legacy[type.key];
+      final ownText = same != null && (same.legacy!.type == type.key || same.legacy!.type == null);
+      if (ownText) merged.add(type.key);
+      final description = [
+        ?type.description,
+        if (ownText && same.description != null && same.description != type.description) same.description!,
+      ].join(' ');
+      out[type.key] = DocTemplate.ofType(
+        type,
+        name: ownText ? same.name ?? type.label : null,
+        description: description.isEmpty ? null : description,
+        fields: [for (final f in fields) bare(f)],
+        rules: [for (final f in fields) ...rulesOf(f, type)],
+        values: ownText ? {if (same.legacy!.status != null) DocTemplate.status: same.legacy!.status, ...same.legacy!.values} : const {},
+        tags: ownText ? same.tags : const [],
+        body: ownText ? same.body : '',
+      );
+    }
+    for (final t in legacy.values) {
+      if (merged.contains(t.key)) continue;
+      var key = t.key;
+      for (var i = 2; out.containsKey(key) || kept.containsKey(key); i++) {
+        key = '${t.key}-$i';
+      }
+      final type = old.type(t.legacy!.type);
+      final fields = [for (final f in old.fields.values) if (type == null ? f.types.isEmpty : f.appliesTo(type.key)) f];
+      final values = {if (t.legacy!.status != null) DocTemplate.status: t.legacy!.status, ...t.legacy!.values};
+      out[key] = type == null
+          ? DocTemplate(
+              key: key,
+              name: t.name ?? t.title,
+              description: t.description,
+              fields: [for (final f in fields) bare(f)],
+              rules: [for (final f in fields) ...rulesOf(f, null)],
+              values: values,
+              tags: t.tags,
+              body: t.body,
+            )
+          : DocTemplate.ofType(
+              type,
+              key: key,
+              name: t.name ?? t.title,
+              description: t.description,
+              fields: [for (final f in fields) bare(f)],
+              rules: [for (final f in fields) ...rulesOf(f, type)],
+              values: values,
+              tags: t.tags,
+              body: t.body,
+            );
+    }
+    // The old files, kept aside, then the new ones.
+    final dir = Directory(p.join(root, templatesDir));
+    final backup = p.join(root, stateDir, 'before-templates-${DateTime.now().toUtc().toIso8601String().replaceAll(RegExp(r'[:.]'), '-')}');
+    if (file.existsSync() || legacy.isNotEmpty) {
+      Directory(p.join(backup, templatesDir)).createSync(recursive: true);
+      if (file.existsSync()) _atomicWrite(p.join(backup, fieldsFile), file.readAsStringSync());
+      for (final k in legacy.keys) {
+        _atomicWrite(p.join(backup, templatesDir, '$k.md'), File(_templatePath(k)).readAsStringSync());
+      }
+    }
+    dir.createSync(recursive: true);
+    for (final k in legacy.keys) {
+      if (!out.containsKey(k)) File(_templatePath(k)).deleteSync();
+    }
+    for (final t in out.values) {
+      _atomicWrite(_templatePath(t.key), t.serialize());
+    }
+    if (file.existsSync()) file.deleteSync();
   }
 
   String _templatePath(String key) => p.join(root, templatesDir, '$key.md');
@@ -560,74 +574,237 @@ class Project {
     _journalled(_templatePath(t.key), t.serialize());
     _templates[t.key] = t;
     _templatesStamp = '';
+    _schema = ProjectSchema.fromTemplates(_templates.values.where((t) => t.legacy == null));
   }
 
-  /// Adds or replaces template [t], checked against the schema. Made the
-  /// default for its type, it takes over from the previous default.
+  static final _key = RegExp(r'^[a-z][a-z0-9-]*$');
+
+  /// Adds or replaces template [t], checking it whole:
+  /// - each field: a key of lowercase words, not one the frontmatter uses
+  ///   itself (but `status`, a choice); a list needs values or to accept
+  ///   others; the same kind as the field of that key in other templates
+  ///   (the same key is one field across them);
+  /// - each rule: on a field it has, of a kind that suits it (moves on a
+  ///   choice, between its values; a range on a number; a needed field in
+  ///   statuses it has); one of a kind per field, the last kept;
+  /// - its values (where documents start): each suits its field and rules.
+  /// Documents keep their values, even those it no longer has a field for.
   DocTemplate defineTemplate(DocTemplate t) {
     if (!_key.hasMatch(t.key)) throw ProjectException('"${t.key}" can\'t name a template: use lowercase words joined by -');
-    final def = _schema.type(t.type);
-    if (t.type != null && def == null) throw ProjectException('There is no type "${t.type}". Types: ${_schema.types.keys.join(', ')}');
-    if (t.status != null && def?.status(t.status) == null) {
-      throw ProjectException(def == null ? 'A status needs a type' : '${def.name} has no status "${t.status}"');
-    }
-    if (t.isDefault && t.type == null) throw ProjectException('Only a template with a type can be its type\'s default');
-    for (final e in t.fields.entries) {
-      if (_schema.check(e.key, e.value, t.type, exists: (x) => artifact(x) != null) case final why?) {
-        throw ProjectException(why);
+    final seen = <String>{};
+    for (final f in t.fields) {
+      if (!seen.add(f.key)) throw ProjectException('${t.title} has two fields "${f.key}"');
+      if (f.key == DocTemplate.status) {
+        if (f.kind != FieldKind.choice) throw ProjectException('The status is a choice of one value');
+        if (f.options.isEmpty) throw ProjectException('The status needs values: where a document can stand');
+      } else if (!_key.hasMatch(f.key) || ProjectSchema.reserved.contains(f.key)) {
+        throw ProjectException('"${f.key}" can\'t be a field: use lowercase words joined by -, not ${ProjectSchema.reserved.where((r) => r != 'status').join(', ')}');
       }
+      if (f.isChoice && f.options.isEmpty && !f.open) {
+        throw ProjectException('${f.name} needs values, or to accept others');
+      }
+      if ({for (final o in f.options) o.value}.length != f.options.length) throw ProjectException('Two values of ${f.name} are the same');
+      final other = _schema.fields[f.key];
+      if (other != null && other.kind != f.kind && other.types.any((k) => k != t.key)) {
+        throw ProjectException(
+          '"${f.key}" is a ${other.kind.name} field in ${other.types.where((k) => k != t.key).join(', ')}: the same key is the same field in every template, so it is a ${other.kind.name} here too (or give it another key)',
+        );
+      }
+    }
+    final rules = <String, FieldRule>{};
+    for (final r in t.rules) {
+      final f = t.field(r.field);
+      if (f == null) throw ProjectException('A rule names field "${r.field}", which ${t.title} doesn\'t have');
+      switch (r.kind) {
+        case RuleKind.moves:
+          if (f.kind != FieldKind.choice) throw ProjectException('Only a choice of one value (like the status) has moves between its values');
+          for (final m in r.moves) {
+            final strays = [m.to, ...m.from].where((v) => f.option(v) == null);
+            if (strays.isNotEmpty) {
+              throw ProjectException('${f.name} has no value ${strays.map((v) => '"$v"').join(', ')}: ${f.options.map((o) => o.value).join(', ')}');
+            }
+          }
+        case RuleKind.range:
+          if (f.kind != FieldKind.number) throw ProjectException('Only a number field has a range');
+          if (r.min != null && r.max != null && r.min! > r.max!) {
+            throw ProjectException('${f.name}: the lowest value (${r.min}) is above the highest (${r.max})');
+          }
+        case RuleKind.needed:
+          final status = t.statusField;
+          if (status == null) throw ProjectException('${t.title} has no status, so no status a field is needed in');
+          final strays = r.when.where((v) => status.option(v) == null);
+          if (strays.isNotEmpty) {
+            throw ProjectException('${t.title} has no status ${strays.map((v) => '"$v"').join(', ')}: ${status.options.map((o) => o.value).join(', ')}');
+          }
+      }
+      rules['${r.kind.name} ${r.field}'] = r;
     }
     final clean = DocTemplate(
       key: t.key,
       name: t.name?.trim().isEmpty ?? true ? null : t.name!.trim(),
       description: t.description?.trim().isEmpty ?? true ? null : t.description!.trim(),
-      type: t.type,
-      status: t.status,
+      icon: t.icon,
+      color: t.color,
+      fields: t.fields,
+      values: {
+        for (final e in t.values.entries)
+          if (e.value != null) e.key: e.value,
+      },
+      rules: rules.values.toList(),
       tags: [
         for (final tag in t.tags.map(normalizeTag).toSet())
           if (tag.isNotEmpty) tag,
       ],
-      fields: {
-        for (final e in t.fields.entries)
-          if (e.value != null) e.key: e.value,
-      },
       body: t.body.isEmpty || t.body.endsWith('\n') ? t.body : '${t.body}\n',
-      isDefault: t.isDefault,
     );
-    if (clean.isDefault) {
-      for (final other in _templates.values.where((o) => o.key != t.key && o.isDefault && o.type == t.type).toList()) {
-        _writeTemplate(other.copyWith(isDefault: false));
+    final own = ProjectSchema.fromTemplates([clean]);
+    for (final e in clean.values.entries) {
+      if (e.key == DocTemplate.status) {
+        if (clean.statusField?.option('${e.value}') == null) {
+          throw ProjectException('${clean.title} starts in status "${e.value}", which it doesn\'t have');
+        }
+        continue;
+      }
+      if (own.check(e.key, e.value, clean.key, exists: (x) => artifact(x) != null) case final why?) {
+        throw ProjectException(why);
       }
     }
     _writeTemplate(clean);
     return clean;
   }
 
-  /// Gives template [key] the key [to] (its file name, how tools name it),
-  /// keeping everything else.
+  /// Gives template [type]'s key its name, icon, colour and statuses (its
+  /// status field, created with the template if need be), where documents
+  /// start and the moves between statuses (a rule; none: any move).
+  /// Statuses gone leave the rules that named them.
+  void defineType(TypeDef type) {
+    if (!_key.hasMatch(type.key)) throw ProjectException('A template key is lowercase words joined by -, like "lore-page"');
+    final values = {for (final s in type.statuses) s.value};
+    if (values.length != type.statuses.length) throw ProjectException('Two statuses of ${type.key} share a value');
+    if (type.initial != null && !values.contains(type.initial)) {
+      throw ProjectException('Initial status "${type.initial}" is not one of ${values.join(', ')}');
+    }
+    for (final t in type.transitions ?? const <Transition>[]) {
+      final unknown = [t.to, ...t.from].where((v) => !values.contains(v));
+      if (unknown.isNotEmpty) throw ProjectException('Transition "${t.label}" names unknown statuses: ${unknown.join(', ')}');
+    }
+    final was = _templates[type.key] ?? DocTemplate(key: type.key);
+    const status = DocTemplate.status;
+    final field = type.statuses.isEmpty
+        ? null
+        : (was.statusField ?? const FieldDef(key: status, kind: FieldKind.choice, label: 'Status')).copyWith(options: type.statuses);
+    defineTemplate(
+      DocTemplate(
+        key: type.key,
+        name: type.label ?? was.name,
+        description: type.description ?? was.description,
+        icon: type.icon ?? was.icon,
+        color: type.color ?? was.color,
+        fields: [?field, for (final f in was.fields) if (f.key != status) f],
+        values: {
+          for (final e in was.values.entries) if (e.key != status) e.key: e.value,
+          if (type.initial != null) status: type.initial,
+        },
+        rules: [
+          for (final r in was.rules)
+            if (r.kind == RuleKind.needed)
+              if (field != null && r.when.any(values.contains)) r.copyWith(when: [for (final s in r.when) if (values.contains(s)) s]) else ...[]
+            else if (r.field != status)
+              r,
+          if (field != null && type.transitions != null) FieldRule(kind: RuleKind.moves, field: status, moves: type.transitions!),
+        ],
+        tags: was.tags,
+        body: was.body,
+      ),
+    );
+  }
+
+  /// Puts field [field] in the templates of [FieldDef.types] (every
+  /// template when empty), its moves, range and the statuses it is needed
+  /// in as their rules, and takes it out of the others. One step.
+  void defineField(FieldDef field) {
+    if (!_key.hasMatch(field.key) || ProjectSchema.reserved.contains(field.key)) {
+      throw ProjectException('"${field.key}" can\'t be a field: use lowercase words joined by -, not ${ProjectSchema.reserved.join(', ')}');
+    }
+    final unknown = field.types.where((t) => !_templates.containsKey(t));
+    if (unknown.isNotEmpty) throw ProjectException('Unknown templates: ${unknown.join(', ')}');
+    final targets = field.types.isEmpty ? _templates.keys.toList() : field.types;
+    final statuses = {for (final k in targets) ...?_templates[k]!.statusField?.options.map((o) => o.value)};
+    final strays = field.requiredIn.where((v) => !statuses.contains(v));
+    if (strays.isNotEmpty) {
+      throw ProjectException('${field.name} is needed in no status ${strays.map((v) => '"$v"').join(', ')}: ${statuses.join(', ')}');
+    }
+    final bare = FieldDef(
+      key: field.key,
+      kind: field.kind,
+      label: field.label,
+      description: field.description,
+      options: field.options,
+      open: field.open,
+      onCards: field.onCards,
+    );
+    transaction('Define field ${field.name}', () {
+      for (final t in _templates.values.toList()) {
+        final has = t.field(field.key) != null;
+        if (!targets.contains(t.key)) {
+          if (has) _withoutField(t, field.key);
+          continue;
+        }
+        final when = [for (final s in field.requiredIn) if (t.statusField?.option(s) != null) s];
+        defineTemplate(
+          t.copyWith(
+            fields: has ? [for (final f in t.fields) f.key == field.key ? bare : f] : [...t.fields, bare],
+            rules: [
+              for (final r in t.rules) if (r.field != field.key) r,
+              if (field.transitions != null) FieldRule(kind: RuleKind.moves, field: field.key, moves: field.transitions!),
+              if (field.min != null || field.max != null || field.whole)
+                FieldRule(kind: RuleKind.range, field: field.key, min: field.min, max: field.max, whole: field.whole),
+              if (when.isNotEmpty) FieldRule(kind: RuleKind.needed, field: field.key, when: when),
+            ],
+          ),
+        );
+      }
+    });
+  }
+
+  /// Takes field [key] out of every template, with its rules and values.
+  /// Documents keep their values, unshown.
+  void removeField(String key) => transaction('Remove field $key', () {
+    for (final t in _templates.values.toList()) {
+      if (t.field(key) != null) _withoutField(t, key);
+    }
+  });
+
+  void _withoutField(DocTemplate t, String key) => defineTemplate(
+    t.copyWith(
+      fields: [for (final f in t.fields) if (f.key != key) f],
+      rules: [
+        for (final r in t.rules)
+          if (r.field != key && !(key == DocTemplate.status && r.kind == RuleKind.needed)) r,
+      ],
+      values: {for (final e in t.values.entries) if (e.key != key) e.key: e.value},
+    ),
+  );
+
+  /// Gives template [key] the key [to], its documents with it: their
+  /// `type` names it.
   DocTemplate renameTemplate(String key, String to) {
     final t = requireTemplate(key);
     if (to == key) return t;
     if (_templates.containsKey(to)) throw ProjectException('There is already a template "$to"');
-    final moved = defineTemplate(DocTemplate(
-      key: to,
-      name: t.name,
-      description: t.description,
-      type: t.type,
-      status: t.status,
-      tags: t.tags,
-      fields: t.fields,
-      body: t.body,
-      isDefault: t.isDefault,
-    ));
+    final moved = defineTemplate(t.copyWith(key: to));
     removeTemplate(key);
+    for (final a in artifacts.where((a) => a.type == key).toList()) {
+      a.type = to;
+      _saveArtifact(a);
+    }
     return moved;
   }
 
   /// A key for a new template named [name], not yet taken.
   String freshTemplateKey(String name) {
     var base = name.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), '-').replaceAll(RegExp(r'^-+|-+$'), '');
-    if (base.isEmpty) base = 'template';
+    if (base.isEmpty || !_key.hasMatch(base)) base = 'template';
     var key = base;
     for (var i = 2; _templates.containsKey(key); i++) {
       key = '$base-$i';
@@ -635,6 +812,8 @@ class Project {
     return key;
   }
 
+  /// Removes template [key]. Its documents keep their type, status and
+  /// values, shown as of an unknown template.
   void removeTemplate(String key) {
     requireTemplate(key);
     final path = _templatePath(key);
@@ -642,28 +821,44 @@ class Project {
     File(path).deleteSync();
     _templates.remove(key);
     _templatesStamp = '';
+    _schema = ProjectSchema.fromTemplates(_templates.values.where((t) => t.legacy == null));
   }
 
-  /// Brings document [id] in line with template [key]: the template's
-  /// type when it has none, its tags, the field values it leaves unset,
-  /// and the template's sections it lacks, appended with the template's
-  /// text under them. Returns what was added, as words; nothing added
-  /// leaves it untouched.
+  /// Throws when a document of [type] in [status], with [values], lacks a
+  /// field that status needs (a [RuleKind.needed] rule). Only fields in
+  /// [only] are looked at when given (those just cleared).
+  void _checkNeeded(String? type, String? status, Map<String, Object?> values, {Iterable<String>? only}) {
+    if (type == null || status == null) return;
+    bool empty(Object? v) => v == null || (v is String && v.trim().isEmpty) || (v is List && v.isEmpty);
+    for (final f in _schema.fieldsFor(type)) {
+      if (only != null && !only.contains(f.key)) continue;
+      if (!f.requiredIn.contains(status) || !empty(values[f.key])) continue;
+      final def = _schema.type(type);
+      throw ProjectException(
+        '${f.name} needs a value for ${def?.name.toLowerCase() ?? type} to be ${def?.status(status)?.name.toLowerCase() ?? status}',
+      );
+    }
+  }
+
+  /// Brings document [id] in line with its template, or with template
+  /// [key] when it has none (it then becomes one of it): the template's
+  /// tags, the values it leaves unset, and the template's sections it
+  /// lacks, appended with the template's text under them. Returns what was
+  /// added, as words; nothing added leaves it untouched.
   ({Artifact artifact, List<String> added}) applyTemplate(String id, String key) {
     final a = require(id);
     final t = requireTemplate(key);
     if (a.kind != ArtifactKind.document) throw ProjectException('Templates are for documents');
-    if (t.type != null && a.type != null && a.type != t.type) {
-      throw ProjectException('"${a.title}" is a ${a.type}; ${t.title} is a template for ${t.type}');
+    if (a.type != null && a.type != t.key) {
+      throw ProjectException('"${a.title}" is a ${a.type}, not a ${t.key}: change its type to make it one');
     }
-    final type = a.type ?? t.type;
     final values = {
-      for (final e in t.fields.entries)
-        if (!a.fields.containsKey(e.key)) e.key: e.value,
+      for (final e in t.values.entries)
+        if (e.key != DocTemplate.status && !a.fields.containsKey(e.key)) e.key: e.value,
     };
     // Everything is checked before anything is written.
     for (final e in values.entries) {
-      if (_schema.check(e.key, e.value, type, exists: (x) => artifact(x) != null) case final why?) {
+      if (_schema.check(e.key, e.value, t.key, exists: (x) => artifact(x) != null) case final why?) {
         throw ProjectException(why);
       }
     }
@@ -671,13 +866,16 @@ class Project {
     final have = {for (final s in templateSections(a.body)) s.heading.toLowerCase()};
     final missing = [for (final s in templateSections(t.body)) if (!have.contains(s.heading.toLowerCase())) s];
     final added = [
-      if (a.type == null && t.type != null) 'type ${t.type}',
+      if (a.type == null) 'type ${t.key}',
       for (final tag in tags) '#$tag',
       for (final k in values.keys) 'field ${_schema.fields[k]?.name ?? k}',
       for (final s in missing) 'section "${s.heading}"',
     ];
     if (added.isEmpty) return (artifact: a, added: const []);
-    if (a.type == null && t.type != null) setFields(id, type: t.type, status: t.status);
+    if (a.type == null) {
+      final start = t.values[DocTemplate.status];
+      setFields(id, type: t.key, status: start is String ? start : null);
+    }
     if (values.isNotEmpty) setFields(id, values: values);
     if (tags.isNotEmpty || missing.isNotEmpty) {
       final body = a.body.trimRight();
@@ -753,7 +951,7 @@ class Project {
       }
       // A field with moves changes value by them, as a status does (a first
       // value, or none, is always allowed).
-      final field = s.fields[e.key];
+      final field = s.fieldOf(newType, e.key);
       final was = a.fields[e.key];
       if (field?.transitions == null || was == null || e.value == null || '$was' == '${e.value}') continue;
       final to = '${e.value}';
@@ -1996,26 +2194,29 @@ class Project {
       if (url == null) throw ProjectException('A web page needs an address (http or https)');
       if (title.trim().isEmpty) title = Uri.parse(url).host;
     }
-    // A template fills in what isn't given; a document of a type that has
-    // a default template gets it unless one is named, or [blank] asks for
-    // none.
-    final t = template != null
-        ? requireTemplate(template)
-        : (kind == ArtifactKind.document && !blank ? defaultTemplate(type) : null);
+    // Its template (its type) fills in what isn't given, unless [blank]
+    // asks for none: tags, values, where it starts, its text.
+    if (template != null) {
+      if (type != null && type != template) throw ProjectException('A document of template $template is a $template, not a $type');
+      requireTemplate(template);
+      type = template;
+    }
+    final t = kind == ArtifactKind.document && !blank ? this.template(type) : null;
+    if (type != null && kind != ArtifactKind.document) throw ProjectException('Only documents have a template');
     if (t != null) {
-      if (kind != ArtifactKind.document) throw ProjectException('Templates are for documents');
-      if (type != null && t.type != null && type != t.type) {
-        throw ProjectException('${t.title} is a template for ${t.type}, not $type');
-      }
-      status ??= t.status;
-      type ??= t.type;
+      final start = t.values[DocTemplate.status];
+      status ??= start is String ? start : null;
       tags = [...t.tags, ...?tags?.where((x) => !t.tags.contains(x))];
-      fields = {...t.fields, ...fields};
+      fields = {
+        for (final e in t.values.entries)
+          if (e.key != DocTemplate.status) e.key: e.value,
+        ...fields,
+      };
       if (body.trim().isEmpty) body = t.body;
     }
     // What it is and where it stands, checked before anything is written.
     final def = _schema.type(type);
-    if (type != null && def == null) throw ProjectException('There is no type "$type". Types: ${_schema.types.keys.join(', ')}');
+    if (type != null && def == null) throw ProjectException('There is no template "$type". Templates: ${_schema.types.keys.join(', ')}');
     if (type == null && status != null) throw ProjectException('A status needs a type');
     if (status != null && def!.status(status) == null) {
       throw ProjectException('${def.name} has no status "$status": ${def.statuses.map((x) => x.value).join(', ')}');
@@ -2942,8 +3143,8 @@ class Project {
   }) {
     if (about != null) _checkEndpoint(about);
     final text = details.trim();
-    // A document like any other: the question type's default template (or
-    // [template]) fills in what isn't given.
+    // A document like any other: the question template fills in what
+    // isn't given.
     final q = createArtifact(
       title: question,
       parent: parent,

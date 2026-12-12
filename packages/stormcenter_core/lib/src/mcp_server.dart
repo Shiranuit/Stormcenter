@@ -29,7 +29,7 @@ How the project works:
 1. The project is a graph of ideas. An idea already present is extended or linked to, never written twice: a duplicate splits its relations, questions and comments.
 2. One idea per document, with a specific title. Folders are only storage by topic; documents never contain documents.
 3. Documents connect through typed relations (expands, depends-on, contradicts, alternative-to, example-of, related) and inline [[id|label]] links.
-4. A document has a type (idea, question, or one the project defines) and a status from its type: a question is open, leaning or answered; an idea is a proposal, favoured, decided, parked or dropped. Statuses change by the type's transitions (set_fields); fields hold the rest (priority, milestone...): list_fields. Templates (list_templates) are the skeletons documents start from.
+4. A document's type names its template (list_templates): the kind of document it is, with its fields, the status among them, and rules on them. A question is open, leaning or answered; an idea is a proposal, favoured, decided, parked or dropped. Statuses change by the template's moves (set_fields); other fields hold the rest (priority, milestone...).
 5. A question is its own document, made with create_artifact and about set to the document (and block) it came from: that links it, files it beside it and lists it there.
 6. A question's answer is written in the question's own document under ## Answer (edit_body), then set_fields moves it to answered; a link of type shapes joins it to the decision or idea the answer shaped.
 7. Tags are free labels; anything with a fixed set of values belongs in a field. delete_artifact moves to the project's trash; status dropped keeps a rejected idea visible instead.
@@ -337,11 +337,9 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
             'unless parent says otherwise (parent "Questions" takes the '
             'Questions folder nearest it). Always set about for a question '
             '(see guide questions). A document can '
-            'get a type (its status starts at the type\'s first unless given) '
-            'and field values (see list_fields), and start from a template '
-            '(list_templates): it fills in the type, status, tags, fields and '
-            'body not given. A type\'s default template applies unless '
-            'another is named.',
+            'have a type, the key of a template (list_templates): the '
+            'template fills in its starting status, tags, field values and '
+            'body where they aren\'t given (blank: true leaves them out).',
         inputSchema: Schema.object(
           properties: {
             'title': Schema.string(),
@@ -360,14 +358,15 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
             ),
             'body': Schema.string(description: 'Markdown.'),
             'tags': Schema.list(items: Schema.string()),
-            'type': Schema.string(description: 'idea, question, or a type of the project (list_fields).'),
-            'status': Schema.string(description: 'One of the type\'s statuses; default its first.'),
+            'type': Schema.string(description: 'A template key (list_templates): idea, question...'),
+            'status': Schema.string(description: 'One of its template\'s statuses; default where the template starts.'),
+            'blank': Schema.bool(description: 'A document of a template without its body, tags and starting values.'),
             'fields': Schema.object(description: 'Field values by key, e.g. {"priority": "P1"}.'),
             'about': Schema.string(description: 'A question: the artifact id it is about (type defaults to question).'),
             'about_anchor': Schema.string(description: 'A question: the block anchor within about.'),
             'template': Schema.string(
               description:
-                  'A document: a template key (list_templates). A Kanban: '
+                  'A document: the same as type. A Kanban: '
                   'priority (Now/Next/Later, default), questions '
                   '(Open/Leaning/Answered: the questions in this folder by '
                   'status) or empty.',
@@ -412,19 +411,19 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
         name: 'set_fields',
         description:
             'Sets a document\'s type, status and field values, checked '
-            'against the project\'s schema (list_fields): a status changes '
-            'by its type\'s transitions, through the statuses between in one '
+            'against its template (read_template): a status changes '
+            'by the template\'s moves, through the statuses between in one '
             'go when there is no direct move (proposal to decided through '
             'favoured), each move\'s requirement checked (moving a question to '
             'answered needs its answer written first), and each value must '
-            'suit its field. A new type starts at its first status unless '
+            'suit its field and rules. A new type starts where its template does unless '
             'status is given. A field set to null is removed. ids sets the '
             'same on many documents (the reply says which failed).',
         inputSchema: Schema.object(
           properties: {
             'id': Schema.string(),
             'ids': Schema.list(items: Schema.string(), description: 'Several documents, set alike.'),
-            'type': Schema.string(description: 'A type key; "" makes it a plain document again.'),
+            'type': Schema.string(description: 'A template key; "" makes it a plain document again.'),
             'status': Schema.string(),
             'fields': Schema.object(description: 'Field values by key; null removes one.'),
           },
@@ -434,136 +433,13 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
     ),
     (
       Tool(
-        name: 'list_fields',
-        description:
-            'The project\'s schema: each document type with its statuses (and '
-            'what they mean) and the moves allowed between them, then each '
-            'field with its kind, options and the types it applies to.',
-        inputSchema: Schema.object(properties: {}),
-        annotations: ToolAnnotations(readOnlyHint: true),
-      ),
-      _listFields,
-    ),
-    (
-      Tool(
-        name: 'define_type',
-        description:
-            'Adds or replaces a document type (redefining idea or question '
-            'changes them for this project). statuses are in order, the '
-            'first being where new documents start unless initial says '
-            'otherwise; transitions list the moves allowed (omit them to '
-            'allow any). remove: true removes the type (a built-in one goes '
-            'back to its default).',
-        inputSchema: Schema.object(
-          properties: {
-            'key': Schema.string(description: 'Lowercase words joined by -, e.g. lore-page.'),
-            'label': Schema.string(),
-            'description': Schema.string(),
-            'statuses': Schema.list(
-              items: Schema.object(
-                properties: {
-                  'value': Schema.string(),
-                  'label': Schema.string(),
-                  'description': Schema.string(),
-                  'color': Schema.string(description: 'Like #3a7bd5.'),
-                  'strike': Schema.bool(description: 'Strike the title through (rejected things).'),
-                },
-                required: ['value'],
-              ),
-            ),
-            'initial': Schema.string(),
-            'icon': Schema.string(description: 'Shown in the tree for its documents whose status has no icon of its own; omit to keep it. One of: ${typeIconNames.join(', ')}.'),
-            'color': Schema.string(description: 'Like #3a7bd5; omit to keep it.'),
-            'transitions': Schema.list(
-              items: Schema.object(
-                properties: {
-                  'from': Schema.list(items: Schema.string(), description: 'Statuses it leaves; omit for any.'),
-                  'to': Schema.string(),
-                  'label': Schema.string(description: 'The action, e.g. "Publish".'),
-                  'requires': Schema.string(description: '"answer": the document must hold an ## Answer section or be answered by a linked document.'),
-                },
-                required: ['to', 'label'],
-              ),
-            ),
-            'remove': Schema.bool(),
-          },
-          required: ['key'],
-        ),
-      ),
-      _defineType,
-    ),
-    (
-      Tool(
-        name: 'define_field',
-        description:
-            'Adds or replaces a field documents can carry. kind: text, number, '
-            'date (YYYY-MM-DD), choice (one option), choices (several), '
-            'checkbox or link (an artifact id). Choice fields list their '
-            'options (with colours and meanings), or are open to new values. '
-            'A choice field can have moves between its values, as a type has '
-            'between its statuses (a build stage: not-built -> in-progress -> '
-            'built): set_fields then changes its value by them, through the '
-            'values between in one go; a first value, or none, is always '
-            'allowed. transitions replaces the moves; omitted, the field keeps '
-            'the ones it has; any_move: true drops them. remove: true removes '
-            'the field (documents keep their values, unshown).',
-        inputSchema: Schema.object(
-          properties: {
-            'key': Schema.string(description: 'Lowercase words joined by -, e.g. priority.'),
-            'kind': Schema.string(),
-            'label': Schema.string(),
-            'description': Schema.string(),
-            'options': Schema.list(
-              items: Schema.object(
-                properties: {
-                  'value': Schema.string(),
-                  'label': Schema.string(),
-                  'description': Schema.string(),
-                  'color': Schema.string(),
-                },
-                required: ['value'],
-              ),
-            ),
-            'open': Schema.bool(description: 'Choice fields: accept values beyond the options.'),
-            'types': Schema.list(items: Schema.string(), description: 'The types it applies to; omit for all.'),
-            'on_cards': Schema.bool(description: 'Shown on whiteboard and Kanban cards.'),
-            'transitions': Schema.list(
-              description: 'A choice field: the moves allowed between its values.',
-              items: Schema.object(
-                properties: {
-                  'from': Schema.list(items: Schema.string(), description: 'Values it leaves; omit for any.'),
-                  'to': Schema.string(),
-                  'label': Schema.string(description: 'The action, e.g. "Start building".'),
-                  'requires': Schema.string(description: '"answer": the document must hold an ## Answer section or be answered by a linked document.'),
-                },
-                required: ['to', 'label'],
-              ),
-            ),
-            'any_move': Schema.bool(description: 'Drop the moves: any value can become any other.'),
-            'min': Schema.num(description: 'A number field: the lowest value allowed.'),
-            'max': Schema.num(description: 'A number field: the highest value allowed.'),
-            'whole': Schema.bool(description: 'A number field: whole numbers only.'),
-            'no_range': Schema.bool(description: 'Drop min and max.'),
-            'required_in': Schema.list(
-              items: Schema.string(),
-              description:
-                  'Statuses a document can\'t be in without a value here: it can\'t move into one (nor be made '
-                  'there) with the field empty, nor lose the value there. [] drops the rule.',
-            ),
-            'remove': Schema.bool(),
-          },
-          required: ['key'],
-        ),
-      ),
-      _defineField,
-    ),
-    (
-      Tool(
         name: 'list_templates',
         description:
-            'The templates documents start from: each with its key, what it '
-            'is for, the type, tags and fields it gives, its sections, and '
-            'whether it is its type\'s default.',
+            'The templates: the kinds of document (a document\'s type names '
+            'its template). Each with what it is for, its fields (the status '
+            'among them), its rules, the tags and values documents start '
+            'with, and its sections. The same field key is the same field in '
+            'every template: views, filters and search treat it as one.',
         inputSchema: Schema.object(properties: {}),
         annotations: ToolAnnotations(readOnlyHint: true),
       ),
@@ -572,7 +448,10 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
     (
       Tool(
         name: 'read_template',
-        description: 'A template in full: what it gives and its body.',
+        description:
+            'A template in full: its fields with their values and meanings, '
+            'its rules (with every move), where documents start, its tags '
+            'and its body.',
         inputSchema: Schema.object(properties: {'key': Schema.string()}, required: ['key']),
         annotations: ToolAnnotations(readOnlyHint: true),
       ),
@@ -582,24 +461,72 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
       Tool(
         name: 'define_template',
         description:
-            'Adds or replaces a template (the whole of it: read_template '
-            'first to change one). body is the markdown new documents start '
-            'with, usually their ## sections, each with a line saying what '
-            'goes there. default: true makes it the template for new '
-            'documents of its type (replacing the previous default). '
-            'remove: true removes it; documents made from it stay as they '
-            'are.',
+            'Adds a template (a kind of document) or changes one: only what '
+            'is given changes. fields adds or changes fields by key (null '
+            'removes one; documents keep their values, unshown). kind: text, '
+            'number, date (YYYY-MM-DD), choice (one of its options), choices '
+            '(several), checkbox, or link (an artifact id). The status is the '
+            'field "status", a choice whose options are where a document can '
+            'stand, in order. values are what new documents start with ("status": '
+            'where they start; else its first). rules check fields, each on '
+            'one field, one of a kind per field (given again, it replaces it; '
+            'remove: true drops it): "moves" on a choice field (the status, a '
+            'build stage) lists the moves allowed between its values, and '
+            'set_fields and Kanban columns then go through the values between '
+            'in one go (a first value, or none, is always allowed; without the '
+            'rule any move is); "range" on a number field: min, max, whole; '
+            '"needed": the field can\'t be empty while the document is in the '
+            'statuses listed in when (it can\'t move into one, nor be made '
+            'there, with it empty; its first status is never held back). '
+            'copy_from starts a new template as a copy of another. body is the '
+            'markdown new documents start with, usually their ## sections. '
+            'remove: true removes the template (its documents keep their '
+            'type, shown as unknown).',
         inputSchema: Schema.object(
           properties: {
-            'key': Schema.string(description: 'Lowercase words joined by -, e.g. mechanic.'),
+            'key': Schema.string(description: 'Lowercase words joined by -, e.g. mechanic. Documents name it as their type.'),
+            'copy_from': Schema.string(description: 'A new template: the key of one to copy first.'),
             'name': Schema.string(),
-            'description': Schema.string(description: 'What documents made from it are for.'),
-            'type': Schema.string(),
-            'status': Schema.string(description: 'Where new documents start; default the type\'s first.'),
+            'description': Schema.string(description: 'What documents of it are.'),
+            'icon': Schema.string(description: 'One of: ${typeIconNames.join(', ')}.'),
+            'color': Schema.string(description: 'Like #3a7bd5.'),
+            'fields': Schema.object(
+              description:
+                  'By key: {"kind", "label", "description", "options": [{"value", "label", "description", "color", '
+                  '"icon", "strike"}], "open": accept values beyond the options, "on_cards": shown on cards}, '
+                  'or null to remove it. What a field already has stays unless given; a key another template has '
+                  'comes with the kind and options it has there (the same field).',
+            ),
+            'values': Schema.object(description: 'Where new documents start, by field key; null clears one.'),
+            'rules': Schema.list(
+              items: Schema.object(
+                properties: {
+                  'rule': Schema.string(description: 'moves, range or needed.'),
+                  'field': Schema.string(),
+                  'moves': Schema.list(
+                    items: Schema.object(
+                      properties: {
+                        'from': Schema.list(items: Schema.string(), description: 'Values it leaves; omit for any.'),
+                        'to': Schema.string(),
+                        'label': Schema.string(description: 'The action, e.g. "Publish".'),
+                        'requires': Schema.string(
+                          description: '"answer": the document must hold an ## Answer section or be answered by a linked document.',
+                        ),
+                      },
+                      required: ['to', 'label'],
+                    ),
+                  ),
+                  'min': Schema.num(),
+                  'max': Schema.num(),
+                  'whole': Schema.bool(description: 'Whole numbers only.'),
+                  'when': Schema.list(items: Schema.string(), description: 'needed: the statuses.'),
+                  'remove': Schema.bool(),
+                },
+                required: ['rule', 'field'],
+              ),
+            ),
             'tags': Schema.list(items: Schema.string()),
-            'fields': Schema.object(description: 'Field values by key.'),
             'body': Schema.string(description: 'Markdown.'),
-            'default': Schema.bool(),
             'remove': Schema.bool(),
           },
           required: ['key'],
@@ -611,11 +538,11 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
       Tool(
         name: 'apply_template',
         description:
-            'Brings an existing document in line with a template: gives it '
-            'the template\'s type if it has none, its tags, the field values '
-            'it leaves unset, and appends the template\'s ## sections it '
-            'lacks (matched by heading). Nothing it has is changed or '
-            'removed. Says what was added.',
+            'Brings an existing document in line with its template (or makes '
+            'a plain document one of the template): adds the template\'s '
+            'tags, the values it leaves unset, and appends the template\'s ## '
+            'sections it lacks (matched by heading). Nothing it has is changed '
+            'or removed. Says what was added.',
         inputSchema: Schema.object(
           properties: {'id': Schema.string(), 'template': Schema.string()},
           required: ['id', 'template'],
@@ -2108,6 +2035,7 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
       status: _optString(args, 'status'),
       fields: _optMap(args, 'fields'),
       url: _optString(args, 'url'),
+      blank: args['blank'] == true,
       kanbanTemplate: switch (kanban ? template : null) {
         null || 'priority' => KanbanTemplate.priority,
         'questions' => KanbanTemplate.questions,
@@ -2187,70 +2115,14 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
     );
   }
 
-  CallToolResult _listFields(Map<String, Object?> args) {
-    final s = project.schema;
-    final b = StringBuffer('# Types\n');
-    for (final t in s.types.values) {
-      b.writeln(
-        '\n## ${t.key}${t.label == null ? '' : ' (${t.label})'}${ProjectSchema.builtInTypes.containsKey(t.key) ? ', built in' : ''}'
-        '${t.icon == null ? '' : ', icon ${t.icon}'}${t.color == null ? '' : ', ${t.color}'}',
-      );
-      if (t.description != null) b.writeln(t.description);
-      for (final st in t.statuses) {
-        b.writeln('- status ${st.value}${st.value == t.start ? ' (initial)' : ''}${st.description == null ? '' : ': ${st.description}'}');
-      }
-      if (t.transitions == null) {
-        if (t.statuses.isNotEmpty) b.writeln('moves: any');
-      } else {
-        for (final m in t.transitions!) {
-          b.writeln('- move "${m.label}": ${m.from.isEmpty ? 'any' : m.from.join('/')} -> ${m.to}${m.requires == null ? '' : ' (requires ${m.requires})'}');
-        }
-      }
-    }
-    b.writeln('\n# Fields');
-    if (s.fields.isEmpty) b.writeln('None yet (define_field).');
-    for (final f in s.fields.values) {
-      b.writeln(
-        '\n## ${f.key}: ${f.kind.name}${f.types.isEmpty ? '' : ', for ${f.types.join(', ')}'}${f.onCards ? ', on cards' : ''}${f.open ? ', open' : ''}',
-      );
-      if (f.description != null) b.writeln(f.description);
-      for (final o in f.options) {
-        b.writeln('- ${o.value}${o.description == null ? '' : ': ${o.description}'}');
-      }
-      for (final m in f.transitions ?? const <Transition>[]) {
-        b.writeln('- move "${m.label}": ${m.from.isEmpty ? 'any' : m.from.join('/')} -> ${m.to}${m.requires == null ? '' : ' (requires ${m.requires})'}');
-      }
-      final range = [for (final r in f.rules) if (!r.contains('move')) r];
-      if (range.isNotEmpty) b.writeln('- rules: ${range.join('; ')}');
-    }
-    return _text(b.toString());
-  }
-
-  CallToolResult _defineType(Map<String, Object?> args) {
-    final key = _string(args, 'key');
-    if (args['remove'] == true) {
-      project.removeType(key);
-      return _text('Removed type $key.');
-    }
-    final icon = _optString(args, 'icon');
-    if (icon != null && !typeIconNames.contains(icon)) throw _ArgumentError('icon must be one of ${typeIconNames.join(', ')}');
-    final before = project.schema.types[key];
-    final json = <String, Object?>{
-      for (final k in const ['label', 'description', 'statuses', 'initial', 'transitions'])
-        if (args[k] != null) k: args[k],
-      // Its icon and colour stay unless given.
-      'icon': icon ?? before?.icon,
-      'color': _optString(args, 'color') ?? before?.color,
-    };
-    project.defineType(TypeDef.fromJson(key, json));
-    return _text('Type $key is defined.');
-  }
+  String _value(Object? v) => v is List ? v.join('+') : '$v';
 
   String _templateLine(DocTemplate t) => [
     '- ${t.title} {${t.key}}',
-    if (t.type != null) '${t.type}${t.status == null ? '' : ': ${t.status}'}${t.isDefault ? ' (default)' : ''}',
+    if (t.fields.isNotEmpty) 'fields ${t.fields.map((f) => f.key).join(', ')}',
+    if (t.rules.isNotEmpty) '${t.rules.length} rule${t.rules.length == 1 ? '' : 's'}',
+    if (t.values.isNotEmpty) 'starts with ${[for (final e in t.values.entries) '${e.key} ${_value(e.value)}'].join(', ')}',
     if (t.tags.isNotEmpty) t.tags.map((x) => '#$x').join(' '),
-    for (final e in t.fields.entries) '${e.key} ${e.value is List ? (e.value as List).join('+') : e.value}',
   ].join(', ');
 
   CallToolResult _listTemplates(Map<String, Object?> args) {
@@ -2265,15 +2137,43 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
     return _text(b.toString());
   }
 
-  CallToolResult _readTemplate(Map<String, Object?> args) {
-    final t = project.requireTemplate(_string(args, 'key'));
-    final b = StringBuffer(_templateLine(t))..writeln();
+  String _describeTemplate(DocTemplate t) {
+    final b = StringBuffer('# ${t.title} {${t.key}}${t.icon == null ? '' : ', icon ${t.icon}'}${t.color == null ? '' : ', ${t.color}'}\n');
     if (t.description != null) b.writeln(t.description);
+    if (t.tags.isNotEmpty) b.writeln('Tags: ${t.tags.map((x) => '#$x').join(' ')}');
+    b.writeln('\n## Fields');
+    if (t.fields.isEmpty) b.writeln('None.');
+    for (final f in t.fields) {
+      b.writeln(
+        '- ${f.key}${f.label == null ? '' : ' (${f.label})'}: ${f.kind.name}${f.onCards ? ', on cards' : ''}${f.open ? ', open' : ''}'
+        '${t.values.containsKey(f.key) ? ', starts ${_value(t.values[f.key])}' : ''}${f.description == null ? '' : ': ${f.description}'}',
+      );
+      for (final o in f.options) {
+        b.writeln('  - ${o.value}${o.label == null ? '' : ' (${o.label})'}${o.description == null ? '' : ': ${o.description}'}');
+      }
+    }
+    b.writeln('\n## Rules');
+    if (t.rules.isEmpty) b.writeln('None.');
+    for (final r in t.rules) {
+      switch (r.kind) {
+        case RuleKind.moves:
+          b.writeln('- moves on ${r.field}:');
+          for (final m in r.moves) {
+            b.writeln('  - "${m.label}": ${m.from.isEmpty ? 'any' : m.from.join('/')} -> ${m.to}${m.requires == null ? '' : ' (requires ${m.requires})'}');
+          }
+        case RuleKind.range:
+          b.writeln('- range on ${r.field}: ${r.min ?? 'no lowest'} to ${r.max ?? 'no highest'}${r.whole ? ', whole' : ''}');
+        case RuleKind.needed:
+          b.writeln('- needed on ${r.field}: when ${r.when.join(', ')}');
+      }
+    }
     b
-      ..writeln('---')
-      ..write(t.body.isEmpty ? '(empty body)\n' : t.body);
-    return _text(b.toString());
+      ..writeln('\n## Body')
+      ..write(t.body.isEmpty ? '(empty)\n' : t.body);
+    return b.toString();
   }
+
+  CallToolResult _readTemplate(Map<String, Object?> args) => _text(_describeTemplate(project.requireTemplate(_string(args, 'key'))));
 
   CallToolResult _defineTemplate(Map<String, Object?> args) {
     final key = _string(args, 'key');
@@ -2281,20 +2181,91 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
       project.removeTemplate(key);
       return _text('Removed template $key.');
     }
+    final copy = _optString(args, 'copy_from');
+    final existing = project.template(key);
+    if (copy != null && existing != null) throw _ArgumentError('copy_from starts a new template, and $key exists');
+    final was = existing ?? (copy == null ? DocTemplate(key: key) : project.requireTemplate(copy).copyWith(key: key));
+    final icon = _optString(args, 'icon');
+    if (icon != null && !typeIconNames.contains(icon)) throw _ArgumentError('icon must be one of ${typeIconNames.join(', ')}');
+
+    // Fields: changed by key, the rest kept.
+    var fields = [...was.fields];
+    var values = {...was.values};
+    var rules = [...was.rules];
+    if (args['fields'] case final Map given) {
+      for (final e in given.entries) {
+        final k = '${e.key}';
+        final old = fields.where((f) => f.key == k).firstOrNull;
+        if (e.value == null) {
+          fields.removeWhere((f) => f.key == k);
+          values.remove(k);
+          rules.removeWhere((r) => r.field == k || (k == DocTemplate.status && r.kind == RuleKind.needed));
+          continue;
+        }
+        if (e.value is! Map) throw _ArgumentError('fields.$k is a field ({"kind": ...}) or null');
+        final spec = (e.value as Map).cast<String, Object?>();
+        // A key another template has is the same field: it comes as it is there.
+        final shared = old == null ? project.schema.fields[k] : null;
+        final base = old ?? (shared == null ? null : FieldDef.fromJson(k, {...shared.toJson()}..remove('types')));
+        final kind = spec['kind'] ?? base?.kind.name ?? (k == DocTemplate.status ? 'choice' : null);
+        if (FieldKind.parse(kind) == null) {
+          throw _ArgumentError('fields.$k: kind must be one of ${FieldKind.values.map((k) => k.name).join(', ')}');
+        }
+        final f = FieldDef.fromJson(k, {
+          ...?base?.toJson(),
+          'type': kind,
+          for (final p in const ['label', 'description', 'options', 'open'])
+            if (spec.containsKey(p)) p: spec[p],
+          if (spec.containsKey('on_cards')) 'onCards': spec['on_cards'],
+        });
+        fields = old == null ? [...fields, f] : [for (final x in fields) x.key == k ? f : x];
+        // Values no longer offered leave the moves and statuses that named them.
+        if (f.isChoice) {
+          bool has(String v) => f.open || f.option(v) != null;
+          rules = [
+            for (final r in rules)
+              if (r.field == k && r.kind == RuleKind.moves)
+                r.copyWith(moves: [for (final m in r.moves) if (has(m.to) && m.from.every(has)) m])
+              else if (k == DocTemplate.status && r.kind == RuleKind.needed)
+                r.copyWith(when: [for (final s in r.when) if (has(s)) s])
+              else
+                r,
+          ];
+          if (values[k] case final String v when !has(v)) values.remove(k);
+        }
+      }
+    }
+    if (args['values'] case final Map given) {
+      for (final e in given.entries) {
+        e.value == null ? values.remove('${e.key}') : values['${e.key}'] = e.value;
+      }
+    }
+    if (args['rules'] case final List given) {
+      for (final r in given) {
+        if (r is! Map) throw _ArgumentError('each rule is {"rule", "field", ...}');
+        final m = r.cast<String, Object?>();
+        final kind = RuleKind.parse(m['rule']);
+        if (kind == null) throw _ArgumentError('rule must be moves, range or needed');
+        final field = '${m['field']}';
+        rules.removeWhere((x) => x.kind == kind && x.field == field);
+        if (m['remove'] != true) rules.add(FieldRule.fromJson({...m, 'rule': kind.name, 'field': field}));
+      }
+    }
     final t = project.defineTemplate(
       DocTemplate(
         key: key,
-        name: _optString(args, 'name'),
-        description: _optString(args, 'description'),
-        type: _optString(args, 'type'),
-        status: _optString(args, 'status'),
-        tags: _optStrings(args, 'tags') ?? const [],
-        fields: _optMap(args, 'fields'),
-        body: _optString(args, 'body') ?? '',
-        isDefault: args['default'] == true,
+        name: _optString(args, 'name') ?? (existing == null && copy != null ? null : was.name),
+        description: _optString(args, 'description') ?? was.description,
+        icon: icon ?? was.icon,
+        color: _optString(args, 'color') ?? was.color,
+        fields: fields,
+        values: values,
+        rules: [for (final r in rules) if (r.kind != RuleKind.needed || r.when.isNotEmpty) r],
+        tags: _optStrings(args, 'tags') ?? was.tags,
+        body: _optString(args, 'body') ?? was.body,
       ),
     );
-    return _text('Template defined:\n${_templateLine(t)}');
+    return _text('Template ${existing == null ? 'added' : 'changed'}:\n${_describeTemplate(t)}');
   }
 
   CallToolResult _applyTemplate(Map<String, Object?> args) {
@@ -2302,53 +2273,6 @@ Compare the implementation of "${arg('feature')}" in this codebase with its desi
     return _text(
       r.added.isEmpty ? 'Already follows it: ${_line(r.artifact)}' : 'Added ${r.added.join(', ')} to ${_line(r.artifact)}',
     );
-  }
-
-  CallToolResult _defineField(Map<String, Object?> args) {
-    final key = _string(args, 'key');
-    if (args['remove'] == true) {
-      project.removeField(key);
-      return _text('Removed field $key.');
-    }
-    final kind = _string(args, 'kind');
-    if (FieldKind.parse(kind) == null) {
-      throw _ArgumentError('kind must be one of ${FieldKind.values.map((k) => k.name).join(', ')}');
-    }
-    project.defineField(
-      FieldDef.fromJson(key, {
-        'type': kind,
-        for (final k in const ['label', 'description', 'options', 'open', 'types'])
-          if (args[k] != null) k: args[k],
-        if (args['on_cards'] != null) 'onCards': args['on_cards'],
-        // Its rules: those given, else the ones it has.
-        if (args['no_range'] != true) ...{
-          if ((args['min'] ?? project.schema.fields[key]?.min) case final num v) 'min': v,
-          if ((args['max'] ?? project.schema.fields[key]?.max) case final num v) 'max': v,
-        },
-        'whole': args['whole'] ?? project.schema.fields[key]?.whole ?? false,
-        'requiredIn': args['required_in'] ?? project.schema.fields[key]?.requiredIn ?? const <String>[],
-        // The moves: those given, else the ones it has (less any to or from
-        // a value it no longer offers), unless dropped.
-        if (args['any_move'] != true)
-          if (args['transitions'] is List)
-            'transitions': args['transitions']
-          else if (project.schema.fields[key]?.transitions case final moves?)
-            'transitions': [
-              for (final m in moves)
-                if (_offers(args, m)) m.toJson(),
-            ],
-      }),
-    );
-    final f = project.schema.fields[key]!;
-    return _text('Field $key is defined${f.rules.isEmpty ? '' : ' (${f.rules.join('; ')})'}.');
-  }
-
-  /// Whether move [m] only joins values the options in [args] offer (all,
-  /// when no options are given).
-  bool _offers(Map<String, Object?> args, Transition m) {
-    if (args['options'] is! List) return true;
-    final values = {for (final o in args['options'] as List) if (o is Map) '${o['value']}'};
-    return values.contains(m.to) && m.from.every(values.contains);
   }
 
   CallToolResult _editBody(Map<String, Object?> args) {
