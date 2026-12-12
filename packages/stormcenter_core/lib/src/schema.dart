@@ -111,6 +111,10 @@ class FieldDef {
     this.types = const [],
     this.onCards = false,
     this.transitions,
+    this.min,
+    this.max,
+    this.whole = false,
+    this.requiredIn = const [],
   });
 
   /// Its name in the frontmatter, lowercase with hyphens.
@@ -135,6 +139,64 @@ class FieldDef {
   /// type's between its statuses; null: any. Setting a first value, or
   /// clearing it, is always allowed.
   final List<Transition>? transitions;
+
+  /// A number field: the lowest and highest values allowed, if bounded.
+  final num? min;
+  final num? max;
+
+  /// A number field: whole numbers only.
+  final bool whole;
+
+  /// Statuses a document can't be in without a value here: it can't move
+  /// into one while the field is empty, nor lose its value there.
+  final List<String> requiredIn;
+
+  /// The same field with some parts changed; [clearMin], [clearMax] and
+  /// [clearTransitions] unset those.
+  FieldDef copyWith({
+    String? label,
+    String? description,
+    List<FieldOption>? options,
+    bool? open,
+    List<String>? types,
+    bool? onCards,
+    List<Transition>? transitions,
+    bool clearTransitions = false,
+    num? min,
+    bool clearMin = false,
+    num? max,
+    bool clearMax = false,
+    bool? whole,
+    List<String>? requiredIn,
+  }) => FieldDef(
+    key: key,
+    kind: kind,
+    label: label ?? this.label,
+    description: description ?? this.description,
+    options: options ?? this.options,
+    open: open ?? this.open,
+    types: types ?? this.types,
+    onCards: onCards ?? this.onCards,
+    transitions: clearTransitions ? null : transitions ?? this.transitions,
+    min: clearMin ? null : min ?? this.min,
+    max: clearMax ? null : max ?? this.max,
+    whole: whole ?? this.whole,
+    requiredIn: requiredIn ?? this.requiredIn,
+  );
+
+  /// Its rules, in words: moves, range, statuses that need it; empty when
+  /// it has none.
+  List<String> get rules => [
+    if (transitions != null) '${transitions!.length} move${transitions!.length == 1 ? '' : 's'}',
+    if (min != null && max != null)
+      '$min to $max'
+    else if (min != null)
+      'at least $min'
+    else if (max != null)
+      'at most $max',
+    if (whole) 'whole numbers',
+    if (requiredIn.isNotEmpty) 'needed when ${requiredIn.join(', ')}',
+  ];
 
   String get name => label ?? _humanize(key);
   bool get isChoice => kind == FieldKind.choice || kind == FieldKind.choices;
@@ -172,6 +234,10 @@ class FieldDef {
     transitions: m['transitions'] is List
         ? [for (final t in m['transitions'] as List) Transition.fromJson((t as Map).cast())]
         : null,
+    min: m['min'] is num ? m['min'] as num : null,
+    max: m['max'] is num ? m['max'] as num : null,
+    whole: m['whole'] == true,
+    requiredIn: [for (final v in (m['requiredIn'] as List? ?? const [])) '$v'],
   );
 
   Map<String, Object?> toJson() => {
@@ -183,6 +249,10 @@ class FieldDef {
     if (types.isNotEmpty) 'types': types,
     if (onCards) 'onCards': true,
     if (transitions != null) 'transitions': [for (final t in transitions!) t.toJson()],
+    'min': ?min,
+    'max': ?max,
+    if (whole) 'whole': true,
+    if (requiredIn.isNotEmpty) 'requiredIn': requiredIn,
   };
 }
 
@@ -376,7 +446,13 @@ class ProjectSchema {
             : '"$v" is not one of ${f.name}: ${f.options.map((o) => o.value).join(', ')}';
     return switch (f.kind) {
       FieldKind.text => value is String ? null : '${f.name} takes text',
-      FieldKind.number => value is num ? null : '${f.name} takes a number',
+      FieldKind.number => switch (value) {
+        final num n when f.whole && n != n.roundToDouble() => '${f.name} takes a whole number, not $n',
+        final num n when f.min != null && n < f.min! => '${f.name} is at least ${f.min}, not $n',
+        final num n when f.max != null && n > f.max! => '${f.name} is at most ${f.max}, not $n',
+        num() => null,
+        _ => '${f.name} takes a number',
+      },
       FieldKind.date =>
         value is String && RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(value) && DateTime.tryParse(value) != null
             ? null

@@ -317,6 +317,32 @@ void main() {
     await drain(tester);
   });
 
+  testWidgets("a field's rules: range, whole numbers, statuses that need it, from the tree", variant: _linux, (tester) async {
+    project.defineField(const FieldDef(key: 'cost', kind: FieldKind.number, types: ['idea']));
+    await pumpApp(tester);
+    ws.tab = SidebarTab.types;
+    ws.schemaOpen.addAll(['type:idea', 'fields:idea']);
+    await tester.pumpAndSettle();
+    await tester.tap(find.descendant(of: find.byType(TypeList), matching: find.text('Cost')));
+    await tester.pumpAndSettle();
+    expect(find.text('Rules'), findsOneWidget);
+    await tester.enterText(find.widgetWithText(TextField, 'At least'), '0');
+    await tester.enterText(find.widgetWithText(TextField, 'At most'), '10');
+    await tester.tap(find.text('Whole numbers only'));
+    await tester.tap(find.widgetWithText(FilterChip, 'Decided'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    final f = project.schema.fields['cost']!;
+    expect((f.min, f.max, f.whole, f.requiredIn.join()), (0, 10, true, 'decided'));
+    expect(find.text('number · 0 to 10 · whole numbers · needed when decided'), findsOneWidget, reason: 'the tree says its rules');
+
+    final a = project.createArtifact(title: 'Parry', type: 'idea');
+    expect(() => project.setFields(a.id, status: 'decided'), throwsA(isA<ProjectException>()));
+    expect(errors, isEmpty);
+    await drain(tester);
+  });
+
   testWidgets('creating a relation from the header', variant: _linux, (tester) async {
     final a = project.createArtifact(title: 'Dragons');
     project.createArtifact(title: 'Caves', body: 'Where dragons sleep.\n');
@@ -1162,18 +1188,28 @@ void main() {
     await pumpApp(tester);
     await tester.tap(find.byTooltip('Types and templates'));
     await tester.pumpAndSettle();
-    expect(find.text('Mechanic'), findsOneWidget);
-    expect(find.text('default'), findsOneWidget);
+    Finder inTree(Finder f) => find.descendant(of: find.byType(TypeList), matching: f);
+    expect(find.text('Mechanic'), findsNothing, reason: 'types start folded');
+
+    // A type clicked opens and unfolds: its statuses, fields, templates.
+    await tester.tap(find.text('Idea').first);
+    await tester.pumpAndSettle();
+    expect(ws.openedType, 'idea');
+    expect(find.text('Statuses'), findsOneWidget);
+    expect(inTree(find.text('Mechanic')), findsOneWidget);
+    expect(inTree(find.text('default')), findsOneWidget);
     expect(
-      tester.getTopLeft(find.text('Mechanic')).dy,
+      tester.getTopLeft(inTree(find.text('Mechanic'))).dy,
       greaterThan(tester.getTopLeft(find.text('Idea').first).dy),
       reason: 'under its type',
     );
 
-    // Its page sets the status it starts in and its field values.
-    await tester.tap(find.text('Mechanic'));
+    // A template clicked opens its page and unfolds to its fields.
+    await tester.tap(inTree(find.text('Mechanic')));
     await tester.pumpAndSettle();
     expect(find.byType(TemplatePage), findsOneWidget);
+    expect(inTree(find.text('Priority')), findsOneWidget);
+    expect(inTree(find.text('—')), findsOneWidget, reason: 'Priority, which it leaves empty');
     await tester.tap(find.text('Empty'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('P1').last);
@@ -1185,6 +1221,7 @@ void main() {
     final t = project.template('mechanic')!;
     expect(t.fields, {'priority': 'P1'});
     expect(t.status, 'favoured');
+    expect(inTree(find.text('P1')), findsOneWidget, reason: 'the value it sets, in the tree');
 
     await tester.tap(find.byTooltip('More'));
     await tester.pumpAndSettle();

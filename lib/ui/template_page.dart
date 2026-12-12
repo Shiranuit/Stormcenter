@@ -119,17 +119,7 @@ class _TemplatePageState extends State<TemplatePage> {
     _ws.mutate(
       label: 'Edit field',
       (p) => p.defineField(
-        FieldDef(
-          key: f.key,
-          kind: f.kind,
-          label: f.label,
-          description: f.description,
-          options: f.options,
-          open: f.open,
-          types: [...f.types, t.type!],
-          onCards: f.onCards,
-          transitions: f.transitions,
-        ),
+        f.copyWith(types: [...f.types, t.type!]),
       ),
     );
   }

@@ -470,7 +470,38 @@ class Project {
         }
       }
     }
+    if ((field.min != null || field.max != null || field.whole) && field.kind != FieldKind.number) {
+      throw ProjectException('Only a number field has a range or whole numbers');
+    }
+    if (field.min != null && field.max != null && field.min! > field.max!) {
+      throw ProjectException('${field.name}: the lowest value (${field.min}) is above the highest (${field.max})');
+    }
+    // Statuses it is needed in: those of the types it applies to.
+    final statuses = {
+      for (final t in _schema.types.values)
+        if (field.appliesTo(t.key)) ...t.statuses.map((x) => x.value),
+    };
+    final strays = field.requiredIn.where((v) => !statuses.contains(v));
+    if (strays.isNotEmpty) {
+      throw ProjectException('${field.name} is needed in no status ${strays.map((v) => '"$v"').join(', ')}: ${statuses.join(', ')}');
+    }
     _saveSchema(ProjectSchema(types: _schema.types, fields: {..._schema.fields, field.key: field}));
+  }
+
+  /// Throws when a document of [type] in [status], with [values], lacks a
+  /// field that status needs ([FieldDef.requiredIn]). Only fields in
+  /// [only] are looked at when given (those just cleared).
+  void _checkNeeded(String? type, String? status, Map<String, Object?> values, {Iterable<String>? only}) {
+    if (type == null || status == null) return;
+    bool empty(Object? v) => v == null || (v is String && v.trim().isEmpty) || (v is List && v.isEmpty);
+    for (final f in _schema.fields.values) {
+      if (only != null && !only.contains(f.key)) continue;
+      if (!f.appliesTo(type) || !f.requiredIn.contains(status) || !empty(values[f.key])) continue;
+      final def = _schema.type(type);
+      throw ProjectException(
+        '${f.name} needs a value for ${def?.name.toLowerCase() ?? type} to be ${def?.status(status)?.name.toLowerCase() ?? status}',
+      );
+    }
   }
 
   /// Removes field [key]; documents keep their values, unshown.
@@ -748,6 +779,14 @@ class Project {
       }
     }
     final changedStatus = newStatus != a.status;
+    // A status that needs a field: moving into it without a value, or
+    // clearing the value there, is refused.
+    final after = {...a.fields, ...values};
+    if (changedStatus || newType != a.type) {
+      _checkNeeded(newType, newStatus, after);
+    } else {
+      _checkNeeded(newType, newStatus, after, only: [for (final e in values.entries) if (e.value == null) e.key]);
+    }
     a
       ..type = newType
       ..status = newType == null ? null : newStatus;
@@ -1986,6 +2025,9 @@ class Project {
         throw ProjectException(why);
       }
     }
+    // Made straight into a status further on, it needs what that status
+    // needs; where its type starts, nothing yet.
+    if (status != null && status != def?.start) _checkNeeded(type, status, fields);
     final now = nowIso();
     final a = Artifact(
       id: _freshArtifactId(),

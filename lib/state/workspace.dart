@@ -73,6 +73,10 @@ class Workspace extends ChangeNotifier {
 
   final expanded = <String>{};
 
+  /// What is unfolded in the Types and templates tab: `type:<key>`,
+  /// `fields:<type key>` and `template:<key>`.
+  final schemaOpen = <String>{};
+
   /// The last part of a whiteboard copied (as [BoardClip] text): pasted
   /// when the system clipboard can't be read.
   String? boardClip;
