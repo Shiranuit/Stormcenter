@@ -300,6 +300,7 @@ At the top of the project, scoped to its root folder, for the macro view:
 - Roadmap: one column per milestone, tied to its value (M1 #milestone:m1, M2 #milestone:m2...). It shows what each milestone still needs, across sections. Cards keep their status badge, so what is still open within a milestone reads at a glance.
 - Priorities: Now #priority:now | Next #priority:next | Later #priority:later: what to work on, across sections.
 - A scope with a type (set_kanban_scope type question) gives a project-wide view of one kind: all the open questions, say.
+- Views (set_kanban_view) show a Kanban's cards another way, as tabs in the app: grouped by status, type, tags, folder or a field (group), with swimlanes (subgroup), filtered (the search syntax), sorted, as a board, a table or a list, some groups hidden. read_kanban lists them and, with view, reads one. On a whiteboard, a Kanban card shows the view named in kanban_view, and counts: true shows only each group's count (place_on_board, update_board_nodes).
 - A card shows in only one column per Kanban (the leftmost it matches), and the same document shows on every Kanban whose columns match it: section Kanbans and project Kanbans never need copies.
 
 ## Keeping it current

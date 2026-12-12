@@ -15,6 +15,7 @@ import 'frontmatter.dart';
 import 'ids.dart';
 import 'journal.dart';
 import 'kanban.dart';
+import 'kanban_views.dart';
 import 'markdown.dart';
 import 'mermaid.dart';
 import 'model.dart';
@@ -3208,6 +3209,8 @@ class Project {
         view: n.view,
         members: n.type == BoardNodeType.frame ? [...?n.members] : null,
         group: n.group,
+        compact: n.compact,
+        kanbanView: n.kanbanView,
       );
       if (n.x.isNaN || n.y.isNaN) {
         if (auto > 0 && auto % 4 == 0) {
@@ -3677,6 +3680,24 @@ class Project {
           throw ProjectException('show is [x, y, w, h], a region of the nested board, or null to fit it all');
         }
       }
+      if (u.containsKey('kanban_view') || u['counts'] is bool) {
+        final a = artifact(node.artifact ?? '');
+        if (a == null || a.kind != ArtifactKind.kanban) {
+          throw ProjectException('kanban_view and counts are for a Kanban card ("$id" is none)');
+        }
+        if (u.containsKey('kanban_view')) {
+          final v = (u['kanban_view'] as String?)?.trim();
+          node.kanbanView = v == null || v.isEmpty ? null : viewOf(readKanban(a.id), v).id;
+          if (node.kanbanView?.isEmpty ?? false) node.kanbanView = null;
+        }
+        if (u['counts'] is bool) node.compact = u['counts'] as bool;
+        if (u['w'] is! num && u['h'] is! num) {
+          final (w, h) = kanbanCardSize(a.id, view: node.kanbanView, counts: node.compact);
+          node
+            ..w = w
+            ..h = h;
+        }
+      }
       if (u['fit'] == true && node.type == BoardNodeType.shape) {
         // A shape: as draw_mermaid would size it for its text.
         final (w, h) = estimateShapeSize(node.text ?? '', node.shape, sides: node.sides, fontSize: node.fontSize);
@@ -3692,14 +3713,14 @@ class Project {
         // the card's width, so cards stay in their columns, and takes the
         // height of its text (up to 3:2), or with lead of its opening.
         final (w, h) = a.kind == ArtifactKind.kanban
-            ? estimateKanbanCardSize(readKanban(a.id))
+            ? kanbanCardSize(a.id, view: node.kanbanView, counts: node.compact)
             : u['lead'] == true
             ? (node.w, estimateLeadHeight(a, width: node.w))
             : (node.w, estimateCardHeight(a, width: node.w, max: documentCardMaxHeight));
         node
           ..w = w
           ..h = h
-          ..compact = a.kind == ArtifactKind.document && u['lead'] == true;
+          ..compact = a.kind == ArtifactKind.document ? u['lead'] == true : node.compact;
       }
       final to = u['frame'] as String?;
       if (u.containsKey('frame')) {
@@ -3885,6 +3906,13 @@ class Project {
   void _fillWidth(BoardNode n, double width) {
     n.w = math.max(width, 80).roundToDouble();
     final a = artifact(n.artifact ?? '');
+    // Counts scale with the card: it keeps their proportions.
+    if (a?.kind == ArtifactKind.kanban && n.compact) {
+      final (w, h) = kanbanCardSize(a!.id, view: n.kanbanView, counts: true);
+      const chrome = 64.0; // The card's header and padding, unscaled.
+      n.h = (chrome + (h - chrome) * (n.w - 8) / (w - 8)).roundToDouble();
+      return;
+    }
     if (a?.kind == ArtifactKind.document) {
       n.h = n.compact
           ? estimateLeadHeight(a!, width: n.w)

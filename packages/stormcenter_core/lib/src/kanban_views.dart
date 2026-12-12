@@ -1,5 +1,8 @@
+import 'dart:math' as math;
+
 import 'ids.dart' show newId;
 import 'kanban.dart';
+import 'card_size.dart';
 import 'kanban_view.dart';
 import 'model.dart';
 import 'project.dart';
@@ -169,6 +172,31 @@ extension KanbanViews on Project {
     if (kanban.scope.type case final t? when a.type != t) return false;
     if (kanban.scope.folder case final f? when !ancestors(a.id).any((x) => x.id == f)) return false;
     return true;
+  }
+
+  /// The size of a card showing Kanban [kanbanId] on a whiteboard, at
+  /// board scale: view [view] (null: its first), each group a column with
+  /// its first five cards, or with [counts] only each group's title and
+  /// count.
+  (double, double) kanbanCardSize(String kanbanId, {String? view, bool counts = false}) {
+    final kanban = readKanban(kanbanId);
+    final KanbanView v;
+    try {
+      v = viewOf(kanban, view);
+    } on ProjectException {
+      return estimateKanbanCardSize(kanban);
+    }
+    final groups = resolveViewOf(kanbanId, kanban, v).groups;
+    final n = math.max(groups.length, 1);
+    if (counts) {
+      final width = n * (kanbanCountWidth + kanbanColumnGap) - kanbanColumnGap + 2 * kanbanPadding + 8;
+      return (width.roundToDouble(), 56 + 2 * kanbanPadding + 8 + 76);
+    }
+    final width = n * (kanbanColumnWidth + kanbanColumnGap) - kanbanColumnGap + 2 * kanbanPadding + 8;
+    final longest = groups.fold(0, (m, g) => math.max(m, g.cards.toSet().length));
+    const cards = 5;
+    final height = 56 + 2 * kanbanPadding + 8 + 44 + math.min(longest, cards) * 120 + (longest > cards ? 24 : 0);
+    return (width.roundToDouble(), height.clamp(320, 1000).roundToDouble());
   }
 
   /// View [view] of Kanban [kanbanId] worked out (see [ViewGroups]).

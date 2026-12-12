@@ -180,4 +180,26 @@ void main() {
     project.deleteKanbanView(kanban.id, 'v1');
     expect(project.readKanban(kanban.id).view('v1'), isNull);
   });
+
+  test('a Kanban card on a whiteboard shows a view, or only its counts, sized to it', () {
+    project.saveKanbanView(kanban.id, KanbanView(id: 'vb', name: 'Build', group: 'build-state', hideEmpty: true));
+    final wb = project.createArtifact(title: 'Map', kind: ArtifactKind.board);
+    final card = project.placeOnBoard(wb.id, [
+      BoardNode(id: '', type: BoardNodeType.artifact, artifact: kanban.id, x: 0, y: 0, w: 100, h: 100),
+    ]).single;
+    project.updateBoardNodes(wb.id, [{'id': card.id, 'kanban_view': 'Build'}]);
+    var n = project.readBoard(wb.id).node(card.id)!;
+    expect(n.kanbanView, 'vb');
+    // Planned, building and none (Gamma): three columns; done is empty.
+    expect(n.w, 3 * (kanbanColumnWidth + kanbanColumnGap) - kanbanColumnGap + 2 * kanbanPadding + 8);
+    project.updateBoardNodes(wb.id, [{'id': card.id, 'counts': true}]);
+    n = project.readBoard(wb.id).node(card.id)!;
+    expect((n.compact, n.h < 200), (true, true));
+    expect(n.w, 3 * (kanbanCountWidth + kanbanColumnGap) - kanbanColumnGap + 2 * kanbanPadding + 8);
+    expect(BoardNode.fromJson(n.toJson()).kanbanView, 'vb');
+    expect(
+      () => project.updateBoardNodes(wb.id, [{'id': card.id, 'kanban_view': 'Nope'}]),
+      throwsA(isA<ProjectException>()),
+    );
+  });
 }

@@ -1143,9 +1143,9 @@ class BoardCanvasState extends State<BoardCanvas> {
   /// widens instead, to the narrowest of [fitWidths] at which it no longer
   /// is (else the widest). Then tidies the board, if [tidy].
   /// The size a card needs to show Kanban [id] whole, at board scale.
-  (double, double)? _kanbanSize(String id) {
+  (double, double)? _kanbanSize(String id, {String? view, bool counts = false}) {
     try {
-      return estimateKanbanCardSize(_ws.project.readKanban(id));
+      return _ws.project.kanbanCardSize(id, view: view, counts: counts);
     } on ProjectException {
       return null;
     }
@@ -1159,7 +1159,7 @@ class BoardCanvasState extends State<BoardCanvas> {
       for (final id in ids)
         if (board.node(id) case final n? when n.type == BoardNodeType.artifact)
           if (_ws.project.artifact(n.artifact ?? '')?.kind == ArtifactKind.kanban)
-            n.id: ?_kanbanSize(n.artifact!),
+            n.id: ?_kanbanSize(n.artifact!, view: n.kanbanView, counts: n.compact),
     };
     final docs = [
       for (final id in ids)
@@ -1700,6 +1700,18 @@ class BoardCanvasState extends State<BoardCanvas> {
       items: [
         if (a != null) ...[
           item('open', Icons.open_in_new_rounded, 'Open'),
+          if (a.kind == ArtifactKind.kanban && node != null) ...[
+            for (final v in _kanbanViews(a.id))
+              item(
+                'kview:${v.id}',
+                (node.kanbanView ?? _kanbanViews(a.id).first.id) == v.id ? Icons.radio_button_checked_rounded : Icons.radio_button_off_rounded,
+                'Show the view ${v.name}',
+              ),
+            node.compact
+                ? item('kcards', Icons.view_column_outlined, 'Show its cards')
+                : item('kcounts', Icons.pin_outlined, 'Show only the counts'),
+            const PopupMenuDivider(),
+          ],
           item('ask', Icons.help_outline_rounded, 'Ask a question about it'),
           item('comment', Icons.add_comment_outlined, 'Comment on it…'),
           if (threads > 0) item('comments', Icons.mode_comment_outlined, 'Show its comments ($threads)'),
@@ -1819,6 +1831,20 @@ class BoardCanvasState extends State<BoardCanvas> {
         }
       case 'hide':
         await _editHide();
+      case final String c when c.startsWith('kview:') && node != null:
+        _ws.mutate(
+          label: 'Show a view',
+          (p) => p.updateBoardNodes(widget.boardId, [
+            {'id': node.id, 'kanban_view': c.substring(6)},
+          ]),
+        );
+      case 'kcards' || 'kcounts':
+        _ws.mutate(
+          label: choice == 'kcounts' ? 'Show only the counts' : 'Show the cards',
+          (p) => p.updateBoardNodes(widget.boardId, [
+            {'id': node!.id, 'counts': choice == 'kcounts'},
+          ]),
+        );
       case 'linksFrame':
         arrangeByLinks(node!.id);
       case 'fitAll':
@@ -3057,6 +3083,16 @@ class BoardCanvasState extends State<BoardCanvas> {
         );
       },
     );
+  }
+
+  /// The views a Kanban card can show (more than one, or none).
+  List<KanbanView> _kanbanViews(String kanbanId) {
+    try {
+      final views = _ws.project.readKanban(kanbanId).views;
+      return views.length > 1 ? views : const [];
+    } on ProjectException {
+      return const [];
+    }
   }
 
   /// Edits which cards the board hides, as rules (or the search syntax),

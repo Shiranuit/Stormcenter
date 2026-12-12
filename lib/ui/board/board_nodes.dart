@@ -445,7 +445,10 @@ class _ArtifactCard extends StatelessWidget {
     // further out a block of colour is all that can be seen. Images and
     // PDFs still show; boards and Kanbans become blocks too, since drawing
     // their contents that small costs the most.
-    final textual = a.kind == ArtifactKind.document || a.kind == ArtifactKind.kanban || a.kind == ArtifactKind.board;
+    // A Kanban card of counts is made to be read zoomed out: it keeps them.
+    final counts = a.kind == ArtifactKind.kanban && node.compact;
+    final textual =
+        a.kind == ArtifactKind.document || (a.kind == ArtifactKind.kanban && !counts) || a.kind == ArtifactKind.board;
     if (textual && detail == CardDetail.swatch && !nestedFocused) {
       // The topic's colour, outlined in the status colour when there is one.
       final status = statusOf(ws.project.schema, a);
@@ -461,7 +464,7 @@ class _ArtifactCard extends StatelessWidget {
       );
     }
     final compact =
-        (a.kind == ArtifactKind.document || a.kind == ArtifactKind.kanban) &&
+        (a.kind == ArtifactKind.document || (a.kind == ArtifactKind.kanban && !counts)) &&
         detail != CardDetail.full &&
         !nestedFocused;
     final threads = ws.project.threadsFor(a.id).length;
@@ -598,7 +601,7 @@ class _ArtifactCard extends StatelessWidget {
           padding: const EdgeInsets.all(4),
           child: nestedFocused
               ? KanbanScreen(key: ValueKey('kanban-${node.id}'), kanbanId: a.id, inPlace: true)
-              : KanbanPreview(kanbanId: a.id, maxCards: 6, fit: false),
+              : KanbanPreview(kanbanId: a.id, maxCards: 6, fit: false, view: node.kanbanView, counts: node.compact),
         );
       case ArtifactKind.folder:
         final inside = ws.project.children(a.id);

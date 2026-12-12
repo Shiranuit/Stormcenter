@@ -56,6 +56,7 @@ class BoardNode {
     this.members,
     this.group,
     this.compact = false,
+    this.kanbanView,
   }) : shape = shapeName(shape),
        sides = shapeSides(shape, sides);
 
@@ -132,8 +133,13 @@ class BoardNode {
   String? group;
 
   /// A document card sized on purpose to its title and opening only (fit
-  /// with lead): not reported as cut.
+  /// with lead): not reported as cut. A Kanban card: only its groups'
+  /// counts.
   bool compact;
+
+  /// A Kanban card: the view it shows (an id of the Kanban's views); null
+  /// for its first.
+  String? kanbanView;
 
   factory BoardNode.fromJson(Map<String, Object?> json) => BoardNode(
     id: json['id'] as String,
@@ -157,6 +163,7 @@ class BoardNode {
     members: (json['members'] as List?)?.cast<String>().toList(),
     group: json['group'] as String?,
     compact: json['compact'] == true,
+    kanbanView: json['kanbanView'] as String?,
   );
 
   Map<String, Object?> toJson() => {
@@ -179,6 +186,7 @@ class BoardNode {
     if (type == BoardNodeType.frame) 'members': members ?? const <String>[],
     if (group != null) 'group': group,
     if (compact) 'compact': true,
+    'kanbanView': ?kanbanView,
   };
 }
 
