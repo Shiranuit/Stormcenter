@@ -1044,8 +1044,12 @@ class KanbanPreview extends StatelessWidget {
     this.fit = true,
     this.view,
     this.counts = false,
+    this.title,
   });
   final String kanbanId;
+
+  /// With [counts], a heading drawn above the tiles, at their scale.
+  final String? title;
   final int maxCards;
 
   /// Scale the columns down to fit the width, else draw them at their size
@@ -1079,8 +1083,9 @@ class KanbanPreview extends StatelessWidget {
     }
     final groups = resolved.groups;
     if (groups.isEmpty) return const SizedBox.shrink();
+    if (counts) return _counts(context, project, kanban, groups);
     const gap = 12.0, pad = 10.0;
-    final width = counts ? kanbanCountWidth : _columnWidth;
+    const width = _columnWidth;
     final natural = groups.length * (width + gap) - gap + 2 * pad;
     KanbanColumn? columnOf(ViewGroup g) => g.column == null ? null : kanban.columns.where((c) => c.id == g.column).firstOrNull;
     Widget title(ViewGroup g) {
@@ -1112,30 +1117,6 @@ class KanbanPreview extends StatelessWidget {
             : 1.0;
         Widget column(ViewGroup g) {
           final cards = [for (final id in g.cards.toSet()) ?project.artifact(id)];
-          if (counts) {
-            final color = g.color == null ? scheme.primary : Color(int.parse('ff${g.color!.substring(1)}', radix: 16));
-            return Container(
-              width: width,
-              padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
-              decoration: BoxDecoration(
-                color: scheme.surfaceContainer,
-                borderRadius: BorderRadius.circular(10),
-                border: Border(left: BorderSide(color: color, width: 4)),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  title(g),
-                  const SizedBox(height: 6),
-                  Text(
-                    '${cards.length}',
-                    style: TextStyle(fontSize: 30, fontWeight: FontWeight.w700, color: color, height: 1.1),
-                  ),
-                ],
-              ),
-            );
-          }
           final c = columnOf(g);
           return Container(
             width: width,
@@ -1179,17 +1160,13 @@ class KanbanPreview extends StatelessWidget {
         final row = Padding(
           padding: const EdgeInsets.all(pad),
           child: Row(
-            crossAxisAlignment: bounded && !counts ? CrossAxisAlignment.stretch : CrossAxisAlignment.start,
+            crossAxisAlignment: bounded ? CrossAxisAlignment.stretch : CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
             children: [
               for (final (i, g) in groups.indexed) ...[if (i > 0) const SizedBox(width: gap), column(g)],
             ],
           ),
         );
-        // Counts grow and shrink with the card, to be read zoomed out.
-        if (counts && constraints.hasBoundedWidth && bounded) {
-          return FittedBox(fit: BoxFit.contain, alignment: Alignment.topLeft, child: row);
-        }
         if (!fit && constraints.hasBoundedWidth && natural > constraints.maxWidth) {
           return ClipRect(
             child: OverflowBox(alignment: Alignment.topLeft, minWidth: natural, maxWidth: natural, child: row),
@@ -1207,6 +1184,104 @@ class KanbanPreview extends StatelessWidget {
             ),
           ),
         );
+      },
+    );
+  }
+
+  /// Each group as a tile with its count, side by side across the whole
+  /// width, the [title] above them: scaled as one to the height given, so
+  /// a bigger card shows bigger numbers, readable zoomed out.
+  Widget _counts(BuildContext context, Project project, Kanban kanban, List<ViewGroup> groups) {
+    final scheme = Theme.of(context).colorScheme;
+    const gap = 12.0, pad = 10.0;
+    final height = kanbanCountsHeight - 8;
+    Color colorOf(ViewGroup g) {
+      if (g.color case final c?) return Color(int.parse('ff${c.substring(1)}', radix: 16));
+      final column = g.column == null ? null : kanban.columns.where((c) => c.id == g.column).firstOrNull;
+      if (column?.field == 'status') {
+        if (_statusOption(project, kanban, column!.value!) case final status?) return statusColor(status, scheme);
+      }
+      return scheme.primary;
+    }
+
+    Widget tile(ViewGroup g) {
+      final color = colorOf(g);
+      final count = {for (final id in g.cards) if (project.artifact(id) != null) id}.length;
+      return Container(
+        height: kanbanCountTileHeight,
+        padding: const EdgeInsets.fromLTRB(14, 10, 12, 8),
+        decoration: BoxDecoration(
+          color: scheme.surfaceContainer,
+          borderRadius: BorderRadius.circular(10),
+          border: Border(left: BorderSide(color: color, width: 5)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              g.title.isEmpty ? 'None' : g.title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14, color: scheme.onSurface),
+            ),
+            const Spacer(),
+            Text('$count', style: TextStyle(fontSize: 32, fontWeight: FontWeight.w700, color: color, height: 1.05)),
+          ],
+        ),
+      );
+    }
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        // The scale the card's height allows, and so how wide the row is at
+        // that scale: the tiles share it.
+        final scale = constraints.hasBoundedHeight ? constraints.maxHeight / height : 1.0;
+        final n = groups.length;
+        final minimum = n * (120 + gap) - gap + 2 * pad;
+        final logical = constraints.hasBoundedWidth && scale > 0
+            ? math.max(constraints.maxWidth / scale, minimum)
+            : n * (kanbanCountWidth + gap) - gap + 2 * pad;
+        final tileWidth = (logical - 2 * pad - gap * (n - 1)) / n;
+        final content = SizedBox(
+          width: logical,
+          height: height,
+          child: Padding(
+            padding: const EdgeInsets.all(pad),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (title != null)
+                  SizedBox(
+                    height: kanbanCountTitleHeight,
+                    child: Row(
+                      children: [
+                        Icon(Icons.view_kanban_outlined, size: 17, color: scheme.onSurfaceVariant),
+                        const SizedBox(width: 6),
+                        Flexible(
+                          child: Text(
+                            title!,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                Row(
+                  children: [
+                    for (final (i, g) in groups.indexed) ...[
+                      if (i > 0) const SizedBox(width: gap),
+                      SizedBox(width: tileWidth, child: tile(g)),
+                    ],
+                  ],
+                ),
+              ],
+            ),
+          ),
+        );
+        if (!constraints.hasBoundedHeight || !constraints.hasBoundedWidth) return content;
+        return FittedBox(fit: BoxFit.contain, alignment: Alignment.topLeft, child: content);
       },
     );
   }
