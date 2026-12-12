@@ -17,9 +17,11 @@ class Settings {
   /// Documents use the page's whole width rather than a reading column.
   bool fullWidth;
 
-  static Settings load() {
+  /// The settings in [configDir] (tests give their own), else in the
+  /// user's config folder.
+  static Settings load({String? configDir}) {
     final env = Platform.environment;
-    final base = env['XDG_CONFIG_HOME'] ??
+    final base = configDir ?? env['XDG_CONFIG_HOME'] ??
         p.join(env['HOME'] ?? Directory.systemTemp.path, '.config');
     final file = File(p.join(base, 'stormcenter', 'settings.json'));
     // Settings saved before the rename (Brainstorm → Stormcenter) carry over.

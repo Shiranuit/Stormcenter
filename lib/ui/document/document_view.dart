@@ -452,51 +452,19 @@ class _HeaderState extends State<_Header> {
   }
 }
 
-/// A document page's layout: its properties in the page or in the side
-/// panel, and a reading column or the page's whole width. For every
-/// document, kept between sessions.
+/// Opens the page's layout (its properties in the page or in the side
+/// panel, a reading column or the whole width) in the side panel's View
+/// tab.
 class PageLayoutButton extends StatelessWidget {
   const PageLayoutButton({super.key});
 
   @override
-  Widget build(BuildContext context) {
-    final layout = AppScope.pageLayout(context);
-    final scheme = Theme.of(context).colorScheme;
-    PopupMenuItem<String> item(String value, String label, bool on) => CheckedPopupMenuItem(
-      value: value,
-      checked: on,
-      height: 34,
-      child: Text(label),
-    );
-    return PopupMenuButton<String>(
-      tooltip: 'Page layout',
-      position: PopupMenuPosition.under,
-      onSelected: (v) {
-        final app = AppScope.read(context);
-        switch (v) {
-          case 'panel':
-            app.setPageLayout(propertiesInPanel: !layout.panel);
-          case 'full':
-            app.setPageLayout(fullWidth: !layout.full);
-        }
-      },
-      itemBuilder: (_) => [
-        item('panel', 'Properties in the side panel', layout.panel),
-        item('full', 'Full width', layout.full),
-      ],
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(Icons.view_sidebar_outlined, size: 16, color: scheme.onSurfaceVariant),
-            const SizedBox(width: 6),
-            Text('Layout', style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant)),
-          ],
-        ),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => _HeaderButton(
+    icon: Icons.view_sidebar_outlined,
+    label: 'Layout',
+    tooltip: 'Page layout, in the View tab of the side panel',
+    onPressed: () => WorkspaceScope.read(context).showViewSettings(),
+  );
 }
 
 class _HeaderButton extends StatelessWidget {
