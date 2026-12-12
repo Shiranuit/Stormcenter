@@ -11,6 +11,7 @@ The MCP `guide` tool explains each tool. This skill says how to use them well, a
 
 | Task | Read |
 |---|---|
+| What Stormcenter can do, by goal, with the tool for each: search syntax, type workflows, tags, Kanban views (filter, group, swimlanes, sort), whiteboard options. Read it before saying something can't be done, or before doing by hand what a setting does | [references/features.md](references/features.md) |
 | Setting up or reorganising folders, the overview, where boards, Kanbans and sources live | [references/project-tree.md](references/project-tree.md) |
 | Templates for recurring document shapes, and the moves allowed between statuses (a type's workflow) | [references/project-tree.md](references/project-tree.md), section "Templates and workflows" |
 | An imported project: states kept in tags (`decided`, `leaning`), relation types to retire, `find_problems` reporting "status in a tag" | [references/project-tree.md](references/project-tree.md), section "Statuses held in tags" |
