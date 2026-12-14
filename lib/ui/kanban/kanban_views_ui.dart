@@ -318,7 +318,7 @@ class _ViewBoard extends StatelessWidget {
               padding: const EdgeInsets.only(right: 7),
               child: Container(width: 9, height: 9, decoration: BoxDecoration(color: c, shape: BoxShape.circle)),
             ),
-          Expanded(child: ClippedText(g.title, maxLines: 2, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14))),
+          Expanded(child: ClippedText(_plainTitle(view.group, g.key, g.title), maxLines: 2, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14))),
           _countPill(scheme, {...g.cards}.length),
           IconButton(
             tooltip: 'Hide this group',
@@ -419,7 +419,9 @@ class _ViewBoard extends StatelessWidget {
               ),
               for (final (i, lane) in resolved.lanes.indexed)
                 _Lane(
-                  title: lane.title,
+                  key: ValueKey('lane/${lane.key}'),
+                  id: 'lane/$kanbanId/${view.id}/${lane.key}',
+                  title: _plainTitle(view.subgroup, lane.key, lane.title),
                   color: lane.color,
                   count: {for (final g in groups) ...g.lanes[i].cards}.length,
                   child: Row(
@@ -443,9 +445,12 @@ class _ViewBoard extends StatelessWidget {
   }
 }
 
-/// A swimlane: its title, its count, and its row, which can be folded.
+/// A swimlane: a header bar across the board, with its title and its count,
+/// over its row of cells. Lanes start folded; one opened stays open while
+/// the app runs.
 class _Lane extends StatefulWidget {
-  const _Lane({required this.title, required this.color, required this.count, required this.child});
+  const _Lane({super.key, required this.id, required this.title, required this.color, required this.count, required this.child});
+  final String id;
   final String title;
   final String? color;
   final int count;
@@ -456,36 +461,55 @@ class _Lane extends StatefulWidget {
 }
 
 class _LaneState extends State<_Lane> {
-  bool _folded = false;
+  late bool _open = PageStorage.maybeOf(context)?.readState(context, identifier: widget.id) as bool? ?? false;
+
+  void _toggle() {
+    setState(() => _open = !_open);
+    PageStorage.maybeOf(context)?.writeState(context, _open, identifier: widget.id);
+  }
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        InkWell(
-          onTap: () => setState(() => _folded = !_folded),
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(4, 14, 4, 6),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(_folded ? Icons.chevron_right_rounded : Icons.expand_more_rounded, size: 18),
-                if (hexColor(widget.color) case final c?)
-                  Padding(
-                    padding: const EdgeInsets.only(left: 4, right: 6),
-                    child: Container(width: 9, height: 9, decoration: BoxDecoration(color: c, shape: BoxShape.circle)),
+    final color = hexColor(widget.color);
+    return Padding(
+      padding: const EdgeInsets.only(top: 10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(right: 12),
+            child: Material(
+              color: scheme.surfaceContainerHigh,
+              clipBehavior: Clip.antiAlias,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+              child: InkWell(
+                onTap: _toggle,
+                child: Container(
+                  decoration: color == null ? null : BoxDecoration(border: Border(left: BorderSide(color: color, width: 4))),
+                  padding: EdgeInsets.fromLTRB(color == null ? 12 : 8, 11, 14, 11),
+                  child: Row(
+                    children: [
+                      Icon(
+                        _open ? Icons.expand_more_rounded : Icons.chevron_right_rounded,
+                        size: 20,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                      const SizedBox(width: 8),
+                      Flexible(
+                        child: ClippedText(widget.title, maxLines: 1, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
+                      ),
+                      const SizedBox(width: 10),
+                      _countPill(scheme, widget.count),
+                    ],
                   ),
-                Text(widget.title, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5)),
-                const SizedBox(width: 8),
-                _countPill(scheme, widget.count),
-              ],
+                ),
+              ),
             ),
           ),
-        ),
-        if (!_folded) widget.child,
-      ],
+          if (_open) Padding(padding: const EdgeInsets.only(top: 8), child: widget.child),
+        ],
+      ),
     );
   }
 }
@@ -666,7 +690,7 @@ class _ViewRows extends StatelessWidget {
           ),
         for (final g in resolved.groups)
           _RowGroup(
-            title: hasGroups ? g.title : null,
+            title: hasGroups ? _plainTitle(view.group, g.key, g.title) : null,
             color: g.color,
             count: {...g.cards}.length,
             onDrop: (data) => _dropInView(context, kanbanId, kanban, view, data, group: g.key, lane: g.lanes.first.key),
@@ -676,7 +700,7 @@ class _ViewRows extends StatelessWidget {
                   for (final id in g.lanes[i].cards) ?(ws.project.artifact(id) == null ? null : row(ws.project.artifact(id)!, g, lane.key))
                 else if (g.lanes[i].cards.isNotEmpty || !view.hideEmpty)
                   _RowGroup(
-                    title: lane.title,
+                    title: _plainTitle(view.subgroup, lane.key, lane.title),
                     color: lane.color,
                     count: g.lanes[i].cards.length,
                     nested: true,
