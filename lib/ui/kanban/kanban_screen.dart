@@ -24,6 +24,9 @@ part 'kanban_views_ui.dart';
 
 const _columnWidth = kanbanColumnWidth;
 
+/// A group or lane title as shown: a tag plain, without its `#`.
+String _plainTitle(String? by, String key, String title) => by == 'tags' && key.isNotEmpty ? key : title;
+
 /// A Kanban board: columns of cards, each card an artifact. Order within a
 /// column is priority. Drag cards between and within columns, or drag rows
 /// in from the tree. A column tied to a value (a status, a field's option,
@@ -901,7 +904,7 @@ class KanbanPreview extends StatelessWidget {
     }
     final groups = resolved.groups;
     if (groups.isEmpty) return const SizedBox.shrink();
-    if (counts) return _counts(context, project, kanban, groups);
+    if (counts) return _counts(context, project, kanban, groups, by: resolved.view.group);
     const gap = 12.0, pad = 10.0;
     const width = _columnWidth;
     final natural = groups.length * (width + gap) - gap + 2 * pad;
@@ -917,7 +920,7 @@ class KanbanPreview extends StatelessWidget {
           ],
           Flexible(
             child: ClippedText(
-              g.title.isEmpty ? 'None' : g.title,
+              g.title.isEmpty ? 'None' : _plainTitle(resolved.view.group, g.key, g.title),
               maxLines: 2,
               style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
             ),
@@ -1009,7 +1012,7 @@ class KanbanPreview extends StatelessWidget {
   /// Each group as a tile with its count, side by side across the whole
   /// width, the [title] above them: scaled as one to the height given, so
   /// a bigger card shows bigger numbers, readable zoomed out.
-  Widget _counts(BuildContext context, Project project, Kanban kanban, List<ViewGroup> groups) {
+  Widget _counts(BuildContext context, Project project, Kanban kanban, List<ViewGroup> groups, {String? by}) {
     final scheme = Theme.of(context).colorScheme;
     const gap = 12.0, pad = 10.0;
     final height = kanbanCountsHeight - 8;
@@ -1036,7 +1039,7 @@ class KanbanPreview extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            ClippedText(g.title.isEmpty ? 'None' : g.title, maxLines: 1, style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14, color: scheme.onSurface)),
+            ClippedText(g.title.isEmpty ? 'None' : _plainTitle(by, g.key, g.title), maxLines: 1, style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14, color: scheme.onSurface)),
             const Spacer(),
             Text('$count', style: TextStyle(fontSize: 32, fontWeight: FontWeight.w700, color: color, height: 1.05)),
           ],

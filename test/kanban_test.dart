@@ -322,5 +322,28 @@ void main() {
     expect(find.descendant(of: panel, matching: find.text('Kanban columns')), findsNothing);
     expect(find.descendant(of: panel, matching: find.text('Type')), findsWidgets);
   });
-}
 
+  testWidgets('swimlanes are header bars, folded until opened', variant: TargetPlatformVariant.only(TargetPlatform.linux), (
+    tester,
+  ) async {
+    final k = project.createArtifact(title: 'Plan', kind: ArtifactKind.kanban);
+    final a = project.createArtifact(title: 'Parry', tags: ['combat']);
+    final b = project.createArtifact(title: 'Map screen', tags: ['ui']);
+    project.placeOnKanban(k.id, a.id);
+    project.placeOnKanban(k.id, b.id);
+    project.saveKanbanView(k.id, KanbanView(id: 'va', name: 'Lanes')..subgroup = 'tags', keepColumns: false);
+    await pumpApp(tester, k.id);
+    Finder onBoard(String text) => find.descendant(of: find.byType(KanbanScreen), matching: find.text(text));
+
+    expect(onBoard('combat'), findsOneWidget);
+    expect(onBoard('Parry'), findsNothing, reason: 'a lane starts folded');
+    await tester.tap(onBoard('combat'));
+    await tester.pumpAndSettle();
+    expect(onBoard('Parry'), findsOneWidget);
+    expect(onBoard('Map screen'), findsNothing, reason: 'the other lane stays folded');
+    await tester.tap(onBoard('combat'));
+    await tester.pumpAndSettle();
+    expect(onBoard('Parry'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+}

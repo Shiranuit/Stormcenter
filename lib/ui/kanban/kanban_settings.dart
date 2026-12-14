@@ -415,7 +415,7 @@ class _KanbanViewPanelState extends State<KanbanViewPanel> {
                 ),
               ),
             ),
-            label: g.title.isEmpty ? 'None' : g.title,
+            label: g.title.isEmpty ? 'None' : _plainTitle(view.group, g.key, g.title),
             value: '${{...g.cards}.length}',
             dimmed: hidden.contains(g.key),
             trailing: PanelEye(
