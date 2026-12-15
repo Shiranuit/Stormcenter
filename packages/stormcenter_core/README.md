@@ -7,7 +7,7 @@ The library is pure Dart (`package:stormcenter_core/stormcenter_core.dart`), so 
 ## Import flat markdown
 
 ```sh
-dart run bin/stormcenter_import.dart --project ~/stormcenter-projects/game --name "Voxel game" ../../brainstorm
+dart run bin/stormcenter_import.dart --project ~/stormcenter-projects/game --name "My game" path/to/notes
 ```
 
 Creates the project if it doesn't exist. Each `.md` file becomes a tree split at `##`/`###`, and "favourites" sections are linked to the blocks they pick.

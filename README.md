@@ -9,7 +9,6 @@ Design and file format: [`docs/DESIGN.md`](docs/DESIGN.md).
 - `lib/`: the Flutter app (Linux desktop).
 - `packages/stormcenter_core/`: the pure Dart model, the markdown importer and the MCP server. See its [README](packages/stormcenter_core/README.md).
 - `tool/install.sh`: builds and installs the app for the current user.
-- `brainstorm/`: the original flat notes of the game brainstorm.
 
 ## Install
 
@@ -30,7 +29,7 @@ A project is a folder with a `project.yaml`. To turn flat markdown into one:
 
 ```sh
 cd packages/stormcenter_core
-dart run bin/stormcenter_import.dart --project ~/stormcenter-projects/game --name "Voxel game" ../../brainstorm
+dart run bin/stormcenter_import.dart --project ~/stormcenter-projects/game --name "My game" path/to/notes
 ```
 
 ## Use
