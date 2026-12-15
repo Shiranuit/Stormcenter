@@ -19,7 +19,7 @@ dart compile exe bin/stormcenter_mcp.dart -o build/stormcenter_mcp
 claude mcp add stormcenter -- "$PWD/build/stormcenter_mcp" --project ~/stormcenter-projects/game
 ```
 
-A stdio server with 23 tools: navigation, editing, promotion, relations, comments and whiteboards. Before every call it reloads only the files that changed on disk.
+A stdio server: navigation, editing, templates and fields, relations, comments, Kanbans and whiteboards. Its `guide` tool explains the others. Before every call it reloads only the files that changed on disk. To set it up in Claude Code with a `.mcp.json`, see the [main README](../../README.md#claude-code).
 
 ## Tests
 
