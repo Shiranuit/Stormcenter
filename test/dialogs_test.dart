@@ -1,4 +1,8 @@
+import 'dart:io';
+
+import 'package:path/path.dart' as p;
 import 'package:stormcenter/ui/dialogs.dart';
+import 'package:stormcenter_core/stormcenter_core.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -41,5 +45,16 @@ void main() {
     await tester.tap(find.text('Cancel'));
     await tester.pumpAndSettle();
     expect(await result, isNull);
+  });
+
+  test('a search hit reads its links as their labels', () {
+    final dir = Directory.systemTemp.createTempSync('stormcenter_snippet');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final project = Project.create(p.join(dir.path, 'proj'), name: 'Snippets');
+    final tide = project.createArtifact(title: 'Spring tides');
+    expect(
+      plainSnippet(project, 'Never hungry during a [[${tide.id}|spring tide]], see [[${tide.id}]] and **[[nope]]**.'),
+      'Never hungry during a spring tide, see Spring tides and nope.',
+    );
   });
 }

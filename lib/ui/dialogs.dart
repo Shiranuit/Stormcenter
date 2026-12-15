@@ -304,7 +304,7 @@ class _ArtifactSearchState extends State<ArtifactSearch> {
                                     if (h.snippet != null)
                                       Padding(
                                         padding: const EdgeInsets.only(top: 2),
-                                        child: ClippedText(h.snippet!.replaceAll(RegExp(r'\*\*|__|`'), ''), maxLines: 2, style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant)),
+                                        child: ClippedText(plainSnippet(ws.project, h.snippet!), maxLines: 2, style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant)),
                                       ),
                                   ],
                                 ),
@@ -363,6 +363,16 @@ Future<void> showCardSearch(
 }
 
 /// The search palette (Ctrl+K). [query] prefills it, e.g. `#combat`.
+/// A search hit's text as read: links as their label (or the title of what
+/// they point to), without bold, italics or code marks.
+String plainSnippet(Project project, String text) => text
+    .replaceAllMapped(RegExp(r'!?\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|([^\]]*))?\]\]'), (m) {
+      final label = m[2]?.trim();
+      if (label != null && label.isNotEmpty) return label;
+      return project.artifact(m[1]!.trim())?.title ?? m[1]!.trim();
+    })
+    .replaceAll(RegExp(r'\*\*|__|`'), '');
+
 Future<void> showSearchPalette(BuildContext context, {String query = ''}) {
   final ws = WorkspaceScope.read(context);
   return showDialog<void>(
