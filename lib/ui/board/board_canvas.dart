@@ -727,6 +727,15 @@ class BoardCanvasState extends State<BoardCanvas> {
     _viewChanged();
   }
 
+  /// Centres the view on [point], in board units, at [zoom].
+  void showPoint(Offset point, {double zoom = 1}) {
+    setState(() {
+      _zoom = zoom.clamp(_minZoom, _maxZoom);
+      _pan = Offset(_size.width / 2, _size.height / 2) - point * _zoom;
+    });
+    _viewChanged();
+  }
+
   void zoomBy(double factor, [Offset? around]) {
     final at = around ?? Offset(_size.width / 2, _size.height / 2);
     final next = (_zoom * factor).clamp(_minZoom, _maxZoom);

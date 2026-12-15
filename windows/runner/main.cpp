@@ -2,6 +2,8 @@
 #include <flutter/flutter_view_controller.h>
 #include <windows.h>
 
+#include <cwchar>
+
 #include "flutter_window.h"
 #include "utils.h"
 
@@ -27,6 +29,14 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   FlutterWindow window(project);
   Win32Window::Point origin(10, 10);
   Win32Window::Size size(1280, 720);
+  // STORMCENTER_WINDOW=1600x960 opens the window at that size (screenshots).
+  wchar_t requested[32];
+  unsigned int width = 0, height = 0;
+  if (::GetEnvironmentVariableW(L"STORMCENTER_WINDOW", requested, 32) > 0 &&
+      swscanf_s(requested, L"%ux%u", &width, &height) == 2 && width >= 400 &&
+      height >= 300) {
+    size = Win32Window::Size(width, height);
+  }
   if (!window.Create(L"Stormcenter", origin, size)) {
     return EXIT_FAILURE;
   }
