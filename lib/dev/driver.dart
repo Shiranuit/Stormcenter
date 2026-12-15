@@ -188,6 +188,20 @@ Future<void> _run(Map<String, Object?> step, AppState app) async {
         orElse: () => throw StateError('No card "$title"'),
       );
       c.showNode(node.id, zoom: (step['zoom'] as num?)?.toDouble() ?? 1);
+    case {'showAt': [final num x, final num y]}:
+      // Centres the open board on a point, in board units.
+      BoardCanvasState? canvas;
+      void visit(Element e) {
+        if (e is StatefulElement && e.state is BoardCanvasState && (e.state as BoardCanvasState).widget.depth == 0) {
+          canvas = e.state as BoardCanvasState;
+        }
+        e.visitChildren(visit);
+      }
+      WidgetsBinding.instance.rootElement!.visitChildren(visit);
+      (canvas ?? (throw StateError('No board open'))).showPoint(
+        Offset(x.toDouble(), y.toDouble()),
+        zoom: (step['zoom'] as num?)?.toDouble() ?? 1,
+      );
     case {'tapAt': [final num x, final num y]}:
       await _clickAt(Offset(x.toDouble(), y.toDouble()));
     case {'dragAt': [final num x1, final num y1, final num x2, final num y2]}:
