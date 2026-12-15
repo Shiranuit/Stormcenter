@@ -14,35 +14,60 @@ A project is a plain folder of markdown and JSON files: readable without the app
 
 Each document is markdown with a template's fields beside it: status, priority, milestone, whatever the project tracks. Links between documents are typed (*expands*, *depends on*, *alternative to*, *questions*...), and the side panel shows them both ways, with the boards and Kanbans the document is on. Comments thread on a page or a block; mention `@claude` in one to hand Claude a task.
 
+<details>
+<summary>Screenshot: a document, its links and its comments</summary>
+
 ![A document with its tags, a table and links in its text, and its comment threads in the side panel](docs/screenshots/document.png)
+
+</details>
 
 ### Kanbans and views
 
 A Kanban orders documents in columns, tied to a status, a field value or a tag, so moving a card changes the document. Every Kanban can have several views: a board grouped by any field with swimlanes for a second one, a table with values edited in place, or a list, each with its own filter and sort.
 
+<details>
+<summary>Screenshots: swimlanes by milestone, and the same Kanban as a table</summary>
+
 ![A Kanban board with a swimlane per milestone, cards showing their priority, area and estimate](docs/screenshots/kanban-swimlanes.png)
 
 ![The same Kanban as a table, grouped by status, with its view settings in the side panel](docs/screenshots/kanban-table.png)
+
+</details>
 
 ### Templates and rules
 
 Templates are the kinds of document in a project: their fields, the values each field takes and their colours, what a new document starts with, and the text it starts from. Rules keep things honest: which statuses can follow which, number ranges, and fields that must be filled before a status. Claude goes through the same rules, so it can't skip a step either.
 
+<details>
+<summary>Screenshots: a template and its fields, and a status workflow</summary>
+
 ![A template page with its fields, and the Priority field open in the side panel with its coloured values](docs/screenshots/template.png)
 
 ![A status workflow drawn as a diagram: drag from one status to another to add a move](docs/screenshots/template-rule.png)
+
+</details>
 
 ### Whiteboards and diagrams
 
 Whiteboards hold document cards, sticky notes, frames, shapes, arrows, pictures, videos, PDFs, live web pages, Kanbans and other whiteboards, which open in place. A connector between two cards is a real relation between the documents. Flowcharts come in from Mermaid source.
 
+<details>
+<summary>Screenshot: a flowchart made from Mermaid</summary>
+
 ![A flowchart made from Mermaid source: shapes, a decision diamond and labelled arrows](docs/screenshots/diagram.png)
+
+</details>
 
 ### Search
 
 Ctrl+K finds anything, with filters as you type: `status:favoured,decided`, `type:task`, `priority:P1`, `#tag`, `OR` and parentheses.
 
+<details>
+<summary>Screenshot: the search palette</summary>
+
 ![The search palette filtering on a word and two statuses](docs/screenshots/search.png)
+
+</details>
 
 ### And also
 
