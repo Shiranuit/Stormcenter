@@ -9,6 +9,7 @@ A desktop brainstorming tool: a tree of documents, typed links, whiteboards, Kan
 | `app/` | The app. Run `stormcenter.exe` (Windows), `stormcenter` (Linux) or `stormcenter.app` (macOS). |
 | `stormcenter_mcp` (`stormcenter_mcp.exe` on Windows) | The MCP server that lets Claude Code read and edit a Stormcenter project. |
 | `skills/stormcenter/` | The Claude Code skill: how to organise a project well (Kanbans, whiteboard layouts, glossaries...). |
+| `LICENSE` | MIT. |
 
 Keep the folder somewhere stable, for example `C:\Tools\Stormcenter`, `~/.local/share/stormcenter` or `~/Applications/Stormcenter`: Claude Code configs will point into it.
 
