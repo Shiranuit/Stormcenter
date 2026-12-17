@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/logo/stormcenter.svg" width="128" alt="Stormcenter logo: a tornado lifting sticky notes"></p>
+
 # Stormcenter
 
 **A desktop brainstorming tool that keeps up with how ideas actually grow.** Ideas branch into a tree, link to each other with typed relations, carry a status and fields from their template, get ordered on Kanbans and laid out on whiteboards that can nest. Claude Code works on the same files through an MCP server, and every change shows up live.
@@ -177,6 +179,7 @@ After you update Stormcenter, put the new server where `command` points and rest
 - `docs/skill/stormcenter/`: the Claude Code skill.
 - `tool/install.sh`: builds and installs the app for the current user (Linux).
 - `.github/workflows/release.yml`: on a `v*` tag, builds the Windows, Linux and macOS zips and attaches them to that release; `tool/release/README.md` is the README inside them.
+- `tool/make_icons.py`: draws the logo (`docs/logo/stormcenter.svg`) and writes every app icon from it.
 
 ## Test
 
@@ -184,3 +187,7 @@ After you update Stormcenter, put the new server where `command` points and rest
 flutter test                                   # app widget tests
 (cd packages/stormcenter_core && dart test)     # model, importer, MCP server, watcher
 ```
+
+## License
+
+[MIT](LICENSE). The bundled Inter and JetBrains Mono fonts are under the SIL Open Font License (`assets/fonts/*-OFL.txt`).

@@ -85,6 +85,7 @@ jobs:
           cp "out/${{ matrix.mcp }}" "$root/"
           cp -R docs/skill/stormcenter "$root/skills/"
           cp tool/release/README.md "$root/"
+          cp LICENSE "$root/"
           cd dist
           case "${{ matrix.platform }}" in
             windows) 7z a -tzip "$name.zip" Stormcenter ;;
