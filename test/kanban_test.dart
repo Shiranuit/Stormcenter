@@ -6,6 +6,7 @@ import 'package:stormcenter/app/theme.dart';
 import 'package:stormcenter/state/workspace.dart';
 import 'package:stormcenter/ui/document/document_view.dart';
 import 'package:stormcenter/ui/kanban/kanban_screen.dart';
+import 'package:stormcenter/ui/side_panel.dart';
 import 'package:stormcenter/ui/workspace_screen.dart';
 import 'package:stormcenter_core/stormcenter_core.dart';
 import 'package:flutter/gestures.dart';
@@ -302,7 +303,7 @@ void main() {
     expect(project.readKanban(k.id).scope.folder, folder.id);
 
     // The links stay one tab away, and Kanbans then open on them.
-    await tester.tap(find.byTooltip('Links'));
+    await tester.tap(find.descendant(of: find.byType(SidePanel), matching: find.text('Links')));
     await tester.pumpAndSettle();
     expect(panel, findsNothing);
     expect(tester.takeException(), isNull);

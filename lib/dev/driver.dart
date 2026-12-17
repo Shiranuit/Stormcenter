@@ -23,9 +23,9 @@ final screenshotKey = GlobalKey();
 /// `{"open": "<title substring or id>", "anchor": "..."}`,
 /// `{"tab": "tree|questions|parked"}`, `{"expand": "<title substring>"}`,
 /// `{"palette": true}`, `{"link": true}`, `{"pop": true}`,
-/// `{"mutate": "status:question"}`, `{"panel": "links|comments|claude"}`,
-/// `{"comment": "text", "on": "block snippet"}`, `{"chat": "message"}`,
-/// `{"tap": "visible text", "index": 0}`, `{"dragAt": [x1, y1, x2, y2]}`, `{"type": "text"}` (into the focused field), `{"waitAgent": ms}`, `{"wait": ms}`, `{"shot": "out.png"}`,
+/// `{"mutate": "status:question"}`, `{"panel": "links|comments|view"}`,
+/// `{"comment": "text", "on": "block snippet"}`,
+/// `{"tap": "visible text", "index": 0}`, `{"dragAt": [x1, y1, x2, y2]}`, `{"type": "text"}` (into the focused field), `{"wait": ms}`, `{"shot": "out.png"}`,
 /// `{"profileOpen": 40}` (opens that many artifacts and prints timings), `{"exit": true}`.
 Future<void> runDriver(String scriptPath, AppState app) async {
   final steps = (jsonDecode(File(scriptPath).readAsStringSync()) as List).cast<Map>();
@@ -114,22 +114,8 @@ Future<void> _run(Map<String, Object?> step, AppState app) async {
       final a = ws.current!;
       final snippet = step['on'] as String?;
       final anchor = snippet == null ? null : ws.mutate(label: 'Anchor block', (p) => p.anchorBlock(a.id, snippet: snippet));
-      final thread = ws.mutate(label: 'Comment', (p) => p.comment(artifactId: a.id, anchor: anchor, author: 'user', body: body),
-      );
+      ws.mutate(label: 'Comment', (p) => p.comment(artifactId: a.id, anchor: anchor, author: 'user', body: body));
       ws.showComments();
-      if (thread != null && body.contains('@claude')) ws.agent.replyInThread(thread);
-    case {'chat': final String message}:
-      final ws = _ws(app);
-      ws.panelTab = PanelTab.claude;
-      ws.agent.send(message, viewing: ws.current);
-    case {'waitAgent': final int ms}:
-      final ws = _ws(app);
-      final end = DateTime.now().add(Duration(milliseconds: ms));
-      await Future<void>.delayed(const Duration(milliseconds: 500));
-      while (DateTime.now().isBefore(end) &&
-          (ws.agent.chatRunning || ws.agent.threadRuns.isNotEmpty)) {
-        await Future<void>.delayed(const Duration(milliseconds: 300));
-      }
     case {'tap': final String text}:
       _tapText(text, index: (step['index'] as int?) ?? 0);
     case {'tapTooltip': final String text}:
