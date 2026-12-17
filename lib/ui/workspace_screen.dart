@@ -183,10 +183,11 @@ class _Toolbar extends StatelessWidget {
               style: TextButton.styleFrom(foregroundColor: scheme.onSurface),
               child: Row(
                 children: [
-                  Icon(
-                    Icons.bubble_chart_rounded,
-                    size: 18,
-                    color: scheme.primary,
+                  Image.asset(
+                    'assets/icon.png',
+                    width: 20,
+                    height: 20,
+                    filterQuality: FilterQuality.medium,
                   ),
                   const SizedBox(width: 8),
                   Text(
