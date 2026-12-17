@@ -1,0 +1,119 @@
+# Builds Stormcenter for Windows, Linux and macOS when a v* tag is pushed,
+# and attaches one zip per platform to that tag's release (created if it
+# doesn't exist yet). Each zip holds the app, the MCP server, the Claude
+# Code skill and a README on setting them up.
+#
+# Run it by hand (Actions > Release > Run workflow) to build the zips as
+# workflow artifacts without releasing anything.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+env:
+  FLUTTER_VERSION: '3.50.0'
+
+jobs:
+  build:
+    name: Build (${{ matrix.platform }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows
+            os: windows-latest
+            bundle: build/windows/x64/runner/Release
+            mcp: stormcenter_mcp.exe
+            arch: x64
+          - platform: linux
+            os: ubuntu-latest
+            bundle: build/linux/x64/release/bundle
+            mcp: stormcenter_mcp
+            arch: x64
+          - platform: macos
+            os: macos-latest
+            bundle: build/macos/Build/Products/Release/stormcenter.app
+            mcp: stormcenter_mcp
+            arch: arm64
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Linux build dependencies
+        if: matrix.platform == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev libstdc++-12-dev zip
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+
+      - name: Build the app
+        run: |
+          flutter pub get
+          flutter build ${{ matrix.platform }} --release
+
+      - name: Build the MCP server
+        working-directory: packages/stormcenter_core
+        run: |
+          dart pub get
+          mkdir -p "$GITHUB_WORKSPACE/out"
+          dart compile exe bin/stormcenter_mcp.dart -o "$GITHUB_WORKSPACE/out/${{ matrix.mcp }}"
+
+      - name: Package
+        id: package
+        run: |
+          version="${GITHUB_REF_NAME}"
+          [[ "$GITHUB_REF_TYPE" == tag ]] || version="dev-${GITHUB_SHA::7}"
+          name="Stormcenter-${version}-${{ matrix.platform }}-${{ matrix.arch }}"
+          root="dist/Stormcenter"
+          mkdir -p "$root/app" "$root/skills"
+          cp -R "${{ matrix.bundle }}" "$root/app/"
+          if [[ "${{ matrix.platform }}" != macos ]]; then
+            # Windows and Linux: the bundle's contents go straight into app/.
+            mv "$root/app/$(basename "${{ matrix.bundle }}")"/* "$root/app/"
+            rmdir "$root/app/$(basename "${{ matrix.bundle }}")"
+          fi
+          cp "out/${{ matrix.mcp }}" "$root/"
+          cp -R docs/skill/stormcenter "$root/skills/"
+          cp tool/release/README.md "$root/"
+          cd dist
+          case "${{ matrix.platform }}" in
+            windows) 7z a -tzip "$name.zip" Stormcenter ;;
+            linux)   zip -qry "$name.zip" Stormcenter ;;
+            macos)   ditto -c -k --keepParent Stormcenter "$name.zip" ;;
+          esac
+          echo "zip=dist/$name.zip" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: stormcenter-${{ matrix.platform }}
+          path: ${{ steps.package.outputs.zip }}
+          if-no-files-found: error
+
+  release:
+    name: Attach to the release
+    needs: build
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*.zip
+          fail_on_unmatched_files: true
+          generate_release_notes: true

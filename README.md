@@ -1,6 +1,6 @@
 # Stormcenter
 
-**A desktop brainstorming tool that keeps up with how ideas actually grow.** Ideas branch into a tree, link to each other with typed relations, carry a status and fields from their template, get ordered on Kanbans and laid out on whiteboards that can nest. Claude works on the same files, from the app's side panel or from Claude Code through MCP, and every change shows up live.
+**A desktop brainstorming tool that keeps up with how ideas actually grow.** Ideas branch into a tree, link to each other with typed relations, carry a status and fields from their template, get ordered on Kanbans and laid out on whiteboards that can nest. Claude Code works on the same files through an MCP server, and every change shows up live.
 
 A project is a plain folder of markdown and JSON files: readable without the app, easy to diff, and happy to live in git next to the code it is about.
 
@@ -12,7 +12,7 @@ A project is a plain folder of markdown and JSON files: readable without the app
 
 ### Documents
 
-Each document is markdown with a template's fields beside it: status, priority, milestone, whatever the project tracks. Links between documents are typed (*expands*, *depends on*, *alternative to*, *questions*...), and the side panel shows them both ways, with the boards and Kanbans the document is on. Comments thread on a page or a block; mention `@claude` in one to hand Claude a task.
+Each document is markdown with a template's fields beside it: status, priority, milestone, whatever the project tracks. Links between documents are typed (*expands*, *depends on*, *alternative to*, *questions*...), and the side panel shows them both ways, with the boards and Kanbans the document is on. Comments thread on a page or a block, and Claude Code reads and answers them.
 
 <details>
 <summary>Screenshot: a document, its links and its comments</summary>
@@ -73,10 +73,21 @@ Ctrl+K finds anything, with filters as you type: `status:favoured,decided`, `typ
 
 - **Questions** as documents of their own, open, leaning or answered, listed in their own tab, and answers that link to the decisions they shaped.
 - **Tags** with colours, descriptions and groups.
-- **Undo** for every action, Claude's runs from the app included, and a trash for everything deleted.
+- **Undo** for every action, and a trash for everything deleted, Claude's deletions included.
 - **Live sync**: edits made on disk, by Claude Code, git or a text editor, appear right away.
 
 ## Install
+
+Download the zip for your system from the [latest release](https://github.com/Shiranuit/Stormcenter/releases/latest): Windows (x64), Linux (x64) or macOS (Apple silicon). Each holds:
+
+- `app/`: the app;
+- `stormcenter_mcp` (`.exe` on Windows): the MCP server for [Claude Code](#claude-code);
+- `skills/stormcenter/`: the Claude Code skill;
+- a `README.md` on running the app and setting up Claude Code.
+
+Unzip it somewhere stable (Claude Code configs will point into it) and run `app/stormcenter` (`app\stormcenter.exe` on Windows, `app/stormcenter.app` on macOS). The builds aren't signed: on Windows, SmartScreen asks once (*More info*, *Run anyway*); on macOS, run `xattr -dr com.apple.quarantine /path/to/Stormcenter` before the first launch.
+
+### From source
 
 On Linux:
 
@@ -85,15 +96,7 @@ tool/install.sh            # release build into ~/.local/share/stormcenter, laun
 stormcenter [project-folder]
 ```
 
-Stormcenter then appears in the app menu (and through WSLg, in the Windows Start menu).
-
-On Windows, build it with Flutter and run `build\windows\x64\runner\Release\stormcenter.exe`:
-
-```sh
-flutter build windows --release
-```
-
-The Claude features in the app use your local `claude` CLI and its login.
+Stormcenter then appears in the app menu (and through WSLg, in the Windows Start menu). On Windows or macOS, build it with Flutter (`flutter build windows --release`, or `macos`) and run `build\windows\x64\runner\Release\stormcenter.exe` (or `build/macos/Build/Products/Release/stormcenter.app`).
 
 ## Run from source
 
@@ -117,14 +120,14 @@ dart run bin/stormcenter_import.dart --project ~/stormcenter-projects/game --nam
 - **Templates** (the Templates tab): click a field to edit it, with its values, in the side panel. A template's rules are listed under it in the tree.
 - **Kanbans**: tabs for the views, *View settings* for grouping, swimlanes, sorting, filtering and what cards show.
 - **Whiteboards**: the toolbar adds cards, notes, frames, shapes and lines; double-click a card to open it or to work inside a nested board; right-click the board to tidy it up or arrange it.
-- **The side panel** on the right shows a document's fields and links, its comments, the settings of a view, and a chat with Claude.
+- **The side panel** on the right shows a document's fields and links, its comments, and the settings of a view.
 - **Ctrl+K** searches, **Ctrl+Z** undoes and **Ctrl+Y** redoes.
 
 ## Claude Code
 
-Claude Code can work in a project through the Stormcenter MCP server, from any folder, for instance the repository of the game the project is about. The app doesn't need to be running, but if it is, it shows the changes as they happen.
+Claude Code works in a project through the Stormcenter MCP server, from any folder, for instance the repository of the game the project is about. The app doesn't need to be running, but if it is, it shows the changes as they happen. Comments are how you hand Claude work: leave them in the app, on a page, a block or a spot on a whiteboard, and Claude reads the threads through the server and answers in them.
 
-1. **Build the server.** `tool/install.sh` puts it in `~/.local/share/stormcenter/bin/stormcenter_mcp`. Or build it yourself:
+1. **Get the server.** It is `stormcenter_mcp` (`stormcenter_mcp.exe` on Windows) in the [release zip](#install). From source, `tool/install.sh` puts it in `~/.local/share/stormcenter/bin/`, or build it yourself:
 
    ```sh
    cd packages/stormcenter_core
@@ -138,33 +141,33 @@ Claude Code can work in a project through the Stormcenter MCP server, from any f
      "mcpServers": {
        "stormcenter": {
          "type": "stdio",
-         "command": "/home/you/.local/share/stormcenter/bin/stormcenter_mcp",
+         "command": "/home/you/Stormcenter/stormcenter_mcp",
          "args": ["--project", "./docs/stormcenter/my-project"]
        }
      }
    }
    ```
 
-   On Windows, write the path with forward slashes: `"command": "C:/Users/you/AppData/Local/Stormcenter/bin/stormcenter_mcp.exe"`.
+   On Windows, write the path with forward slashes: `"command": "C:/Tools/Stormcenter/stormcenter_mcp.exe"`.
 
    For yourself only, without a file in the repository: `claude mcp add stormcenter -- /path/to/stormcenter_mcp --project /path/to/project`.
 
-3. **Install the skill**, which teaches Claude how to organise a project well: Kanbans, whiteboard layouts, glossaries and so on.
+3. **Install the skill**, which teaches Claude how to organise a project well: Kanbans, whiteboard layouts, glossaries and so on. It is `skills/stormcenter` in the release zip, `docs/skill/stormcenter` in this repository.
 
    ```sh
-   cp -r docs/skill/stormcenter ~/.claude/skills/stormcenter      # for every project
-   cp -r docs/skill/stormcenter .claude/skills/stormcenter        # or for this repository only
+   cp -r skills/stormcenter ~/.claude/skills/stormcenter      # for every project
+   cp -r skills/stormcenter .claude/skills/stormcenter        # or for this repository only
    ```
 
 4. **Start Claude Code** in that folder and approve the `stormcenter` server when it asks (`/mcp` shows its state). Then ask in plain words, for example:
    - "Give me an overview of the Stormcenter project."
    - "Turn these notes into ideas and open questions, filed by topic."
    - "Make a Kanban of the tasks by status, with a swimlane per milestone."
-   - "Lay out a whiteboard map of the world section, a frame per topic."
+   - "Go through the open comment threads and answer them."
 
-   The server's `guide` tool explains each of its tools. Nothing it deletes is lost: deletions go to the project's trash (project menu, *Trash*). Undo in the app covers Claude runs started from the app (the side panel or `@claude`), not edits made from Claude Code.
+   The server's `guide` tool explains each of its tools. Nothing it deletes is lost: deletions go to the project's trash (project menu, *Trash*). Undo in the app covers your own edits, not Claude Code's.
 
-After you update Stormcenter, rebuild the server and put it where `command` points. On Windows, if the old `.exe` is in use, rename it aside first. Then replace the skill: delete the old `stormcenter` skill folder before copying, or `cp -r` puts the new one inside it.
+After you update Stormcenter, put the new server where `command` points and restart Claude Code. On Windows, if the old `.exe` is in use, rename it aside first. Then replace the skill: delete the old `stormcenter` skill folder before copying, or `cp -r` puts the new one inside it.
 
 ## Repository
 
@@ -173,6 +176,7 @@ After you update Stormcenter, rebuild the server and put it where `command` poin
 - `docs/DESIGN.md`: the design and the file format.
 - `docs/skill/stormcenter/`: the Claude Code skill.
 - `tool/install.sh`: builds and installs the app for the current user (Linux).
+- `.github/workflows/release.yml`: on a `v*` tag, builds the Windows, Linux and macOS zips and attaches them to that release; `tool/release/README.md` is the README inside them.
 
 ## Test
 
