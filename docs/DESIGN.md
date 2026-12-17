@@ -1,10 +1,10 @@
 # Stormcenter — design
 
-A local tool for brainstorming that doesn't flatten thinking. Ideas branch, link to each other, get parked, get promoted into their own pages, and get laid out on whiteboards. A local Claude Code agent works on the same data as the user.
+A local tool for brainstorming that doesn't flatten thinking. Ideas branch, link to each other, get parked, get promoted into their own pages, and get laid out on whiteboards. Claude Code works on the same data as the user, through an MCP server.
 
 ## Why
 
-When you brainstorm in flat markdown files, every new question becomes a buried bullet. The same topic ends up split across several files with no link between them, and "let's come back to this" disappears. The unit of thought is the **idea**, not the file. Files, a tree, whiteboards and chat are all views of the same set of ideas and the links between them.
+When you brainstorm in flat markdown files, every new question becomes a buried bullet. The same topic ends up split across several files with no link between them, and "let's come back to this" disappears. The unit of thought is the **idea**, not the file. Files, a tree, whiteboards and comments are all views of the same set of ideas and the links between them.
 
 ## Principles
 
@@ -19,13 +19,14 @@ When you brainstorm in flat markdown files, every new question becomes a buried 
 ```
 lib/                            Flutter app (Linux desktop)
   state/workspace.dart          open project, selection, history, undo, live reload
-  agent/agent_service.dart      Claude Code runs (chat and @claude comments)
   ui/                           tree, documents, whiteboard, side panel, media
   dev/driver.dart               scripted UI driver for headless screenshots
 packages/stormcenter_core/       pure Dart: model, file format, operations, undo journal
   bin/stormcenter_import.dart    markdown importer CLI
   bin/stormcenter_mcp.dart       stdio MCP server CLI
-tool/install.sh                 release build + per-user install
+tool/install.sh                 release build + per-user install (Linux)
+tool/release/                   README.md shipped in the release zips
+.github/workflows/release.yml   on a v* tag: builds Windows, Linux and macOS zips onto its release
 docs/DESIGN.md                  this file
 ```
 
@@ -43,8 +44,6 @@ my-project/
   relations/<id>.json                   one file per typed relation
   comments/<id>.json                    one file per comment thread
   .stormcenter/trash/                    deleted artifacts and their files (recoverable)
-  .stormcenter/mcp.json                  MCP config the app hands to Claude Code
-  .stormcenter/agent/                    chat history and per-run logs (stream-json)
 ```
 
 Each relation and each comment thread gets its own file, so the app and an agent writing at the same moment don't overwrite each other's changes.
@@ -196,7 +195,7 @@ The type is free text. Suggested types: `related`, `expands`, `questions`, `shap
 ```json
 { "id": "t...", "artifact": "k3m9x2ab", "anchor": "x81mfa", "quote": "visible at 10 km",
   "resolved": false, "created": "…",
-  "comments": [ { "id": "c...", "author": "user", "body": "@claude expand this", "created": "…" } ] }
+  "comments": [ { "id": "c...", "author": "user", "body": "Expand this", "created": "…" } ] }
 ```
 
 `author` is `user` or `claude`. `quote` is optional: the words within the anchored block that the thread is about, as rendered (no markdown syntax). It needs an anchor, and it moves with the thread when the block is promoted. It is plain text rather than character offsets, so it survives edits elsewhere in the block. If the words are edited away, the thread stays on its block and the quote is just no longer highlighted.
@@ -315,7 +314,7 @@ A stdio server. Before every call it reloads only the files whose mtime changed,
 
 Every tool refuses an argument its schema doesn't declare, naming the arguments it has (and the near one, for a typo), and does nothing: a misspelt or outdated argument would otherwise be ignored and look as if it had worked.
 
-Comments the agent writes are authored `claude`.
+Comments the agent writes are authored `claude`. The app doesn't run Claude itself: Claude Code, started by the user with this server, reads the comment threads (`list_threads`) and answers in them.
 
 The server's instructions (sent when a client connects, kept under 2,000 characters in case a client shortens them) describe how the project works: a graph where ideas are linked rather than duplicated, one idea per document, typed relations, questions asked with `about` their origin, answers written in the question's own document, types and statuses, tags as free labels, and what deleting does. They point the agent to the **guide**. They describe the tool, not how the agent should behave toward the user: that belongs in the user's own CLAUDE.md.
 
@@ -330,22 +329,9 @@ It also offers four **prompts**, which Claude Code shows as commands (`/mcp__sto
 | `triage [scope]` | Proposes moves, tags, merges, splits and new questions, and applies only what the user approves. Never deletes. |
 | `from-code <feature>` | Compares a feature's code with its design documents and records each difference as a question; edits neither. |
 
-### Agent runs from the app
+### Releases
 
-`lib/agent/agent_service.dart` runs the local CLI once per request, with only the project's MCP server:
-
-```
-claude -p "<prompt>" --output-format stream-json --verbose \
-       --mcp-config <project>/.stormcenter/mcp.json --strict-mcp-config \
-       --allowedTools mcp__stormcenter --disallowedTools Bash Edit Write NotebookEdit \
-       --append-system-prompt "<how to work in Stormcenter>" [--resume <session>]
-```
-
-- The stormcenter tools are pre-approved. Shell and direct file edits are disallowed, so every change goes through `stormcenter_core`, stays consistent, and shows up live. Read-only file tools stay available.
-- **Chat (Claude tab):** each message runs `--resume` on the conversation's session, prefixed with the artifact being viewed (the "About: …" chip turns this off). Tool calls are listed as they happen, and `[[id|Title]]` links in replies are clickable. History and the session id are kept in `.stormcenter/agent/chat.json`.
-- **`@claude` in a comment:** starts a separate run whose prompt holds the thread, the anchored block and the artifact id. Claude acts with the tools, then replies in the thread through `comment`. The thread shows "Claude is working on it…" with a Stop button. Failures are posted to the thread.
-- **The MCP server binary** comes from `$STORMCENTER_MCP` (the installed launcher sets it), or is compiled from this repository into `~/.local/share/stormcenter/bin` on first use and rebuilt when the sources are newer.
-- `$STORMCENTER_AGENT_MODEL` picks a model, and `$STORMCENTER_CLAUDE` the CLI path. Every run's raw event stream is logged under `.stormcenter/agent/logs/`.
+A `v*` tag runs `.github/workflows/release.yml`: on Windows, Linux and macOS it builds the app (release), compiles the MCP server for that platform, and zips them with the skill (`docs/skill/stormcenter`) and `tool/release/README.md`, which says how to run the app and set the server up for Claude Code. The three zips are attached to the release of that tag (created if missing). The macOS app is unsigned and unsandboxed (it opens project folders anywhere), and its server is built for the runner's architecture (Apple silicon).
 
 ## UI
 
@@ -373,7 +359,7 @@ The app is a Linux desktop build that runs under WSLg. Its layout:
   - Under the header, a property list, on every document: *Template* (a menu of the project's templates; *Plain document* when none), *Status* (its badge opens the moves its template allows; a question's is in its bar), every field of its template, then its fields of its own (their name underlined: a click edits one, its name, meaning, values one per line as `Name: meaning`, other values, on cards, or removes it with its value), each edited in place: a menu for choices (each option with its colour and what it means), checkboxes, a date picker, a search for links, a prompt for text and numbers, and × to clear. Under the fields, *Add a field* (one of its own: name and kind), *Bring in line with its template* adds what the template has and the document lacks (a toast says what), and *Save as template…* asks a name and makes a template of the document's: its template's fields, rules and values, its own fields, the document's values and tags, and its section headings. *New document* offers the templates, or *Plain document · no fields*.
   - Click a block to edit its markdown in place. Ctrl+Enter or clicking away saves, Esc cancels. The block's anchor is hidden while editing and put back on save.
   - **Contents:** a document with two headings or more (down to `###`) lists them beside the text, in the margin right of the page when the window leaves room, else behind a Contents button at the top right. The section being read is marked as the page scrolls; a click scrolls to the heading.
-  - Drag to select rendered text, within a block or across several (Ctrl+C copies). While a selection exists, a comment button takes the place of the ⋮⋮ handle in the margin of the block where the selection starts. It, *Comment* in the right-click menu, and Ctrl+Alt+M open a thread on that block quoting the selected words. Quoted words are highlighted in the document. Comments and chat replies are selectable too.
+  - Drag to select rendered text, within a block or across several (Ctrl+C copies). While a selection exists, a comment button takes the place of the ⋮⋮ handle in the margin of the block where the selection starts. It, *Comment* in the right-click menu, and Ctrl+Alt+M open a thread on that block quoting the selected words. Quoted words are highlighted in the document. Comments are selectable too.
   - The hover menu (⋮⋮) has *Promote to document*, *Link this block to…*, *Copy link to block*, *Comment on this block*, *Ask a question about this block*, *Insert text below* and *Delete block*. Selected text can also be asked about (right-click → *Ask a question*): the question links to the block and quotes the words.
   - Pictures, video and files dropped on a document, pasted on it (Ctrl+V; also while a block is edited, at the cursor), or picked with *Insert a picture, video or file below…* in a block's menu become media documents in the document's folder (a folder's own description: in that folder), embedded (`![[id|Title]]`) after the block they were dropped on, else at the end. One undo step each.
   - *Embed…* (under the last block, and *Embed a document, whiteboard or Kanban below…* in a block's menu) searches the project and embeds what is picked; *Picture or video…* beside it brings files in; *Web page…* (and *Embed a web page below…*) asks for an address and embeds a new web page made beside the document. A row dragged from the tree (or a Kanban card) and dropped on the page is embedded after the block it lands on.
@@ -418,17 +404,17 @@ The app is a Linux desktop build that runs under WSLg. Its layout:
   - Kanbans embedded in documents or placed on whiteboards look as they do on their own page (the same headers and cards, read-only), scaled down to the width they have. On a whiteboard the columns fill the card's height, each showing the cards that fit, then "+N more"; in a document each shows up to five.
 - **Editing markdown:** block editing and *Source* use re_editor, a code editor. It has markdown highlighting, line numbers (in Source), find/replace (Ctrl+F) and line moves (Alt+↑/↓), and it stays fast on long documents. Ctrl+Enter, Ctrl+S and Esc are reserved from its own bindings. When the `code` CLI is on PATH, a *VS Code* button opens the artifact's file in VS Code (through WSL remote), and saving there live-reloads in the app.
 - **Media:** PDFs open in a full viewer (pdfrx, PDFium bundled). Video and audio play inline (video_player through fvp/libmdk, software decoding, because hardware-decoder probing crashes under WSL).
-- **Side panel:** **Links** (typed relations in both directions with the block snippet at each end, backlinks, details), **Comments** (threads on the page, a block, or quoted words in a block; reply, resolve or reopen; `@claude`), and **Claude** (chat).
+- **Side panel:** **Links** (typed relations in both directions with the block snippet at each end, backlinks, details), **Comments** (threads on the page, a block, or quoted words in a block; reply, resolve or reopen).
 - **Search:** Ctrl+K (or Ctrl+P), with keyboard navigation. `#tag`, `status:open`, `type:idea` and field words (`priority:P1`, `milestone:"Vertical slice"`) filter (all must match; values are matched to how the schema spells them) and the other words search as usual; results show their tags. Alt+←/→ moves through history.
 - **Import:** files go into the current artifact or the top level, and markdown can be split into a tree by headings.
 
-**Undo:** every app action is one transaction in `stormcenter_core`'s journal, which records the previous bytes of each file it touches (writes, renames, moves to trash, copied imports). Ctrl+Z, Ctrl+Shift+Z and Ctrl+Y act on the project unless a text field has focus. Claude works in another process, so the app snapshots the small data files (items, relations, comments, boards, templates, tags.json) before each run and records whatever the run changed as one step, "Claude: <request>". Media files deleted by an agent aren't restored by undo; their artifacts still go to `.stormcenter/trash`.
+**Undo:** every app action is one transaction in `stormcenter_core`'s journal, which records the previous bytes of each file it touches (writes, renames, moves to trash, copied imports). Ctrl+Z, Ctrl+Shift+Z and Ctrl+Y act on the project unless a text field has focus. Edits made by another process (Claude Code through MCP, a text editor) aren't in the app's undo history; what Claude Code deletes goes to `.stormcenter/trash`. (`Project.recordSince` can still record another process's changes as one step from a snapshot.)
 
 **Trash:** each deletion is a folder in `.stormcenter/trash` (`<time>-<id>`) holding the files it moved, under their project paths, and `deleted.json`: what was deleted, its parent, and where its cards were (board nodes with their frame and connectors, Kanban columns and positions). `restoreFromTrash` moves the files back (refused if a path is taken again), puts the cards back on boards and Kanbans that still exist, and puts an artifact whose folder is gone at the top level; it is one undoable step. The project menu's Trash lists deletions to restore or delete for good, one or all (`deleteFromTrash`, `emptyTrash`, not undoable, confirmed first). MCP has `list_trash` and `restore_from_trash` only: no tool deletes for good. Deleting moves an artifact's file first, all or nothing: Windows will not move a file a program holds open, so a file still held after about a second of retries leaves the artifact and everything else as it was, with an error saying to close it. The app's own players and PDF views close the files of what it deletes before it does (`withMediaClosed`). If a file in the step being undone has changed since, the undo is refused and history is cleared, so no one's later work is silently overwritten.
 
 **Live reload:** the app watches `items/`, `files/`, `boards/`, `relations/`, `comments/` and `templates/` one folder at a time, plus `tags.json` in the root, because Dart's recursive watch only reports the top level on Linux. Atomic writes arrive as moves from a temp file, so a move counts when its destination matters. An agent's edits appear within about 150 ms.
 
-**Dev driver:** set `STORMCENTER_DRIVE=steps.json` to script the running app (open, tab, panel, palette (optionally with a query), showTag, link, tap on visible text, comment, chat, waitAgent, undo, wait, shot, exit; see `lib/dev/driver.dart`). Combined with `xvfb-run`, this gives headless screenshots for checking UI changes.
+**Dev driver:** set `STORMCENTER_DRIVE=steps.json` to script the running app (open, tab, panel, palette (optionally with a query), showTag, link, tap on visible text, comment, undo, wait, shot, exit; see `lib/dev/driver.dart`). Combined with `xvfb-run`, this gives headless screenshots for checking UI changes.
 
 ## Next: the redesign
 
@@ -516,7 +502,6 @@ As built (`Project.readKanban` resolves the tied columns, so the app and the age
 - **Comments on the whiteboard:**
   - Commenting on a document card opens a thread on that document, the same thread seen from its page. The card shows a badge with the count of open threads.
   - Commenting on the board itself pins a thread to a node (sticky, shape, text) or to a point. Pins are drawn as bubbles that move with their node, and they also show in the Comments panel.
-  - `@claude` works in both, and the agent is given the board's content.
 
 ```json
 { "id": "t...", "artifact": "<board id>", "pin": { "node": "n4" }, "comments": [ … ] }
@@ -555,7 +540,7 @@ As built (`Project.readKanban` resolves the tied columns, so the app and the age
 1. **Core, importer and MCP server.** Done.
 2. **Tree view, document view, relations panel, promotion, questions view.** Done.
 3. **Whiteboard:** artifact cards, shapes, connectors becoming relations, nested boards. Done.
-4. **Comments, `@claude` mentions, chat panel.** Done.
+4. **Comments.** Done. (An in-app Claude chat and `@claude` runs came and went: Claude Code reads the threads through MCP.)
 5. **Rich media (PDF, video, audio).** Done.
 6. **Undo/redo and a per-user install.** Done.
 7. **Kanban boards for prioritising, and a code editor for markdown (plus Open in VS Code).** Done.
@@ -566,5 +551,5 @@ As built (`Project.readKanban` resolves the tied columns, so the app and the age
 
 - Connector ↔ relation policy (provisional rule above).
 - Whether board edges between artifacts should appear automatically on every board where both ends are placed.
-- Agent runs are undone as a whole (one step per run). Finer-grained agent undo would need Claude to open transactions through MCP.
+- Undo for Claude Code's edits: they happen in another process, so the app's history doesn't hold them. It would need Claude to open transactions through MCP.
 - PDF text for the agent (today the LLM reads text and images only, by design).
