@@ -3,14 +3,11 @@ import 'dart:async';
 import 'package:stormcenter_core/stormcenter_core.dart';
 import 'package:flutter/widgets.dart';
 
-import '../agent/agent_service.dart';
-
 enum SidebarTab { tree, questions, parked, tags, templates }
 
 enum PanelTab {
   links,
   comments,
-  claude,
 
   /// The view settings of a Kanban, a whiteboard or a document, shown
   /// only on those.
@@ -35,13 +32,11 @@ class FocusRequest {
 /// Every mutation goes through [mutate], which reports [ProjectException]s
 /// via [onError] instead of throwing into widget code.
 class Workspace extends ChangeNotifier {
-  Workspace(this.project, {required this.onError}) : agent = AgentService(project) {
+  Workspace(this.project, {required this.onError}) {
     _watch = project.watch().listen((_) => _reloadFromDisk());
-    agent.onRecorded = _changed;
   }
 
   final Project project;
-  final AgentService agent;
   final void Function(String message) onError;
   late final StreamSubscription<void> _watch;
 
@@ -125,8 +120,8 @@ class Workspace extends ChangeNotifier {
   /// The tab shown: the view settings and the links share a place, which
   /// shows one or the other by what is shown ([_opensOnView]).
   PanelTab get panelTab {
-    // A template's or a rule's page: its field, or the Claude chat.
-    if (_template != null || _rule != null) return _panelTab == PanelTab.claude ? PanelTab.claude : PanelTab.field;
+    // A template's or a rule's page: its field.
+    if (_template != null || _rule != null) return PanelTab.field;
     if (_panelTab != PanelTab.links) return _panelTab;
     return hasViewSettings && _opensOnView ? PanelTab.view : PanelTab.links;
   }
@@ -431,7 +426,6 @@ class Workspace extends ChangeNotifier {
 
   @override
   void dispose() {
-    agent.dispose();
     _watch.cancel();
     super.dispose();
   }

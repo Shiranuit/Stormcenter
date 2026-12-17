@@ -2,7 +2,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:stormcenter_core/stormcenter_core.dart';
 
 import '../state/workspace.dart';
-import 'agent_panel.dart';
 import 'comments_panel.dart';
 import 'board/board_settings.dart';
 import 'document/document_settings.dart';
@@ -11,7 +10,7 @@ import 'relations_panel.dart';
 import 'type_page.dart';
 
 /// Right-hand panel: the view settings of a Kanban, a whiteboard or a
-/// document, links, comments and the Claude chat; on a template's page,
+/// document, links and comments; on a template's page,
 /// the field picked on it.
 class SidePanel extends StatelessWidget {
   const SidePanel({super.key});
@@ -23,10 +22,10 @@ class SidePanel extends StatelessWidget {
     final a = ws.current;
     final openThreads = a == null ? 0 : ws.project.threadsFor(a.id).length;
 
-    // Four tabs on a narrow panel: those not picked show only their icon.
+    // Three tabs on a narrow panel: those not picked show only their icon.
     final settings = ws.hasViewSettings;
     var narrow = false;
-    Widget tab(PanelTab t, IconData icon, String label, {int count = 0, bool busy = false}) {
+    Widget tab(PanelTab t, IconData icon, String label, {int count = 0}) {
       final selected = ws.panelTab == t;
       final iconOnly = narrow && !selected;
       final button = Tooltip(
@@ -42,9 +41,7 @@ class SidePanel extends StatelessWidget {
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  busy
-                      ? const SizedBox(width: 13, height: 13, child: CircularProgressIndicator(strokeWidth: 1.8))
-                      : Icon(icon, size: 15, color: selected ? scheme.onSecondaryContainer : scheme.onSurfaceVariant),
+                  Icon(icon, size: 15, color: selected ? scheme.onSecondaryContainer : scheme.onSurfaceVariant),
                   if (iconOnly && count > 0)
                     Padding(
                       padding: const EdgeInsets.only(left: 3),
@@ -79,34 +76,20 @@ class SidePanel extends StatelessWidget {
         children: [
           Padding(
             padding: const EdgeInsets.fromLTRB(8, 8, 8, 6),
-            child: ListenableBuilder(
-              listenable: ws.agent,
-              builder: (context, _) => LayoutBuilder(
-                builder: (context, constraints) {
-                  narrow = settings && constraints.maxWidth < 420;
-                  if (ws.openedTemplate != null || ws.openedRule != null) {
-                    return Row(
-                      children: [
-                        tab(PanelTab.field, Icons.tune_rounded, 'Field'),
-                        tab(PanelTab.claude, Icons.auto_awesome_outlined, 'Claude', busy: ws.agent.chatRunning || ws.agent.threadRuns.isNotEmpty),
-                      ],
-                    );
-                  }
-                  return Row(
-                    children: [
-                      if (settings) tab(PanelTab.view, Icons.tune_rounded, 'View'),
-                      tab(PanelTab.links, Icons.link_rounded, 'Links'),
-                      tab(PanelTab.comments, Icons.mode_comment_outlined, 'Comments', count: openThreads),
-                      tab(
-                        PanelTab.claude,
-                        Icons.auto_awesome_outlined,
-                        'Claude',
-                        busy: ws.agent.chatRunning || ws.agent.threadRuns.isNotEmpty,
-                      ),
-                    ],
-                  );
-                },
-              ),
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                narrow = settings && constraints.maxWidth < 320;
+                if (ws.openedTemplate != null || ws.openedRule != null) {
+                  return Row(children: [tab(PanelTab.field, Icons.tune_rounded, 'Field')]);
+                }
+                return Row(
+                  children: [
+                    if (settings) tab(PanelTab.view, Icons.tune_rounded, 'View'),
+                    tab(PanelTab.links, Icons.link_rounded, 'Links'),
+                    tab(PanelTab.comments, Icons.mode_comment_outlined, 'Comments', count: openThreads),
+                  ],
+                );
+              },
             ),
           ),
           const Divider(),
@@ -130,7 +113,6 @@ class SidePanel extends StatelessWidget {
               PanelTab.view when a?.kind == ArtifactKind.document => const DocumentViewPanel(),
               PanelTab.links || PanelTab.view => const RelationsPanel(),
               PanelTab.comments => const CommentsPanel(),
-              PanelTab.claude => const AgentPanel(),
             },
           ),
         ],

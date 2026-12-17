@@ -156,7 +156,7 @@ Three kinds of connection, each for its own purpose.
 ## Inline links (in the text)
 - [[id]], [[id|label]] and [[id#^anchor|label]] inside a body. Use them where the prose refers to another document, as in a wiki. They are indexed as backlinks: the target lists who links to it.
 - A line holding only ![[id|Title]] embeds another document (transclusion); promote leaves these behind. read_artifact with expand_embeds reads them inline.
-- The app renders [[id|Title]] as a link wherever it appears: in documents, comments and the agent's replies in its Claude panel.
+- The app renders [[id|Title]] as a link wherever it appears: in documents and in comments.
 
 ## Block anchors
 - A block (paragraph, list item, heading section) can carry an anchor ^abc123 at the end of its last line. anchor_block returns a block's anchor, adding one if needed.
@@ -347,7 +347,6 @@ const _comments = '''
 - comment with thread set replies inside an existing thread; without it, it starts a new one.
 - resolve_thread closes a thread: it disappears from the open threads and the badges on cards, and stays as history.
 - delete_comment deletes one comment (its id is in list_threads), or a whole thread: for a comment written by mistake or a thread that no longer means anything. A settled discussion is resolved, not deleted.
-- In the app, a comment mentioning @claude starts the app's own agent on that thread; such a thread may already carry its reply.
 - Comments written through these tools are attributed to claude.''';
 
 const _code = '''

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds Stormcenter (release) and installs it for the current user:
 #   ~/.local/share/stormcenter/app/        the app bundle
-#   ~/.local/share/stormcenter/bin/        stormcenter_mcp (used by the agent)
+#   ~/.local/share/stormcenter/bin/        stormcenter_mcp (the MCP server for Claude Code)
 #   ~/.local/bin/stormcenter               launcher (stormcenter [project-folder]; $STORMCENTER_BIN_DIR overrides)
 #   ~/.local/share/applications/stormcenter.desktop
 #                                         menu entry (WSLg adds it to the Windows Start menu)
@@ -28,7 +28,6 @@ cp -r "$repo/build/linux/x64/release/bundle/." "$app_dir/"
 mkdir -p "$launcher_dir"
 cat > "$launcher_dir/stormcenter" <<LAUNCH
 #!/usr/bin/env bash
-export STORMCENTER_MCP="$bin_dir/stormcenter_mcp"
 exec "$app_dir/stormcenter" "\$@"
 LAUNCH
 chmod +x "$launcher_dir/stormcenter"
@@ -46,3 +45,4 @@ Categories=Office;
 DESKTOP
 
 echo "Done. Run: stormcenter [project-folder]  (or pick Stormcenter from the app menu)"
+echo "MCP server for Claude Code: $bin_dir/stormcenter_mcp"

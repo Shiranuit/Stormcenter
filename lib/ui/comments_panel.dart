@@ -2,13 +2,12 @@ import 'package:stormcenter_core/stormcenter_core.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../agent/agent_service.dart';
 import '../state/workspace.dart';
 import 'clipped_text.dart';
 import 'document/markdown_view.dart';
 
-/// Comment threads on the open artifact. A comment that mentions `@claude`
-/// asks the agent to act on the thread and reply in it.
+/// Comment threads on the open artifact. Claude Code reads and answers
+/// them through the MCP server; its comments are authored `claude`.
 class CommentsPanel extends StatefulWidget {
   const CommentsPanel({super.key});
 
@@ -30,9 +29,7 @@ class _CommentsPanelState extends State<CommentsPanel> {
     final open = ws.project.threadsFor(a.id);
     final resolved = ws.project.threadsFor(a.id, resolved: true).where((t) => t.resolved).toList();
 
-    return ListenableBuilder(
-      listenable: ws.agent,
-      builder: (context, _) => ListView(
+    return ListView(
         padding: const EdgeInsets.fromLTRB(12, 10, 12, 24),
         children: [
           _Composer(
@@ -47,11 +44,9 @@ class _CommentsPanelState extends State<CommentsPanel> {
             Text(
               a.kind == ArtifactKind.board
                   ? 'No open threads. Comment on the whole board here, or right-click a sticky, a shape '
-                        'or an empty spot to pin a comment there. Comments on a card go to its document. '
-                        'Write @claude to ask Claude to act on the thread.'
+                        'or an empty spot to pin a comment there. Comments on a card go to its document.'
                   : 'No open threads. Comment on the whole page here, on one block from its ⋮⋮ menu, '
-                        'or on selected text with the comment button beside it (Ctrl+Alt+M). '
-                        'Write @claude to ask Claude to act on the thread.',
+                        'or on selected text with the comment button beside it (Ctrl+Alt+M).',
               style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant),
             ),
           for (final t in open)
@@ -70,7 +65,6 @@ class _CommentsPanelState extends State<CommentsPanel> {
           if (_showResolved)
             for (final t in resolved) _ThreadCard(thread: t, artifact: a),
         ],
-      ),
     );
   }
 }
@@ -120,7 +114,7 @@ String? _subject(Artifact a, String? anchor, String? quote) {
 }
 
 /// Posts a comment as the user (a reply to [threadId], or a new thread on
-/// [artifact]) and, if it mentions `@claude`, asks Claude to act on it.
+/// [artifact].
 CommentThread? postComment(
   Workspace ws, {
   String? threadId,
@@ -140,9 +134,6 @@ CommentThread? postComment(
       body: body,
     ),
   );
-  if (thread != null && AgentService.mentionPattern.hasMatch(body)) {
-    ws.agent.replyInThread(thread);
-  }
   return thread;
 }
 
@@ -189,7 +180,7 @@ class _CommentDialogState extends State<_CommentDialog> {
           autofocus: true,
           minLines: 3,
           maxLines: 10,
-          decoration: const InputDecoration(hintText: 'Your comment (@claude to ask Claude)'),
+          decoration: const InputDecoration(hintText: 'Your comment'),
         ),
       ),
     ),
@@ -282,7 +273,7 @@ class _ComposerState extends State<_Composer> {
             style: const TextStyle(fontSize: 13.5),
             decoration: InputDecoration(
               hintText: snippet == null
-                  ? 'Comment on this ${widget.artifact.kind == ArtifactKind.board ? 'board' : 'page'}… (@claude to ask Claude)'
+                  ? 'Comment on this ${widget.artifact.kind == ArtifactKind.board ? 'board' : 'page'}…'
                   : _pin != null
                   ? 'Comment here…'
                   : _quote == null
@@ -345,7 +336,6 @@ class _ThreadCardState extends State<_ThreadCard> {
     final scheme = Theme.of(context).colorScheme;
     final t = widget.thread;
     final snippet = _subject(widget.artifact, t.anchor, t.quote) ?? _pinLabel(ws.project, widget.artifact, t.pin);
-    final running = ws.agent.threadRuns.contains(t.id);
     if (widget.focused && _revealed != ws.commentRequest) {
       _revealed = ws.commentRequest;
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -408,18 +398,6 @@ class _ThreadCardState extends State<_ThreadCard> {
               onDelete: t.comments.length < 2
                   ? null
                   : () => ws.mutate(label: 'Delete comment', (p) => p.deleteComment(t.id, c.id)),
-            ),
-          if (running)
-            Padding(
-              padding: const EdgeInsets.only(top: 6),
-              child: Row(
-                children: [
-                  const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2)),
-                  const SizedBox(width: 8),
-                  Expanded(child: Text('Claude is working on it…', style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant))),
-                  TextButton(onPressed: () => ws.agent.stopThread(t.id), child: const Text('Stop')),
-                ],
-              ),
             ),
           if (!t.resolved)
             Padding(
@@ -659,7 +637,7 @@ class _BoardCommentCardState extends State<BoardCommentCard> {
                           maxLines: 8,
                           style: const TextStyle(fontSize: 13.5),
                           decoration: InputDecoration(
-                            hintText: 'Comment here… (@claude to ask Claude)',
+                            hintText: 'Comment here…',
                             filled: true,
                             fillColor: scheme.surfaceContainerLowest,
                             border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
