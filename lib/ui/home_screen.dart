@@ -44,7 +44,7 @@ class _HomeScreenState extends State<HomeScreen> {
             children: [
               Row(
                 children: [
-                  Icon(Icons.bubble_chart_rounded, size: 34, color: scheme.primary),
+                  Image.asset('assets/icon.png', width: 40, height: 40, filterQuality: FilterQuality.medium),
                   const SizedBox(width: 12),
                   Text('Stormcenter', style: text.headlineMedium?.copyWith(fontWeight: FontWeight.w700, letterSpacing: -0.6)),
                 ],
