@@ -1,6 +1,6 @@
 # Stormcenter — design
 
-A local tool for brainstorming that doesn't flatten thinking. Ideas branch, link to each other, get parked, get promoted into their own pages, and get laid out on whiteboards. Claude Code works on the same data as the user, through an MCP server.
+A local tool for brainstorming that doesn't flatten thinking. Ideas branch, link to each other, get parked, get promoted into their own pages, and get laid out on whiteboards. AI agents (Claude Code, Codex, Antigravity, any MCP client) work on the same data as the user, through an MCP server.
 
 ## Why
 
@@ -8,7 +8,7 @@ When you brainstorm in flat markdown files, every new question becomes a buried 
 
 ## Principles
 
-- **Plain files are the source of truth.** One folder per project, readable and diffable without the app. Claude Code can still `grep` it.
+- **Plain files are the source of truth.** One folder per project, readable and diffable without the app. An agent can still `grep` it.
 - **The app is a viewer.** The Flutter app and the MCP server both read and write the folder through `stormcenter_core`. The app watches the folder and redraws when an agent changes something, so no running app is needed for the agent to work.
 - **Ids, not paths.** Everything refers to everything else by id, so renaming or moving a file never breaks a link.
 - **Single user for now.** Writes are atomic (temp file then rename) and there's no sync or CRDT layer.
@@ -314,7 +314,7 @@ A stdio server. Before every call it reloads only the files whose mtime changed,
 
 Every tool refuses an argument its schema doesn't declare, naming the arguments it has (and the near one, for a typo), and does nothing: a misspelt or outdated argument would otherwise be ignored and look as if it had worked.
 
-Comments the agent writes are authored `claude`. The app doesn't run Claude itself: Claude Code, started by the user with this server, reads the comment threads (`list_threads`) and answers in them.
+Comments the agent writes are authored `claude`, whichever agent it is (shown as Claude in the app). The app doesn't run an agent itself: the user starts one (Claude Code, Codex, Antigravity...) with this server, and it reads the comment threads (`list_threads`) and answers in them. The README gives each agent's server config and skills folder.
 
 The server's instructions (sent when a client connects, kept under 2,000 characters in case a client shortens them) describe how the project works: a graph where ideas are linked rather than duplicated, one idea per document, typed relations, questions asked with `about` their origin, answers written in the question's own document, types and statuses, tags as free labels, and what deleting does. They point the agent to the **guide**. They describe the tool, not how the agent should behave toward the user: that belongs in the user's own CLAUDE.md.
 
@@ -331,7 +331,7 @@ It also offers four **prompts**, which Claude Code shows as commands (`/mcp__sto
 
 ### Releases
 
-A `v*` tag runs `.github/workflows/release.yml`: on Windows, Linux and macOS it builds the app (release), compiles the MCP server for that platform, and zips them with the skill (`docs/skill/stormcenter`) and `tool/release/README.md`, which says how to run the app and set the server up for Claude Code. The three zips are attached to the release of that tag (created if missing). The macOS app is unsigned and unsandboxed (it opens project folders anywhere), and its server is built for the runner's architecture (Apple silicon).
+A `v*` tag runs `.github/workflows/release.yml`: on Windows, Linux and macOS it builds the app (release), compiles the MCP server for that platform, and zips them with the skill (`docs/skill/stormcenter`) and `tool/release/README.md`, which says how to run the app and connect an agent (Claude Code, Codex, Antigravity) to the server. The three zips are attached to the release of that tag (created if missing). The macOS app is unsigned and unsandboxed (it opens project folders anywhere), and its server is built for the runner's architecture (Apple silicon).
 
 ## UI
 
@@ -408,7 +408,7 @@ The app is a Linux desktop build that runs under WSLg. Its layout:
 - **Search:** Ctrl+K (or Ctrl+P), with keyboard navigation. `#tag`, `status:open`, `type:idea` and field words (`priority:P1`, `milestone:"Vertical slice"`) filter (all must match; values are matched to how the schema spells them) and the other words search as usual; results show their tags. Alt+←/→ moves through history.
 - **Import:** files go into the current artifact or the top level, and markdown can be split into a tree by headings.
 
-**Undo:** every app action is one transaction in `stormcenter_core`'s journal, which records the previous bytes of each file it touches (writes, renames, moves to trash, copied imports). Ctrl+Z, Ctrl+Shift+Z and Ctrl+Y act on the project unless a text field has focus. Edits made by another process (Claude Code through MCP, a text editor) aren't in the app's undo history; what Claude Code deletes goes to `.stormcenter/trash`. (`Project.recordSince` can still record another process's changes as one step from a snapshot.)
+**Undo:** every app action is one transaction in `stormcenter_core`'s journal, which records the previous bytes of each file it touches (writes, renames, moves to trash, copied imports). Ctrl+Z, Ctrl+Shift+Z and Ctrl+Y act on the project unless a text field has focus. Edits made by another process (an agent through MCP, a text editor) aren't in the app's undo history; what an agent deletes goes to `.stormcenter/trash`. (`Project.recordSince` can still record another process's changes as one step from a snapshot.)
 
 **Trash:** each deletion is a folder in `.stormcenter/trash` (`<time>-<id>`) holding the files it moved, under their project paths, and `deleted.json`: what was deleted, its parent, and where its cards were (board nodes with their frame and connectors, Kanban columns and positions). `restoreFromTrash` moves the files back (refused if a path is taken again), puts the cards back on boards and Kanbans that still exist, and puts an artifact whose folder is gone at the top level; it is one undoable step. The project menu's Trash lists deletions to restore or delete for good, one or all (`deleteFromTrash`, `emptyTrash`, not undoable, confirmed first). MCP has `list_trash` and `restore_from_trash` only: no tool deletes for good. Deleting moves an artifact's file first, all or nothing: Windows will not move a file a program holds open, so a file still held after about a second of retries leaves the artifact and everything else as it was, with an error saying to close it. The app's own players and PDF views close the files of what it deletes before it does (`withMediaClosed`). If a file in the step being undone has changed since, the undo is refused and history is cleared, so no one's later work is silently overwritten.
 
@@ -540,7 +540,7 @@ As built (`Project.readKanban` resolves the tied columns, so the app and the age
 1. **Core, importer and MCP server.** Done.
 2. **Tree view, document view, relations panel, promotion, questions view.** Done.
 3. **Whiteboard:** artifact cards, shapes, connectors becoming relations, nested boards. Done.
-4. **Comments.** Done. (An in-app Claude chat and `@claude` runs came and went: Claude Code reads the threads through MCP.)
+4. **Comments.** Done. (An in-app Claude chat and `@claude` runs came and went: agents read the threads through MCP.)
 5. **Rich media (PDF, video, audio).** Done.
 6. **Undo/redo and a per-user install.** Done.
 7. **Kanban boards for prioritising, and a code editor for markdown (plus Open in VS Code).** Done.
@@ -551,5 +551,5 @@ As built (`Project.readKanban` resolves the tied columns, so the app and the age
 
 - Connector ↔ relation policy (provisional rule above).
 - Whether board edges between artifacts should appear automatically on every board where both ends are placed.
-- Undo for Claude Code's edits: they happen in another process, so the app's history doesn't hold them. It would need Claude to open transactions through MCP.
+- Undo for an agent's edits: they happen in another process, so the app's history doesn't hold them. It would need the agent to open transactions through MCP.
 - PDF text for the agent (today the LLM reads text and images only, by design).

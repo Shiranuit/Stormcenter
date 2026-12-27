@@ -2,7 +2,7 @@
 
 # Stormcenter
 
-**A desktop brainstorming tool that keeps up with how ideas actually grow.** Ideas branch into a tree, link to each other with typed relations, carry a status and fields from their template, get ordered on Kanbans and laid out on whiteboards that can nest. Claude Code works on the same files through an MCP server, and every change shows up live.
+**A desktop brainstorming tool that keeps up with how ideas actually grow.** Ideas branch into a tree, link to each other with typed relations, carry a status and fields from their template, get ordered on Kanbans and laid out on whiteboards that can nest. AI agents (Claude Code, Codex, Antigravity, any MCP client) work on the same files through an MCP server, and every change shows up live.
 
 A project is a plain folder of markdown and JSON files: readable without the app, easy to diff, and happy to live in git next to the code it is about.
 
@@ -14,7 +14,7 @@ A project is a plain folder of markdown and JSON files: readable without the app
 
 ### Documents
 
-Each document is markdown with a template's fields beside it: status, priority, milestone, whatever the project tracks. Links between documents are typed (*expands*, *depends on*, *alternative to*, *questions*...), and the side panel shows them both ways, with the boards and Kanbans the document is on. Comments thread on a page or a block, and Claude Code reads and answers them.
+Each document is markdown with a template's fields beside it: status, priority, milestone, whatever the project tracks. Links between documents are typed (*expands*, *depends on*, *alternative to*, *questions*...), and the side panel shows them both ways, with the boards and Kanbans the document is on. Comments thread on a page or a block, and your AI agent reads and answers them.
 
 <details>
 <summary>Screenshot: a document, its links and its comments</summary>
@@ -38,7 +38,7 @@ A Kanban orders documents in columns, tied to a status, a field value or a tag, 
 
 ### Templates and rules
 
-Templates are the kinds of document in a project: their fields, the values each field takes and their colours, what a new document starts with, and the text it starts from. Rules keep things honest: which statuses can follow which, number ranges, and fields that must be filled before a status. Claude goes through the same rules, so it can't skip a step either.
+Templates are the kinds of document in a project: their fields, the values each field takes and their colours, what a new document starts with, and the text it starts from. Rules keep things honest: which statuses can follow which, number ranges, and fields that must be filled before a status. AI agents go through the same rules, so they can't skip a step either.
 
 <details>
 <summary>Screenshots: a template and its fields, and a status workflow</summary>
@@ -75,19 +75,19 @@ Ctrl+K finds anything, with filters as you type: `status:favoured,decided`, `typ
 
 - **Questions** as documents of their own, open, leaning or answered, listed in their own tab, and answers that link to the decisions they shaped.
 - **Tags** with colours, descriptions and groups.
-- **Undo** for every action, and a trash for everything deleted, Claude's deletions included.
-- **Live sync**: edits made on disk, by Claude Code, git or a text editor, appear right away.
+- **Undo** for every action, and a trash for everything deleted, the agent's deletions included.
+- **Live sync**: edits made on disk, by an AI agent, git or a text editor, appear right away.
 
 ## Install
 
 Download the zip for your system from the [latest release](https://github.com/Shiranuit/Stormcenter/releases/latest): Windows (x64), Linux (x64) or macOS (Apple silicon). Each holds:
 
 - `app/`: the app;
-- `stormcenter_mcp` (`.exe` on Windows): the MCP server for [Claude Code](#claude-code);
-- `skills/stormcenter/`: the Claude Code skill;
-- a `README.md` on running the app and setting up Claude Code.
+- `stormcenter_mcp` (`.exe` on Windows): the MCP server for [AI agents](#ai-agents-claude-code-codex-antigravity);
+- `skills/stormcenter/`: the agent skill;
+- a `README.md` on running the app and connecting an agent.
 
-Unzip it somewhere stable (Claude Code configs will point into it) and run `app/stormcenter` (`app\stormcenter.exe` on Windows, `app/stormcenter.app` on macOS). The builds aren't signed: on Windows, SmartScreen asks once (*More info*, *Run anyway*); on macOS, run `xattr -dr com.apple.quarantine /path/to/Stormcenter` before the first launch.
+Unzip it somewhere stable (agent configs will point into it) and run `app/stormcenter` (`app\stormcenter.exe` on Windows, `app/stormcenter.app` on macOS). The builds aren't signed: on Windows, SmartScreen asks once (*More info*, *Run anyway*); on macOS, run `xattr -dr com.apple.quarantine /path/to/Stormcenter` before the first launch.
 
 ### From source
 
@@ -125,9 +125,9 @@ dart run bin/stormcenter_import.dart --project ~/stormcenter-projects/game --nam
 - **The side panel** on the right shows a document's fields and links, its comments, and the settings of a view.
 - **Ctrl+K** searches, **Ctrl+Z** undoes and **Ctrl+Y** redoes.
 
-## Claude Code
+## AI agents: Claude Code, Codex, Antigravity
 
-Claude Code works in a project through the Stormcenter MCP server, from any folder, for instance the repository of the game the project is about. The app doesn't need to be running, but if it is, it shows the changes as they happen. Comments are how you hand Claude work: leave them in the app, on a page, a block or a spot on a whiteboard, and Claude reads the threads through the server and answers in them.
+Any agent that speaks MCP can work in a project through the Stormcenter MCP server: Claude Code, OpenAI Codex, Google Antigravity, or another MCP client. It works from any folder, for instance the repository of the game the project is about. The app doesn't need to be running, but if it is, it shows the changes as they happen. Comments are how you hand the agent work: leave them in the app, on a page, a block or a spot on a whiteboard, and the agent reads the threads through the server and answers in them.
 
 1. **Get the server.** It is `stormcenter_mcp` (`stormcenter_mcp.exe` on Windows) in the [release zip](#install). From source, `tool/install.sh` puts it in `~/.local/share/stormcenter/bin/`, or build it yourself:
 
@@ -136,47 +136,91 @@ Claude Code works in a project through the Stormcenter MCP server, from any fold
    dart compile exe bin/stormcenter_mcp.dart -o build/stormcenter_mcp     # stormcenter_mcp.exe on Windows
    ```
 
-2. **Add a `.mcp.json`** at the root of the folder you start Claude Code in. `command` is the full path to the server, and `--project` the project folder, either absolute or relative to that root.
+2. **Connect your agent** to it, as below. Every agent runs the same command: the full path to the server, then `--project` and the project folder. Use absolute paths unless the agent's section says otherwise, and forward slashes on Windows (`C:/Tools/Stormcenter/stormcenter_mcp.exe`).
 
-   ```json
-   {
-     "mcpServers": {
-       "stormcenter": {
-         "type": "stdio",
-         "command": "/home/you/Stormcenter/stormcenter_mcp",
-         "args": ["--project", "./docs/stormcenter/my-project"]
-       }
-     }
-   }
-   ```
+3. **Install the skill**, which teaches the agent how to organise a project well: Kanbans, whiteboard layouts, glossaries and so on. It is the `skills/stormcenter` folder in the release zip (`docs/skill/stormcenter` in this repository); copy it into the agent's skills folder, given below. Claude Code, Codex and Antigravity read the same skill format.
 
-   On Windows, write the path with forward slashes: `"command": "C:/Tools/Stormcenter/stormcenter_mcp.exe"`.
-
-   For yourself only, without a file in the repository: `claude mcp add stormcenter -- /path/to/stormcenter_mcp --project /path/to/project`.
-
-3. **Install the skill**, which teaches Claude how to organise a project well: Kanbans, whiteboard layouts, glossaries and so on. It is `skills/stormcenter` in the release zip, `docs/skill/stormcenter` in this repository.
-
-   ```sh
-   cp -r skills/stormcenter ~/.claude/skills/stormcenter      # for every project
-   cp -r skills/stormcenter .claude/skills/stormcenter        # or for this repository only
-   ```
-
-4. **Start Claude Code** in that folder and approve the `stormcenter` server when it asks (`/mcp` shows its state). Then ask in plain words, for example:
+4. **Start the agent** and check that the `stormcenter` server is connected (`/mcp` in Claude Code, Codex and the Antigravity CLI). Then ask in plain words, for example:
    - "Give me an overview of the Stormcenter project."
    - "Turn these notes into ideas and open questions, filed by topic."
    - "Make a Kanban of the tasks by status, with a swimlane per milestone."
    - "Go through the open comment threads and answer them."
 
-   The server's `guide` tool explains each of its tools. Nothing it deletes is lost: deletions go to the project's trash (project menu, *Trash*). Undo in the app covers your own edits, not Claude Code's.
+   The server's `guide` tool explains each of its tools. Nothing it deletes is lost: deletions go to the project's trash (project menu, *Trash*). Undo in the app covers your own edits, not the agent's.
 
-After you update Stormcenter, put the new server where `command` points and restart Claude Code. On Windows, if the old `.exe` is in use, rename it aside first. Then replace the skill: delete the old `stormcenter` skill folder before copying, or `cp -r` puts the new one inside it.
+### Claude Code
+
+**Server:** a `.mcp.json` at the root of the folder you start Claude Code in. Here `--project` may also be relative to that root.
+
+```json
+{
+  "mcpServers": {
+    "stormcenter": {
+      "type": "stdio",
+      "command": "/home/you/Stormcenter/stormcenter_mcp",
+      "args": ["--project", "./docs/stormcenter/my-project"]
+    }
+  }
+}
+```
+
+Or for yourself only, without a file in the repository: `claude mcp add stormcenter -- /path/to/stormcenter_mcp --project /path/to/project`. Claude Code asks you to approve a server from `.mcp.json` the first time.
+
+**Skill:** `~/.claude/skills/stormcenter` for every project, or `.claude/skills/stormcenter` in a repository.
+
+### Codex
+
+**Server:** add it from the command line, which writes it to `~/.codex/config.toml`:
+
+```sh
+codex mcp add stormcenter -- /path/to/stormcenter_mcp --project /path/to/project
+```
+
+Or write it yourself, in `~/.codex/config.toml`, or in `.codex/config.toml` in a project you trust for that project only:
+
+```toml
+[mcp_servers.stormcenter]
+command = "/home/you/Stormcenter/stormcenter_mcp"
+args = ["--project", "/home/you/game/docs/stormcenter/my-project"]
+```
+
+The Codex CLI, IDE extension and desktop app share this configuration.
+
+**Skill:** `~/.agents/skills/stormcenter` for every project, or `.agents/skills/stormcenter` in a repository.
+
+### Antigravity
+
+**Server:** in the IDE, open the agent panel's **…** menu, then **MCP Servers**, **Manage MCP Servers** and **View raw config**. In the app, it is under **Plugins**, **Installed**, **MCP Servers**. Either way it is an `mcp_config.json`: `~/.gemini/config/mcp_config.json` for every project, or `.agents/mcp_config.json` in a workspace.
+
+```json
+{
+  "mcpServers": {
+    "stormcenter": {
+      "command": "/home/you/Stormcenter/stormcenter_mcp",
+      "args": ["--project", "/home/you/game/docs/stormcenter/my-project"]
+    }
+  }
+}
+```
+
+From the CLI: `agy mcp add stormcenter -- /path/to/stormcenter_mcp --project /path/to/project`, then `/mcp` reloads it.
+
+**Skill:** `~/.gemini/config/skills/stormcenter` for every project, or `.agents/skills/stormcenter` in a workspace. A repository's `.agents/skills/stormcenter` serves Codex and Antigravity both.
+
+### Other agents
+
+Any MCP client that can start a local (stdio) server works: give it the server's path as the command and `--project /path/to/project` as its arguments. If it reads skills (`SKILL.md` folders), give it `skills/stormcenter`; if not, the server's own instructions and its `guide` tool still explain how a project works.
+
+### Updating
+
+After you update Stormcenter, put the new server where your agent's config points and restart the agent. On Windows, if the old `.exe` is in use, close the agents using it or rename the file aside first. Then replace the skill: delete the old `stormcenter` skill folder before copying, or `cp -r` puts the new one inside it.
 
 ## Repository
 
 - `lib/`: the Flutter app.
 - `packages/stormcenter_core/`: the pure Dart model, file format, undo journal, markdown importer and MCP server. See its [README](packages/stormcenter_core/README.md).
 - `docs/DESIGN.md`: the design and the file format.
-- `docs/skill/stormcenter/`: the Claude Code skill.
+- `docs/skill/stormcenter/`: the agent skill (Claude Code, Codex, Antigravity).
 - `tool/install.sh`: builds and installs the app for the current user (Linux).
 - `.github/workflows/release.yml`: on a `v*` tag, builds the Windows, Linux and macOS zips and attaches them to that release; `tool/release/README.md` is the README inside them.
 - `tool/make_icons.py`: draws the logo (`docs/logo/stormcenter.svg`) and writes every app icon from it.

@@ -16,10 +16,10 @@ Creates the project if it doesn't exist. Each `.md` file becomes a tree split at
 
 ```sh
 dart compile exe bin/stormcenter_mcp.dart -o build/stormcenter_mcp
-claude mcp add stormcenter -- "$PWD/build/stormcenter_mcp" --project ~/stormcenter-projects/game
+build/stormcenter_mcp --project ~/stormcenter-projects/game     # what an agent runs
 ```
 
-A stdio server: navigation, editing, templates and fields, relations, comments, Kanbans and whiteboards. Its `guide` tool explains the others. Before every call it reloads only the files that changed on disk. To set it up in Claude Code with a `.mcp.json`, see the [main README](../../README.md#claude-code).
+A stdio server: navigation, editing, templates and fields, relations, comments, Kanbans and whiteboards. Its `guide` tool explains the others. Before every call it reloads only the files that changed on disk. To connect Claude Code, Codex, Antigravity or another MCP client to it, see the [main README](../../README.md#ai-agents-claude-code-codex-antigravity).
 
 ## Tests
 

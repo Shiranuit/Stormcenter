@@ -6,8 +6,8 @@ import '../state/workspace.dart';
 import 'clipped_text.dart';
 import 'document/markdown_view.dart';
 
-/// Comment threads on the open artifact. Claude Code reads and answers
-/// them through the MCP server; its comments are authored `claude`.
+/// Comment threads on the open artifact. AI agents read and answer them
+/// through the MCP server; their comments are authored `claude`.
 class CommentsPanel extends StatefulWidget {
   const CommentsPanel({super.key});
 

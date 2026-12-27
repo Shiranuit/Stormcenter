@@ -51,7 +51,7 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
               const SizedBox(height: 6),
               Text(
-                'Branch ideas, park questions, link everything, and think it through with Claude.',
+                'Branch ideas, park questions, link everything, and think it through with your AI agent.',
                 style: TextStyle(color: scheme.onSurfaceVariant),
               ),
               const SizedBox(height: 28),

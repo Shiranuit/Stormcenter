@@ -1299,7 +1299,7 @@ class _FieldPanelState extends State<FieldPanel> {
           const Divider(height: 24),
         ],
 
-        pageSection(context, 'RULES ON IT', 'Checked whenever a value is set, by you or by Claude: a change that breaks one is refused.'),
+        pageSection(context, 'RULES ON IT', 'Checked whenever a value is set, by you or by an AI agent: a change that breaks one is refused.'),
         for (final r in rules) RuleTile(template: t, rule: r),
         if (rules.isEmpty && rulesFor(t, f).isEmpty) Text('None for this kind of field.', style: muted),
         Align(alignment: Alignment.centerLeft, child: AddRuleButton(template: t, field: f)),

@@ -333,7 +333,7 @@ class _FieldFormState extends State<_FieldForm> {
                 controller: _about,
                 minLines: 1,
                 maxLines: 3,
-                decoration: const InputDecoration(labelText: 'What it records', hintText: 'Shown on hover, and to Claude'),
+                decoration: const InputDecoration(labelText: 'What it records', hintText: 'Shown on hover, and to AI agents'),
               ),
               if (editing == null) ...[
                 _label('Kind'),
